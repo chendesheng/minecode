@@ -7,6 +7,9 @@
 // locked preview settings are not implemented by this terminal adapter.
 // Control swaps in a retained tab restore editor focus only when the editor
 // part already owned focus, matching upstream resolution not moving focus.
+// The extension's `webview/context` actions and the mermaid extension's
+// diagram actions are contributed to `MenuId.WebviewContext`; the preview
+// surface owns their menu command dispatch.
 const std = @import("std");
 const reopen = @import("../commands/reopenAsPreview.zig");
 const keys = @import("../../../../vs/base/common/keyCodes.zig");
@@ -26,6 +29,36 @@ const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/edit
 const resolver_common = @import("../../../../vs/workbench/services/editor/common/editorResolverService.zig");
 const contextkey = @import("../../../../vs/platform/contextkey/common/contextkey.zig");
 const webview = @import("../../../../vs/workbench/contrib/webview/browser/webview.zig");
+const actions_mod = @import("../../../../vs/platform/actions/common/actions.zig");
+const menu_service_mod = @import("../../../../vs/platform/actions/common/menuService.zig");
+const context_menus = @import("../../../../vs/platform/contextview/browser/contextMenuService.zig");
+const commands_mod = @import("../../../../vs/platform/commands/common/commands.zig");
+
+const Expr = contextkey.Expr;
+const webview_id_panel: Expr = .{ .Equals = .{ .key = "webviewId", .value = .{ .string = "markdown.preview" } } };
+const webview_id_editor: Expr = .{ .Equals = .{ .key = "webviewId", .value = .{ .string = MarkdownPreviewManager.custom_editor_view_type } } };
+const markdown_preview_webview: Expr = .{ .Or = @constCast(&[_]*const Expr{ &webview_id_panel, &webview_id_editor }) };
+const section_image: Expr = .{ .Equals = .{ .key = "webviewSection", .value = .{ .string = "image" } } };
+const section_local_image: Expr = .{ .Equals = .{ .key = "webviewSection", .value = .{ .string = "localImage" } } };
+const section_front_matter: Expr = .{ .Equals = .{ .key = "webviewSection", .value = .{ .string = "frontMatter" } } };
+const section_mermaid: Expr = .{ .Equals = .{ .key = "webviewSection", .value = .{ .string = "mermaid" } } };
+const image_sections: Expr = .{ .Or = @constCast(&[_]*const Expr{ &section_image, &section_local_image }) };
+const copy_image_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &markdown_preview_webview, &image_sections }) };
+const open_image_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &markdown_preview_webview, &section_local_image }) };
+const open_front_matter_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &markdown_preview_webview, &section_front_matter }) };
+const mermaid_menu_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &markdown_preview_webview, &section_mermaid }) };
+const not_mermaid_error: Expr = .{ .Not = "mermaidError" };
+const mermaid_webview: Expr = .{ .Or = @constCast(&[_]*const Expr{
+    &.{ .Equals = .{ .key = "webviewId", .value = .{ .string = "vscode.mermaid-markdown-features.chatOutputItem" } } },
+    &.{ .Equals = .{ .key = "webviewId", .value = .{ .string = "vscode.mermaid-markdown-features.preview" } } },
+}) };
+const reset_mermaid_zoom_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_mermaid_error, &mermaid_webview }) };
+const copy_image_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &copy_image_when }};
+const open_image_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &open_image_when }};
+const open_front_matter_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &open_front_matter_when }};
+const open_diagram_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &mermaid_menu_when, .group = "navigation", .order = 1 }};
+const copy_diagram_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &mermaid_menu_when, .group = "navigation", .order = 2 }};
+const reset_zoom_menus = [_]actions_mod.MenuRegistration{.{ .id = actions_mod.menu_ids.WebviewContext, .when = &reset_mermaid_zoom_when, .group = "navigation", .order = 3 }};
 
 // Action descriptors borrow this rule until the workbench registers them.
 const preview_side_bindings = [_]@import("../../../../vs/platform/keybinding/common/keybindingsRegistry.zig").IKeybindingRule{.{
@@ -48,6 +81,8 @@ pub const MarkdownPreviewManager = struct {
     clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
     statusbar: *const @import("../../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService,
     layout: *const @import("../../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    menu_service: ?*menu_service_mod.MenuService = null,
+    context_menu: ?context_menus.IContextMenuService = null,
     custom_editor: IDisposable = .none,
     context_keys: ?*contextkey.ContextKeyService = null,
     find_enabled_key: ?contextkey.IContextKey = null,
@@ -150,7 +185,21 @@ pub const MarkdownPreviewManager = struct {
         };
     }
 
-    pub fn actionDescriptors(self: *MarkdownPreviewManager) [7]@import("../../../../vs/platform/actions/common/actions.zig").Action2 {
+    fn webviewAction(self: *MarkdownPreviewManager, id: []const u8, title: []const u8, category: ?[]const u8, menus: []const actions_mod.MenuRegistration, comptime handler: fn (*anyopaque) anyerror!void) actions_mod.Action2 {
+        return .{
+            .command = .{ .id = id, .title = title, .category = category },
+            .f1 = false,
+            .menus = menus,
+            .context = self,
+            .run_fn = struct {
+                fn run(context: *anyopaque, _: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+                    try handler(context);
+                }
+            }.run,
+        };
+    }
+
+    pub fn actionDescriptors(self: *MarkdownPreviewManager) [13]actions_mod.Action2 {
         const menu_ids = @import("../../../../vs/platform/actions/common/actions.zig").menu_ids;
         var source = self.action("markdown.showSource", "Show Source", commandShowMarkdownSource);
         source.command.icon = "file-code";
@@ -174,6 +223,12 @@ pub const MarkdownPreviewManager = struct {
             editor_actions[1],
             editor_actions[2],
             self.action("markdown.preview.refresh", "Refresh Preview", commandRefreshMarkdownPreview),
+            self.webviewAction("_markdown.copyImage", "Copy Image", "Markdown", &copy_image_menus, commandCopyImage),
+            self.webviewAction("_markdown.openImage", "Open Image", "Markdown", &open_image_menus, commandOpenImage),
+            self.webviewAction("_markdown.openFrontMatterSettings", "Configure Frontmatter Visibility", "Markdown", &open_front_matter_menus, commandOpenFrontMatterSettings),
+            self.webviewAction("_mermaid-markdown.openInEditor", "Open Diagram in Editor", null, &open_diagram_menus, commandNoop),
+            self.webviewAction("_mermaid-markdown.copySource", "Copy Diagram Source", null, &copy_diagram_menus, commandNoop),
+            self.webviewAction("_mermaid-markdown.resetPanZoom", "Reset Pan and Zoom", null, &reset_zoom_menus, commandNoop),
         };
     }
 
@@ -377,5 +432,15 @@ pub const MarkdownPreviewManager = struct {
     fn commandRefreshMarkdownPreview(context: *anyopaque) anyerror!void {
         const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
         self.refresh();
+    }
+
+    fn commandCopyImage(_: *anyopaque) anyerror!void {}
+    fn commandOpenImage(_: *anyopaque) anyerror!void {}
+    fn commandNoop(_: *anyopaque) anyerror!void {}
+
+    fn commandOpenFrontMatterSettings(context: *anyopaque) anyerror!void {
+        const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
+        var query: []const u8 = "@id:markdown.preview.frontMatter";
+        _ = try self.link_host.commands.executeWithArgument("workbench.action.openSettings", commands_mod.CommandArgument.from([]const u8, &query));
     }
 };

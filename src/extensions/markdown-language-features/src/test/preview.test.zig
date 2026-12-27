@@ -17,6 +17,7 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
     const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
     const dispatchDomPointer = TestWindow.dispatchDomPointer;
     const pumpOpenForTests = TestWindow.pumpOpenForTests;
+    const chooseContextMenuItem = TestWindow.chooseContextMenuItem;
     return struct {
         test "Workbench: markdown reopen commands replace selected tabs and retain their inputs" {
             const allocator = std.testing.allocator;
@@ -388,6 +389,104 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             var image_nodes: usize = 0;
             try ImgWalker.collect(preview_tree, &image_nodes, preview_tree.boundingRect().floatX(), placement);
             try std.testing.expectEqual(@as(usize, 1), image_nodes);
+        }
+
+        fn findRenderedText(wb: *Workbench, preview: *terminal_markdown_preview.MarkdownPreview, needle: []const u8) !?struct { x: usize, y: usize } {
+            const grid = wb.ui_window.grid();
+            const origin = preview.body.element.?.boundingRect();
+            for (0..preview.height) |row| {
+                const start = grid.index(origin.x.snap(), origin.y.snap() + row);
+                const slice = grid.cluster[start..][0..preview.width];
+                for (0..slice.len -| needle.len) |col| {
+                    var ok = true;
+                    for (needle, 0..) |ch, index| {
+                        if (slice[col + index] != ch) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) return .{ .x = col, .y = row };
+                }
+            }
+            return null;
+        }
+
+        fn hasContextMenuItem(wb: *Workbench, label: []const u8) bool {
+            const menu = wb.context_menu_service.current orelse return false;
+            for (menu.items.items) |item| {
+                if (std.mem.eql(u8, item.label, label)) return true;
+            }
+            return false;
+        }
+
+        test "Workbench: markdown preview context menu copies selection and offers image actions" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const image_path = try seedBinary(allocator, io, &tmp, "shot.png", &test_png_1x1);
+            defer allocator.free(image_path);
+            const path = try seedFile(allocator, io, &tmp, "menu.md", "# Heading\n\nHello world\n\n[Docs](https://example.com/docs)\n\n![shot](shot.png)\n");
+            defer allocator.free(path);
+
+            for ([_]bool{ false, true }) |dynamic| {
+                const window = try TestWindow.init(allocator, io, &.{path}, 100, 18);
+                defer window.deinit();
+                const wb = window.workbench;
+                if (dynamic) {
+                    try wb.markdown_previews.openDynamicPreview(true);
+                } else {
+                    try wb.markdown_previews.togglePreview(wb.activePane().?);
+                }
+                const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+                var frame: std.Io.Writer.Allocating = .init(allocator);
+                defer frame.deinit();
+                try renderFrame(wb, &frame.writer);
+
+                const text = (try findRenderedText(wb, preview, "Hello")) orelse return error.MissingPreviewText;
+                try previewPointer(wb, preview, .{ .kind = .down, .button = .left, .x = text.x, .y = text.y });
+                try previewPointer(wb, preview, .{ .kind = .move, .button = .left, .x = text.x + 5, .y = text.y });
+                try previewPointer(wb, preview, .{ .kind = .up, .button = .left, .x = text.x + 5, .y = text.y });
+                try previewPointer(wb, preview, .{ .kind = .down, .button = .right, .x = text.x + 1, .y = text.y });
+                try std.testing.expect(wb.context_menu_service.current != null);
+                try std.testing.expect(hasContextMenuItem(wb, "Cut"));
+                try std.testing.expect(hasContextMenuItem(wb, "Copy"));
+                try std.testing.expect(hasContextMenuItem(wb, "Paste"));
+                try chooseContextMenuItem(wb, "Copy");
+                try std.testing.expectEqualStrings("Hello", wb.clipboard_service.text.?);
+
+                const Opened = struct {
+                    calls: usize = 0,
+                    fn open(ctx: *anyopaque, url: []const u8, options: @import("../../../../vs/platform/opener/common/opener.zig").OpenOptions) !void {
+                        const self: *@This() = @ptrCast(@alignCast(ctx));
+                        try std.testing.expect(!options.allow_commands);
+                        try std.testing.expectEqualStrings("https://example.com/docs", url);
+                        self.calls += 1;
+                    }
+                };
+                var opened: Opened = .{};
+                const opener = @import("../../../../vs/platform/opener/common/opener.zig").IOpenerService{ .context = &opened, .open_url = Opened.open };
+                wb.markdown_previews.link_host.opener = &opener;
+                const link = (try findRenderedText(wb, preview, "Docs")) orelse return error.MissingPreviewLink;
+                try previewPointer(wb, preview, .{ .kind = .down, .button = .right, .x = link.x + 1, .y = link.y });
+                try std.testing.expect(wb.context_menu_service.current != null);
+                try std.testing.expect(hasContextMenuItem(wb, "Open Link"));
+                try std.testing.expect(hasContextMenuItem(wb, "Copy Link"));
+                try chooseContextMenuItem(wb, "Copy Link");
+                try std.testing.expectEqualStrings("https://example.com/docs", wb.clipboard_service.text.?);
+                try previewPointer(wb, preview, .{ .kind = .down, .button = .right, .x = link.x + 1, .y = link.y });
+                try chooseContextMenuItem(wb, "Open Link");
+                try std.testing.expectEqual(@as(usize, 1), opened.calls);
+
+                const image = (try findRenderedText(wb, preview, "shot")) orelse return error.MissingPreviewImage;
+                try previewPointer(wb, preview, .{ .kind = .down, .button = .right, .x = image.x + 1, .y = image.y });
+                try std.testing.expect(wb.context_menu_service.current != null);
+                try std.testing.expect(hasContextMenuItem(wb, "Copy Image"));
+                try std.testing.expect(hasContextMenuItem(wb, "Open Image"));
+                try std.testing.expect(!hasContextMenuItem(wb, "Paste"));
+                try chooseContextMenuItem(wb, "Copy Image");
+                try std.testing.expectEqualStrings("shot.png", wb.clipboard_service.text.?);
+            }
         }
 
         test "Workbench: markdown preview to the side uses an ordinary editor group and sash" {

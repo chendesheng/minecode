@@ -37,6 +37,17 @@
 //! background card. Each diagram is mounted in a clipped viewport with
 //! upstream-style zoom controls, Ctrl/Alt+wheel zoom, Alt+click zoom and
 //! primary-button panning.
+//!
+//! Terminal adaptation: right-clicking the rendered body opens the upstream
+//! `WebviewContext` menu. `data-vscode-context` metadata on images and Mermaid
+//! wrappers supplies the markdown/mermaid context sections; the menu handler
+//! dispatches clipboard copy over native DOM selection (or the virtual
+//! projection when present) and the markdown image/mermaid commands directly.
+//! Right-clicking an anchor also adds TUI-specific "Open Link" and
+//! "Copy Link" entries before the clipboard entries.
+//! The mermaid "Open Diagram in Editor" item is registered from the upstream
+//! contribution; its dedicated mermaid preview panel is not ported, so that
+//! one command remains a no-op.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -110,6 +121,9 @@ const TokenizationRegistry = @import("../../../../vs/editor/common/tokenizationR
 const TokenizationSupportChangedEvent = @import("../../../../vs/editor/common/languages.zig").TokenizationSupportChangedEvent;
 const RequestService = @import("../../../../vs/platform/request/node/requestService.zig").RequestService;
 const IClipboardService = @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService;
+const context_menus = @import("../../../../vs/platform/contextview/browser/contextMenuService.zig");
+const webview_context = @import("../../../../vs/workbench/contrib/webview/browser/webviewContext.zig");
+const commands_mod = @import("../../../../vs/platform/commands/common/commands.zig");
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const base_preview_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -237,6 +251,8 @@ pub const MarkdownPreview = struct {
     content_root: ?*ui.Node = null,
     scroll_view: ?*ui.ScrollView = null,
     clipboard: ?IClipboardService = null,
+    manager: ?*Manager = null,
+    menu_tab: ?*Tab = null,
     view_handler: ViewEventHandler = .{},
     content_listener: usize,
     tokenization_listener: usize,
@@ -395,6 +411,25 @@ pub const MarkdownPreview = struct {
                         }
                     }
                     preview.scrollBy(local.delta_y);
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                if (event.kind == .down and event.button == .right) {
+                    const inside_find = if (preview.find_widget) |w|
+                        if (w.rootNode()) |root|
+                            if (event.target) |t| root.contains(t) else false
+                        else
+                            false
+                    else
+                        false;
+                    if (!inside_find and body.ownerDocument().focusedElement() != body) {
+                        _ = @import("../../../../vs/base/browser/ui/viewBody.zig").ViewBody.focusElement(body);
+                    }
+                    const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
+                    const target = preview.contextHitNode(event);
+                    const link = if (target) |node| MarkdownPreview.ancestorHref(node) else null;
+                    preview.showContextMenu(manager, tab, target, link, context_menus.Anchor.mouse(event));
                     event.preventDefault();
                     event.stopPropagation();
                     return;
@@ -1327,7 +1362,8 @@ pub const MarkdownPreview = struct {
     pub fn onPaint(self: *MarkdownPreview, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or w == 0 or h == 0) return;
         if (self.content_width == 0) try self.resize(w, h);
-        _ = try self.body.layout(x, y, w, h, null);
+        const body = try self.body.layout(x, y, w, h, null);
+        try body.setTestId("markdown.preview");
         if (self.dirty) try self.buildNodes();
     }
 
@@ -2031,6 +2067,7 @@ pub const MarkdownPreview = struct {
         });
 
         if (self.mounted) |*m| {
+            try self.annotateWebviewContext(m);
             try self.applyDomFindHighlights(m.root);
         }
 
@@ -2087,7 +2124,54 @@ pub const MarkdownPreview = struct {
         return ancestorHref(hit);
     }
 
-    fn ancestorHref(node: *ui.Node) ?[]const u8 {
+    fn contextHitNode(self: *const MarkdownPreview, event: *const ui.MouseEvent) ?*ui.Node {
+        const body = self.body.element orelse return null;
+        if (event.target) |target| {
+            if (body.contains(target)) return target;
+        }
+        const win = body.ownerDocument().defaultView() orelse return null;
+        const origin = body.boundingRect();
+        return win.elementFromPoint(origin.x.snap() + event.x, origin.y.snap() + event.y) catch null;
+    }
+
+    fn annotateWebviewContext(self: *MarkdownPreview, mounted: *markdown_dom.MountedDocument) !void {
+        var index: usize = 0;
+        try annotateImageNodes(self.allocator, mounted.root, self.source_document.path, &index);
+    }
+
+    fn annotateImageNodes(allocator: Allocator, node: *ui.Node, resource: []const u8, index: *usize) !void {
+        if (node.isElement() and node.tag() == .img and !insideMermaid(node)) {
+            const source = node.getAttribute("data-src") orelse node.getAttribute("src") orelse "";
+            if (source.len > 0) {
+                var id_buffer: [32]u8 = undefined;
+                const id = try std.fmt.bufPrint(&id_buffer, "image-{d}", .{index.*});
+                index.* += 1;
+                try node.setAttribute("id", id);
+                const is_local = !std.ascii.startsWithIgnoreCase(source, "http://") and !std.ascii.startsWithIgnoreCase(source, "https://");
+                const raw = try std.json.Stringify.valueAlloc(allocator, .{
+                    .webviewSection = if (is_local) "localImage" else "image",
+                    .id = id,
+                    .preventDefaultContextMenuItems = true,
+                    .resource = resource,
+                    .imageSource = source,
+                }, .{});
+                defer allocator.free(raw);
+                try node.setAttribute("data-vscode-context", raw);
+            }
+        }
+        var child = node.firstChild();
+        while (child) |next| : (child = next.nextSibling()) try annotateImageNodes(allocator, next, resource, index);
+    }
+
+    fn insideMermaid(node: *const ui.Node) bool {
+        var current: ?*const ui.Node = node;
+        while (current) |candidate| : (current = candidate.parent) {
+            if (candidate.getAttribute("data-mermaid-diagram") != null) return true;
+        }
+        return false;
+    }
+
+    pub fn ancestorHref(node: *ui.Node) ?[]const u8 {
         var cur: ?*ui.Node = node;
         while (cur) |n| : (cur = n.parent) {
             if (n.isTag(.a)) {
@@ -2176,6 +2260,13 @@ pub const MarkdownPreview = struct {
         try wrapper.setAttribute("data-mermaid-diagram", "true");
         try wrapper.setAttribute("role", "group");
         try wrapper.setAttribute("aria-label", "Mermaid diagram");
+        const context_json = try std.json.Stringify.valueAlloc(self.allocator, .{
+            .webviewSection = "mermaid",
+            .mermaidSource = img.source orelse "",
+            .preventDefaultContextMenuItems = true,
+        }, .{});
+        defer self.allocator.free(context_json);
+        try wrapper.setAttribute("data-vscode-context", context_json);
         var wrap_style: ui.Style = .{
             .height = .{ .cells = @floatFromInt(fitted.height) },
             .color = foreground,
@@ -2291,6 +2382,95 @@ pub const MarkdownPreview = struct {
         }
         const layout = if (self.document) |*value| value else return;
         preview_dom.copyCodeBlock(layout, clipboard, &self.selection, button);
+    }
+
+    pub fn copySelection(self: *MarkdownPreview, clipboard: IClipboardService) bool {
+        if (self.body.element) |body| {
+            const doc = body.ownerDocument();
+            if (doc.text_selection.hasSelectionWithin(body)) {
+                if (doc.text_selection.copyTo(doc, .{
+                    .context = clipboard.context,
+                    .write = clipboard.write_text,
+                }) catch false) {
+                    doc.text_selection.showCopyFeedback(doc);
+                    return true;
+                }
+            }
+        }
+        if (self.document) |*document_layout| {
+            if (self.selection.selection.nonempty()) {
+                const value = self.selection.copyText(document_layout.rowSource(), self.allocator) catch return false;
+                defer self.allocator.free(value);
+                clipboard.writeText(value) catch return false;
+                self.selection.flash.start(self.selection.selection, self.selection.feedback, self.selection.repaint_rows);
+                self.dirty = true;
+                self.requestFindFrame();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    pub fn showContextMenu(self: *MarkdownPreview, manager: *Manager, tab: *Tab, source: ?*const ui.Node, link: ?[]const u8, anchor: context_menus.Anchor) void {
+        self.manager = manager;
+        self.menu_tab = tab;
+        const context_menu = manager.context_menu orelse return;
+        const parent = if (manager.context_keys) |keys| keys.asContext() else null;
+        const webview_id = if (tab.markdown_panel != null) "markdown.preview" else Manager.custom_editor_view_type;
+        webview_context.show(.{
+            .allocator = manager.allocator,
+            .menu_service = manager.menu_service,
+            .context_menu = context_menu,
+            .parent = parent,
+            .webview_id = webview_id,
+            .source = source,
+            .link = link,
+            .anchor = anchor,
+            .handler = .{ .context = self, .run = runMenuCommand },
+        }) catch |err| manager.reportLinkError(err);
+    }
+
+    fn runMenuCommand(context: *anyopaque, command_id: []const u8, data: *const webview_context.Context) anyerror!void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        const manager = self.manager orelse return;
+        const tab = self.menu_tab orelse return;
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
+            _ = self.copySelection(manager.clipboard);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCutAction") or
+            std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) return;
+        if (std.mem.eql(u8, command_id, webview_context.open_link_command_id)) {
+            const href = data.string(webview_context.link_context) orelse return;
+            manager.handlePreviewClick(tab, .{ .open_link = href }) catch |err| manager.reportLinkError(err);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, webview_context.copy_link_command_id)) {
+            const href = data.string(webview_context.link_context) orelse return;
+            try manager.clipboard.writeText(href);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "_markdown.copyImage")) {
+            const source = data.string("imageSource") orelse return;
+            try manager.clipboard.writeText(source);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "_markdown.openImage")) {
+            const source = data.string("imageSource") orelse return;
+            @import("preview.zig").openLink(manager, tab, source) catch |err| manager.reportLinkError(err);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "_markdown.openFrontMatterSettings")) {
+            var query: []const u8 = "@id:markdown.preview.frontMatter";
+            _ = manager.link_host.commands.executeWithArgument("workbench.action.openSettings", commands_mod.CommandArgument.from([]const u8, &query)) catch return;
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "_mermaid-markdown.copySource")) {
+            const source = data.string("mermaidSource") orelse return;
+            try manager.clipboard.writeText(source);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "_mermaid-markdown.openInEditor")) return;
     }
 
     fn placeScrollRoot(self: *MarkdownPreview, holder: *ui.Node, root: *ui.Node) void {
@@ -2662,6 +2842,10 @@ test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
 
     const root = preview.scroll_view.?.contentNode();
     const wrapper = findPreviewNode(root, "data-mermaid-diagram", "true") orelse return error.MissingMermaidWrapper;
+    const context_json = wrapper.getAttribute("data-vscode-context") orelse return error.MissingMermaidContext;
+    try std.testing.expect(std.mem.indexOf(u8, context_json, "\"webviewSection\":\"mermaid\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, context_json, "\"mermaidSource\":\"A --> B\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, context_json, "\"preventDefaultContextMenuItems\":true") != null);
     try std.testing.expectEqual(ui.Overflow.hidden, wrapper.computedStyle().overflow);
     const wrapper_rect = wrapper.boundingRect();
     try std.testing.expectEqual(@as(f64, 0), wrapper_rect.floatY());
@@ -3018,6 +3202,8 @@ pub fn initMarkdownPanel(manager: *Manager, factory: EditorViewFactory, allocato
 fn createMarkdownPreview(self: *Tab, manager: *Manager, source: *EditorDocument, editor: ?*Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
     const preview = try MarkdownPreview.initFromDocument(self.allocator, source, editor, self.window);
     errdefer preview.deinit();
+    preview.manager = manager;
+    preview.menu_tab = self;
     preview.clipboard = manager.clipboard;
     preview.setFindStateCallback(.{ .context = manager, .notify = Manager.onFindStateChanged });
     preview.setImageRuntime(self.image_runtime);

@@ -110,6 +110,9 @@ pub const Image = struct {
     /// to center the diagram and enable its zoom controls, rather than showing
     /// the generic Markdown image behavior.
     mermaid: bool = false,
+    /// Original Mermaid fence source, retained for the webview context menu's
+    /// `mermaidSource` value. Null for ordinary Markdown images.
+    source: ?[]const u8 = null,
 };
 
 /// Resolves a `var(--vscode-*)` reference or a keybinding-label color through
@@ -1327,7 +1330,7 @@ fn renderCode(
                             var rows = std.mem.splitScalar(u8, std.mem.trimEnd(u8, diagram, "\r\n"), '\n');
                             while (rows.next()) |row| try appendPlainCodeLine(allocator, out, block_ctx, row);
                         },
-                        .image => |url| try appendMermaidImage(allocator, out, block_ctx, url),
+                        .image => |url| try appendMermaidImage(allocator, out, block_ctx, url, value),
                     }
                     return;
                 }
@@ -1416,11 +1419,13 @@ fn appendMermaidImage(
     out: *std.ArrayList(Line),
     ctx: Context,
     url: []const u8,
+    source: []const u8,
 ) !void {
     const alt = "Mermaid diagram";
     const copy = try allocator.dupe(u8, url);
+    const source_copy = try allocator.dupe(u8, source);
     const owned_image = try allocator.create(Image);
-    owned_image.* = .{ .url = copy, .alt = alt, .mermaid = true };
+    owned_image.* = .{ .url = copy, .alt = alt, .mermaid = true, .source = source_copy };
     const spans = try allocator.alloc(Span, 1);
     spans[0] = .{
         .text = alt,

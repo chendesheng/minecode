@@ -782,6 +782,7 @@ pub const TerminalWorkbench = struct {
             .clipboard = self.clipboard_api,
             .statusbar = &self.statusbar_api,
             .layout = &self.layout_api,
+            .context_menu = self.context_menu_api,
             .link_host = .{
                 .context = &self.language_extensions,
                 .get_client = workbench_desktop_main.LanguageExtensions.markdownClient,
@@ -889,6 +890,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
+        self.markdown_previews.menu_service = &self.menu_service;
         try self.initKeybindingsExtensionPoint();
         try self.global_activity_status.attach();
         self.focus_hints = .{
@@ -926,6 +928,9 @@ pub const TerminalWorkbench = struct {
         self.editor_opening = .{
             .copy_support = &self.copy_support,
             .configuration = &self.configuration_api,
+            .menu_service = &self.menu_service,
+            .context_menu = self.context_menu_api,
+            .context_keys = self.context_keys.interface(),
             .theme_palette = &self.theme_controller.theme_palette,
             .external_opener = &self.external_opener,
             .allocator = allocator,

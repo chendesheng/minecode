@@ -51,6 +51,14 @@ pub const properties = [_]schema.PropertySchema{
         .markdown_enum_descriptions = &.{ "Try to open links in the Markdown preview.", "Try to open links in the editor." },
     },
     .{
+        .key = "markdown.preview.frontMatter",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "hide" }, .{ .string = "codeBlock" }, .{ .string = "table" } },
+        .default = .{ .string = "table" },
+        .scope = .RESOURCE,
+        .description = "Controls how YAML frontmatter (delimited by `---`) at the start of a Markdown file is rendered in the preview.",
+    },
+    .{
         .key = "markdown.links.openLocation",
         .value_type = "string",
         .enum_values = &.{ .{ .string = "currentGroup" }, .{ .string = "beside" } },

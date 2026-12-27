@@ -13,6 +13,7 @@ const keybindings = @import("../../../../platform/keybinding/common/keybindingsR
 const keyCodes = @import("../../../../base/common/keyCodes.zig");
 const code_editor_service = @import("../../../../editor/browser/services/codeEditorService.zig");
 const settings = @import("settingsEditor2.zig");
+const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
 const clear_id = @import("../common/preferences.zig").SETTINGS_EDITOR_COMMAND_CLEAR_SEARCH_RESULTS;
 const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
 const in_settings: Expr = .{ .Defined = preferences.CONTEXT_SETTINGS_EDITOR };
@@ -39,6 +40,7 @@ pub const preferences_actions = [_]actions.Action2{
         .menus = &.{.{ .id = actions.menu_ids.GlobalActivity, .group = "2_configuration", .order = 2 }},
         .context = @constCast(&{}),
         .run_fn = openSettings,
+        .run_with_argument_fn = openSettingsWithArgument,
     },
     .{
         .command = .{ .id = "workbench.action.openSettings2", .title = "Open Settings (UI)", .category = "Preferences" },
@@ -122,6 +124,12 @@ fn service(accessor: ServicesAccessor) !*preferences.IPreferencesService {
 fn openSettings(_: *anyopaque, accessor: ServicesAccessor) !void {
     const preferences_service = try service(accessor);
     try preferences_service.openSettings(.{});
+}
+
+fn openSettingsWithArgument(_: *anyopaque, accessor: ServicesAccessor, argument: CommandArgument) !void {
+    const preferences_service = try service(accessor);
+    const query = argument.as([]const u8);
+    try preferences_service.openSettings(.{ .query = if (query) |value| value.* else null });
 }
 
 fn openSettingsUi(_: *anyopaque, accessor: ServicesAccessor) !void {

@@ -816,6 +816,9 @@ pub const MultiDiffOpening = struct {
 pub const EditorOpening = struct {
     copy_support: *const ui.text_selection.CopySupport = &.{},
     configuration: ?*IConfigurationService = null,
+    menu_service: ?*@import("../../../../platform/actions/common/menuService.zig").MenuService = null,
+    context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
+    context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     allocator: Allocator,
     part: *EditorPart,
     group_actions: *GroupActions,

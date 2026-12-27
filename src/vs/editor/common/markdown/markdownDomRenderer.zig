@@ -882,6 +882,7 @@ const Builder = struct {
     fn createImageNode(self: *Builder, img: markdown.Image) !*ui.Node {
         const node = try self.doc.createElement(.img);
         if (img.url.len > 0) try node.setAttribute("src", img.url);
+        if (img.url.len > 0) try node.setAttribute("data-src", img.url);
         if (img.alt.len > 0) try node.setAttribute("alt", img.alt);
         try node.setStyle(.{ .max_width = .{ .percent = 100 } });
         if (self.options.image_resolver) |resolver| {
