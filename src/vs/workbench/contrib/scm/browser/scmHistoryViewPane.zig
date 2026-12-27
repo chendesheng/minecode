@@ -192,7 +192,9 @@ pub const SCMHistoryViewPane = struct {
     provider: ?*history.ISCMHistoryProvider = null,
     scm_view_service: ?scm.ISCMViewService = null,
     commands: ?*command_api.CommandRegistry = null,
+    ref_reaction: ?*runOnChangeModule.RunOnChange(?history.ISCMHistoryItemRef, void) = null,
     refs_reaction: ?*runOnChangeModule.RunOnChange(history.ISCMHistoryItemRefsChangeEvent, void) = null,
+    current_ref_id: ?[]u8 = null,
     host: Host,
     config: Config = .{},
     storage: ?storage_mod.IStorageService = null,
@@ -307,8 +309,12 @@ pub const SCMHistoryViewPane = struct {
         if (self.color_listener) |listener| listener.dispose();
         if (self.file_icon_listener) |listener| listener.dispose();
         self.attachHoverWindow(null);
+        if (self.ref_reaction) |reaction| reaction.destroy();
+        self.ref_reaction = null;
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
+        if (self.current_ref_id) |id| self.allocator.free(id);
+        self.current_ref_id = null;
         if (self.takePageJob()) |job| job.cancel();
         self.list_focus.deinit();
         if (self.ref_picker) |picker| picker.input.hideSession(picker);
@@ -508,21 +514,61 @@ pub const SCMHistoryViewPane = struct {
             if (self.ref_picker) |picker| picker.input.hideSession(picker);
             self.clearGraph(.reload);
         }
+        if (self.ref_reaction) |reaction| reaction.destroy();
+        self.ref_reaction = null;
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
+        self.setCurrentRefId(if (provider) |value| if (value.currentRef()) |ref| ref.id else null else null);
         self.provider = provider;
-        if (provider) |value| if (value.history_item_ref_changes) |changes| {
-            self.refs_reaction = runOnChangeModule.runOnChange(
-                history.ISCMHistoryItemRefsChangeEvent,
-                void,
-                self.allocator,
-                changes,
-                self,
-                onRefChanges,
-            ) catch null;
-        };
+        if (provider) |value| {
+            if (value.history_item_ref) |current_ref| {
+                self.ref_reaction = runOnChangeModule.runOnChange(
+                    ?history.ISCMHistoryItemRef,
+                    void,
+                    self.allocator,
+                    current_ref,
+                    self,
+                    onCurrentRefChanged,
+                ) catch null;
+            }
+            if (value.history_item_ref_changes) |changes| {
+                self.refs_reaction = runOnChangeModule.runOnChange(
+                    history.ISCMHistoryItemRefsChangeEvent,
+                    void,
+                    self.allocator,
+                    changes,
+                    self,
+                    onRefChanges,
+                ) catch null;
+            }
+        }
         self.updateFilterLabel();
         self.refresh(.reload) catch {};
+    }
+
+    fn setCurrentRefId(self: *SCMHistoryViewPane, next_id: ?[]const u8) void {
+        if (self.current_ref_id) |old| self.allocator.free(old);
+        self.current_ref_id = if (next_id) |id| self.allocator.dupe(u8, id) catch null else null;
+    }
+
+    /// Upstream `SCMHistoryViewPane` observes `historyItemRef?.id` separately
+    /// from `historyItemRefChanges` so checkouts and detached HEAD moves reload
+    /// the Graph even when the branch/tag ref list delta is empty.
+    fn onCurrentRefChanged(
+        self: *SCMHistoryViewPane,
+        value: ?history.ISCMHistoryItemRef,
+        _: ?history.ISCMHistoryItemRef,
+        _: []const void,
+    ) !void {
+        const next_id: ?[]const u8 = if (value) |ref| ref.id else null;
+        const same = if (self.current_ref_id) |prev|
+            (if (next_id) |next| std.mem.eql(u8, prev, next) else false)
+        else
+            next_id == null;
+        if (same) return;
+        self.setCurrentRefId(next_id);
+        self.refresh(.reload) catch {};
+        self.outdated = false;
     }
 
     fn onRefChanges(

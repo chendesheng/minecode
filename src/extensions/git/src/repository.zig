@@ -68,9 +68,14 @@ const StatusJob = struct {
     root: []const u8,
     timeout: std.Io.Timeout,
     max_file_size: usize,
+    has_history: bool,
+    last_head_name: ?[]const u8,
     completion: dispatch.Task,
     future: std.Io.Future(void) = undefined,
     state: ?GitRepositoryState = null,
+    refs: ?[]const git_common.GitRef = null,
+    base: ?git_common.GitBranch = null,
+    history_error: ?anyerror = null,
     disabled_reason: ?[]const u8 = null,
 
     fn create(owner: *Repository, git: *const Git, window: *dispatch.Queue) !*StatusJob {
@@ -86,6 +91,8 @@ const StatusJob = struct {
             .root = try a.dupe(u8, owner.root),
             .timeout = git.timeout,
             .max_file_size = git.max_file_size,
+            .has_history = owner.history != null,
+            .last_head_name = if (owner.history) |history| if (history.last_head_name) |name| try a.dupe(u8, name) else null else null,
             .completion = .{ .queue = window, .context = owner, .run = Repository.applyStatusJob, .progress = true },
         };
         job.arena = arena;
@@ -100,6 +107,25 @@ const StatusJob = struct {
         reader.timeout = job.timeout;
         reader.max_file_size = job.max_file_size;
         job.state = try reader.status(job.root);
+        if (!job.has_history) return;
+        job.readHistory(reader) catch |err| {
+            job.history_error = err;
+        };
+    }
+
+    fn readHistory(job: *StatusJob, reader: *Git) !void {
+        const head = job.state.?.head orelse {
+            job.refs = &.{};
+            return;
+        };
+        const a = job.arena.allocator();
+        const refs = try reader.getRefs(a, job.root, .{}, git_common.CancellationToken.None);
+        if (head.ref.name) |name| {
+            if (job.last_head_name == null or !std.mem.eql(u8, job.last_head_name.?, name)) {
+                job.base = try reader.getBranchBase(a, job.root, name);
+            }
+        }
+        job.refs = refs;
     }
 
     fn run(job: *StatusJob) void {
@@ -1106,6 +1132,18 @@ pub const Repository = struct {
             break :blk true;
         } else false;
         self.publishStatus(status_succeeded);
+        // Upstream `Operation.Status` is not read-only (`operation.ts`), so
+        // automatic status refreshes update GitHistoryProvider refs and
+        // publish a ref-change delta when refs actually change.
+        if (self.history) |history| {
+            if (job.history_error) |err| history.last_error = err;
+            if (status_succeeded) if (job.refs) |refs| {
+                _ = history.applyRefs(refs, .{ .captured = job.base }, false) catch |err| blk: {
+                    history.last_error = err;
+                    break :blk false;
+                };
+            };
+        }
         return true;
     }
 
@@ -2154,7 +2192,6 @@ test "repository: automatic status publishes detached reads on the window and co
     provider.attachWindow(&window);
     try testing.expectEqual(@as(usize, 0), provider.count());
     try tmp.dir.writeFile(io, .{ .sub_path = "new.txt", .data = "new\n" });
-    try Setup.gitCommand(allocator, root, &.{ "git", "branch", "new-ref" });
     const changed = try std.fs.path.join(allocator, &.{ root, "new.txt" });
     defer allocator.free(changed);
     provider.onFileChange(changed);
@@ -2181,8 +2218,8 @@ test "repository: automatic status publishes detached reads on the window and co
     }
     try testing.expect(provider.status_job == null);
     try testing.expectEqual(@as(usize, 1), provider.count());
-    // Upstream refreshes history refs only after write operations, not from
-    // automatic status reads.
+    // A working-tree change without any ref delta must not publish a
+    // `historyItemRefChanges` notification (matching upstream ExtHostSCM).
     try testing.expect(!host.refs_changed);
     try testing.expect(!provider.refresh_after_status);
     try testing.expectEqual(provider.next_status_at, provider.status_timer.at.?);
@@ -2194,17 +2231,21 @@ test "repository: automatic status publishes detached reads on the window and co
     try testing.expect(provider.status_job == null);
     try testing.expect(!window.dispatch(time.milliTimestamp(std.testing.io)));
 
-    // HEAD can change without a branch/tag ref delta. A write-operation ref
-    // refresh still needs to publish a notification.
+    // External ref changes (such as an external commit or new branch) are
+    // picked up by automatic status refreshes and publish a ref delta.
     const history = provider.history.?;
     const previous = try allocator.dupe(u8, history.interface().currentRef().?.revision.?);
     defer allocator.free(previous);
     try Setup.gitCommand(allocator, root, &.{ "git", "-c", "user.name=Test User", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "external" });
-    try testing.expect(try history.refreshRefs(false));
-    try testing.expectEqualStrings(previous, history.interface().currentRef().?.revision.?);
-    host.refs_changed = false;
-    try git.refresh(repository);
-    try testing.expect(try history.refreshRefs(false));
+    provider.onFileChange(changed);
+    const second_due = provider.status_timer.at.?;
+    _ = window.dispatch(second_due);
+    const second_deadline = time.milliTimestamp(std.testing.io) + 20_000;
+    while (provider.status_job != null and time.milliTimestamp(std.testing.io) < second_deadline) {
+        _ = window.dispatch(time.milliTimestamp(std.testing.io));
+        if (provider.status_job != null) try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try testing.expect(provider.status_job == null);
     try testing.expect(!std.mem.eql(u8, previous, history.interface().currentRef().?.revision.?));
     try testing.expect(host.refs_changed);
 }

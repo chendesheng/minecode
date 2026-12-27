@@ -2184,9 +2184,9 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try renderFrame(wb, &out.writer);
             try std.testing.expectEqual(@as(usize, 3), view.scroll);
 
-            // A file change runs the automatic status read. An automatic
-            // status read is not a history write operation, so it must not
-            // reload the Graph or move its viewport.
+            // A working-tree file change runs the automatic status read. Since
+            // no branch/tag refs changed, ExtHostSCM drops the empty delta and
+            // the Graph must neither reload nor move its viewport.
             const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
             defer allocator.free(path);
             try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
@@ -2199,6 +2199,17 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqual(@as(usize, 3), view.scroll);
             try std.testing.expectEqual(@as(usize, 3), view.row_host.?.scrollTop());
             try std.testing.expect(!view.isOutdated());
+
+            // An external git commit moves HEAD's branch ref, so the automatic
+            // status refresh publishes a non-empty ref delta and reloads Graph.
+            if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "external commit" })) return error.SkipZigTest;
+            repository.onFileChange(path);
+            const commit_due = repository.status_timer.at orelse return error.TestExpectedStatusTimer;
+            try pumpStatusForTests(wb, repository, commit_due);
+            try pumpHistoryForTests(wb);
+            try renderFrame(wb, &out.writer);
+            try std.testing.expect(view.view_models.len > 0);
+            try std.testing.expectEqualStrings("external commit", view.view_models[0].history_item.subject);
         }
 
         test "Workbench: git scm integration opens Graph Open Changes as a real virtualized multi-diff pane" {

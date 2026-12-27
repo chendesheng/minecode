@@ -219,9 +219,14 @@ pub const GitHistoryProvider = struct {
             !refsEqual(self.base_ref_observable.get(), base);
         const changed_delta = delta.added.items.len > 0 or delta.removed.items.len > 0 or delta.modified.items.len > 0;
 
-        // Like onDidRunWriteOperation, publish even an empty delta. HEAD
-        // can change independently of the list of branch and tag refs.
-        const change_event = try cloneRefChanges(self.allocator, delta.added.items, delta.removed.items, delta.modified.items, silent);
+        // Match upstream ExtHostSCM (`extHostSCM.ts`): drop empty ref deltas
+        // so status refreshes without ref changes do not reload or disturb
+        // the Graph. Current HEAD/branch changes (such as checkout or detached
+        // commits) are observed independently via `historyItemRef`.
+        const change_event: ?scm_history.ISCMHistoryItemRefsChangeEvent = if (changed_delta)
+            try cloneRefChanges(self.allocator, delta.added.items, delta.removed.items, delta.modified.items, silent)
+        else
+            null;
 
         // Replace the provider state before publishing the delta so a delta
         // subscriber observes the new current refs, matching upstream.
@@ -234,7 +239,7 @@ pub const GitHistoryProvider = struct {
         remote_owned = false;
         base_owned = false;
 
-        self.ref_changes_observable.set(change_event, null, {});
+        if (change_event) |event| self.ref_changes_observable.set(event, null, {});
 
         for (old_refs.items) |*ref| ref.deinit(self.allocator);
         old_refs.deinit(self.allocator);
