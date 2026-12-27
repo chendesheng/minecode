@@ -43,6 +43,10 @@ prefetch() {
     *.zip)
       if command -v unzip >/dev/null 2>&1; then
         unzip -q "$archive" -d "$unpack"
+      elif command -v pwsh >/dev/null 2>&1; then
+        pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath '$unpack' -Force"
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -m zipfile -e "$archive" "$unpack"
       else
         tar -xf "$archive" -C "$unpack"
       fi
