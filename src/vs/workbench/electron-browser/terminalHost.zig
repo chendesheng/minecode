@@ -1,6 +1,8 @@
 //! Terminal host for the workbench. Owns tty input bytes between reads,
 //! dispatches file-descriptor readiness and updates the window document.
 //! The UI library paints the document and presents the terminal output.
+//! Unlike browser layout, a PTY can report a resize after reflowing back
+//! to the same grid. Invalidate the frame independently of DOM layout.
 const std = @import("std");
 const builtin = @import("builtin");
 const ui = @import("ui");
@@ -231,7 +233,10 @@ pub const TerminalHostLoop = struct {
     fn applyResize(self: *TerminalHostLoop, size: tui.Size) !void {
         try self.workbench.resize(size.width, size.height);
         setCellPixelSize(self.workbench, size.cell_width_px, size.cell_height_px);
-        try tui.clearScreen(self.output);
+        // SIGWINCH can report only a pixel change or coalesce multiple sizes.
+        // Window.resize owns the clear on grid changes. Never erase the PTY
+        // behind its diff buffer, even when the final rows and columns match.
+        self.workbench.ui_window.invalidate();
         self.workbench.requestFrame();
     }
 

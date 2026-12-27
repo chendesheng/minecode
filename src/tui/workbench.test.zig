@@ -318,6 +318,37 @@ test "Workbench: opening a new file rebuilds its view once" {
     try std.testing.expectEqual(@as(usize, 1), view.renderCount());
 }
 
+test "Workbench: resize repaints the editor when the final grid is unchanged" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "resize.txt", "first line\nResizeSentinel\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+    defer window.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var host = try terminal_workbench.TerminalHostLoop.init(window.workbench, &out.writer, null, null);
+    defer host.deinit();
+    host.scheduleFrames();
+    try host.render();
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "ResizeSentinel") != null);
+
+    // Pixel-only changes and coalesced SIGWINCH can leave the grid unchanged.
+    // Check the bytes sent to the PTY, since the in-memory grid stays intact
+    // even if the host mistakenly erases the physical terminal.
+    for ([_]usize{ 80, 62, 62, 80, 80 }) |width| {
+        out.clearRetainingCapacity();
+        host.resize(.{ .width = width, .height = 24 });
+        if (host.failure) |err| return err;
+        try std.testing.expect(host.frame_requested);
+        try std.testing.expectEqual(@as(usize, 0), out.written().len);
+        try host.render();
+        try std.testing.expect(std.mem.indexOf(u8, out.written(), "ResizeSentinel") != null);
+    }
+}
+
 test "Workbench: split copy shares rendered edits after changing focus" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
