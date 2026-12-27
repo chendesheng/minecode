@@ -13,6 +13,11 @@
 // wraps at widget boundaries and the navbar reserves a row for its border.
 // Sponsor and remote badges are not represented by the terminal model.
 // The shared Markdown document layout replaces the README/changelog webviews.
+// Right-clicking the page opens the upstream webview context menu; copy uses
+// the native DOM selection when present and the projected Markdown selection
+// otherwise, while cut/paste remain read-only no-ops.
+// Anchors add TUI-specific "Open Link" and "Copy Link" entries; opening
+// follows the same external/extension/anchor activation path as a left click.
 // Minecode also uses the file preview's hover copy button for code blocks
 // in the extension document. Upstream's script-free details webview omits it.
 // The padded container owns its virtual rows, with list and quote gutters
@@ -45,6 +50,10 @@ const markdown_css = @import("../../../../editor/common/markdown/markdown_css.zi
 const document = @import("../../../../../extensions/markdown-language-features/src/preview/documentRenderer.zig");
 const preview_dom = @import("../../../../../extensions/markdown-language-features/preview-src/index.zig");
 const mermaid_renderer = @import("../../../../../extensions/mermaid-markdown-features/preview-src/markdown/index.zig");
+const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const menu_service_mod = @import("../../../../platform/actions/common/menuService.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const webview_context = @import("../../webview/browser/webviewContext.zig");
 const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -160,6 +169,9 @@ pub const ExtensionEditor = struct {
     copy_feedback: ui.CopyButton.State = .{ .theme = editor_theme.copyButtonTheme(null) },
     selection_area: enum { body, additional } = .body,
     clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    context_menu: ?context_menus.IContextMenuService = null,
+    menu_service: ?*menu_service_mod.MenuService = null,
+    context_keys: ?contextkey.IContextKeyService = null,
     scroll: usize = 0,
     viewport: usize = 0,
     content_top: usize = 0,
@@ -1272,6 +1284,15 @@ pub const ExtensionEditor = struct {
         var local = event.*;
         local.x -|= origin.x.snap();
         local.y -|= origin.y.snap();
+        if (event.kind == .down and event.button == .right) {
+            if (body.ownerDocument().focusedElement() != body) {
+                _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(body);
+            }
+            self.showContextMenu(event, self.linkAt(event, &local));
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         // The header is ordinary retained text, as in extensionEditor.css's
         // `.extension-editor > .header > .details { user-select: text }`.
         // Let the document's selection controller own its pointer input while
@@ -1297,6 +1318,137 @@ pub const ExtensionEditor = struct {
         if (handled) {
             self.renderTemplateSafe();
             self.renderActiveViewSafe();
+        }
+    }
+
+    fn showContextMenu(self: *ExtensionEditor, event: *const ui.MouseEvent, link: ?[]const u8) void {
+        const context_menu = if (self.context_menu) |menu| menu else (self.service.context_menu orelse return);
+        var parent: ?contextkey.IContext = null;
+        if (self.context_keys) |keys| parent = keys.getContext();
+        webview_context.show(.{
+            .allocator = self.allocator,
+            .menu_service = self.menu_service,
+            .context_menu = context_menu,
+            .parent = parent,
+            .source = event.target,
+            .link = link,
+            .anchor = context_menus.Anchor.mouse(event),
+            .handler = .{ .context = self, .run = runContextMenuCommand },
+        }) catch |err| std.log.warn("Extension editor context menu failed: {s}", .{@errorName(err)});
+    }
+
+    fn copySelection(self: *ExtensionEditor) bool {
+        const clipboard = self.clipboard orelse return false;
+        if (self.body) |body| {
+            const doc = body.ownerDocument();
+            if (doc.text_selection.hasSelectionWithin(body)) {
+                if (doc.text_selection.copyTo(doc, .{
+                    .context = clipboard.context,
+                    .write = clipboard.write_text,
+                }) catch false) {
+                    doc.text_selection.showCopyFeedback(doc);
+                    return true;
+                }
+            }
+        }
+        if (self.selectionDocument()) |document_layout| {
+            if (self.selection.selection.nonempty()) {
+                const value = self.selection.copyText(document_layout.rowSource(), self.allocator) catch return false;
+                defer self.allocator.free(value);
+                clipboard.writeText(value) catch return false;
+                self.selection.flash.start(self.selection.selection, self.selection.feedback, self.selection.repaint_rows);
+                self.renderActiveViewSafe();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn runContextMenuCommand(context: *anyopaque, command_id: []const u8, data: *const webview_context.Context) anyerror!void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
+            _ = self.copySelection();
+            return;
+        }
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCutAction") or
+            std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) return;
+        if (std.mem.eql(u8, command_id, webview_context.open_link_command_id)) {
+            const href = data.string(webview_context.link_context) orelse return;
+            try self.activateLink(href);
+            return;
+        }
+        if (std.mem.eql(u8, command_id, webview_context.copy_link_command_id)) {
+            const href = data.string(webview_context.link_context) orelse return;
+            if (self.clipboard) |clipboard| try clipboard.writeText(href);
+            return;
+        }
+    }
+
+    fn ancestorHref(node: ?*ui.Node) ?[]const u8 {
+        var current = node;
+        while (current) |candidate| : (current = candidate.parent) {
+            if (candidate.isTag(.a)) {
+                if (candidate.getAttribute("href")) |href| {
+                    if (href.len > 0) return href;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn linkAt(self: *const ExtensionEditor, event: *const ui.MouseEvent, local: *const ui.MouseEvent) ?[]const u8 {
+        if (ancestorHref(event.target)) |href| return href;
+        if (local.y < self.content_top) return null;
+        const row_offset = local.y - self.content_top;
+        if (self.additionalWidth() > 0 and local.x > self.bodyWidth()) {
+            const document_layout = if (self.additional_layout) |*layout_value| layout_value else return null;
+            return document_layout.linkAt(self.additional_scroll + row_offset, local.x -| (self.bodyWidth() + 2));
+        }
+        const feature_width = self.featureListWidth();
+        if (feature_width > 0 and local.x < feature_width) return null;
+        const document_layout = if (self.content_layout) |*layout_value| layout_value else return null;
+        const document_x = if (feature_width > 0) feature_width + 1 else 0;
+        return document_layout.linkAt(self.scroll + row_offset, local.x -| (document_x + 1));
+    }
+
+    fn activateLink(self: *ExtensionEditor, href: []const u8) !void {
+        if (std.mem.startsWith(u8, href, "minecode-extension-id:")) {
+            try self.service.open(href["minecode-extension-id:".len..]);
+            return;
+        }
+        if (std.mem.startsWith(u8, href, "minecode-extension-category:")) {
+            const category = href["minecode-extension-category:".len..];
+            const query = try std.fmt.allocPrint(self.allocator, "@category:\"{s}\"", .{category});
+            defer self.allocator.free(query);
+            try self.service.openSearch(query);
+            return;
+        }
+        if (std.mem.startsWith(u8, href, "#")) {
+            if (self.content_layout) |*document_layout| {
+                if (document_layout.anchorElement(href)) |target| {
+                    self.scroll = @intFromFloat(@max(0, target.top));
+                    self.clampScroll();
+                    if (self.body_scroll) |scroll| _ = scroll.scrollTo(self.scroll);
+                    self.renderTemplateSafe();
+                    self.renderActiveViewSafe();
+                    return;
+                }
+            }
+            if (self.additional_layout) |*document_layout| {
+                if (document_layout.anchorElement(href)) |target| {
+                    const top: usize = @intFromFloat(@max(0, target.top));
+                    const max = if (self.additional_mounted != null) self.additional_dom_height -| self.viewport else document_layout.maxScroll(self.viewport, false);
+                    self.additional_scroll = @min(top, max);
+                    if (self.additional_scroll_view) |scroll| _ = scroll.scrollTo(self.additional_scroll);
+                    self.renderTemplateSafe();
+                    self.renderActiveViewSafe();
+                    return;
+                }
+            }
+            return;
+        }
+        if (isExternalHttpOrMailtoLink(href)) {
+            if (self.opener) |opener| opener.requestOpen(href) catch {};
         }
     }
 
@@ -2987,6 +3139,9 @@ fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchS
     errdefer pane.deinit();
     pane.opener = opening.external_opener;
     pane.clipboard = clipboard;
+    pane.context_menu = opening.context_menu;
+    pane.menu_service = opening.menu_service;
+    pane.context_keys = opening.context_keys;
     var control = pane_mod.RegisteredPane.init(pane);
     control.editor_control = pane;
     control.layout = layoutControl;

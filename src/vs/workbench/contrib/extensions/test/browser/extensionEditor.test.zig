@@ -716,7 +716,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/package.json", .data =
                 \\{"name":"user-ext","publisher":"pub","version":"2.0.0","engines":{"vscode":"*"},"displayName":"User Ext","description":"User extension.","extensionDependencies":["pub.system-ext"]}
             });
-            const readme = "# User extension guide\n\nHello from README.\n\n```sh\ngit clone\n```";
+            const readme = "# User extension guide\n\nHello from README.\n\n[Docs](https://example.com/docs)\n\n```sh\ngit clone\n```";
             try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/README.md", .data = readme });
             try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/CHANGELOG.md", .data = "# Changes\n\nVersion two." });
             var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -851,6 +851,50 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                     try std.testing.expectEqual(detail.body, workbench.ui_window.document().focusedElement());
                     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
                     try std.testing.expectEqualStrings("from", workbench.clipboard_service.text.?);
+                    try dispatchWindowPointer(workbench, .{
+                        .kind = .down,
+                        .button = .right,
+                        .x = origin.x.snap() + start_x,
+                        .y = origin.y.snap() + y,
+                    });
+                    try std.testing.expect(workbench.context_menu_service.current != null);
+                    var saw_cut = false;
+                    var saw_copy = false;
+                    var saw_paste = false;
+                    for (workbench.context_menu_service.current.?.items.items) |item| {
+                        if (std.mem.eql(u8, item.label, "Cut")) saw_cut = true;
+                        if (std.mem.eql(u8, item.label, "Copy")) saw_copy = true;
+                        if (std.mem.eql(u8, item.label, "Paste")) saw_paste = true;
+                    }
+                    try std.testing.expect(saw_cut and saw_copy and saw_paste);
+                    try workbench.clipboard_api.writeText("other");
+                    try chooseContextMenuItem(workbench, "Copy");
+                    try std.testing.expectEqualStrings("from", workbench.clipboard_service.text.?);
+                    var found_link = false;
+                    for (detail.content_layout.?.links) |link| {
+                        if (!std.mem.eql(u8, link.href, "https://example.com/docs")) continue;
+                        const link_y = detail.content_top + link.row - detail.scroll;
+                        try dispatchWindowPointer(workbench, .{
+                            .kind = .down,
+                            .button = .right,
+                            .x = origin.x.snap() + 1 + link.start,
+                            .y = origin.y.snap() + link_y,
+                        });
+                        try std.testing.expect(workbench.context_menu_service.current != null);
+                        var saw_open_link = false;
+                        var saw_copy_link = false;
+                        for (workbench.context_menu_service.current.?.items.items) |item| {
+                            if (std.mem.eql(u8, item.label, "Open Link")) saw_open_link = true;
+                            if (std.mem.eql(u8, item.label, "Copy Link")) saw_copy_link = true;
+                        }
+                        try std.testing.expect(saw_open_link and saw_copy_link);
+                        try workbench.clipboard_api.writeText("other");
+                        try chooseContextMenuItem(workbench, "Copy Link");
+                        try std.testing.expectEqualStrings("https://example.com/docs", workbench.clipboard_service.text.?);
+                        found_link = true;
+                        break;
+                    }
+                    try std.testing.expect(found_link);
                     break;
                 }
             } else return error.ExpectedReadmeSelectionRow;
@@ -863,6 +907,16 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = title_x, .y = title_y });
             try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = title_x + 8, .y = title_y });
             try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expectEqualStrings("User Ext", workbench.clipboard_service.text.?);
+            try workbench.clipboard_api.writeText("other");
+            try dispatchWindowPointer(workbench, .{
+                .kind = .down,
+                .button = .right,
+                .x = title_x + 2,
+                .y = title_y,
+            });
+            try std.testing.expect(workbench.context_menu_service.current != null);
+            try chooseContextMenuItem(workbench, "Copy");
             try std.testing.expectEqualStrings("User Ext", workbench.clipboard_service.text.?);
             workbench.ui_window.document().text_selection.clear();
             try renderFrame(workbench, &out.writer);
