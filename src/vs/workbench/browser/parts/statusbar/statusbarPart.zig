@@ -755,6 +755,7 @@ pub const StatusbarPart = struct {
         try left.setStyle(.{
             .display = .flex,
             .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .percent = 100 },
             .align_items = .center,
             .overflow = .hidden,
@@ -1309,4 +1310,44 @@ test "StatusbarPart: window rendering follows layout and workspace state events"
     }
     try workspace.setConfiguration("project.code-workspace");
     try window.render(&output.writer, .{});
+}
+
+test "StatusbarPart: input entry shrinks and scrolls caret on narrow resize" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 140, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var part = try StatusbarPart.init(allocator);
+    defer part.deinit();
+    try part.base.create(doc.root.?);
+
+    _ = try part.addEntry(.{ .name = "problems", .text = " 0  0" }, "problems", .left, .{ .number = 3 });
+    _ = try part.addEntry(.{ .name = "mode", .text = "-- NORMAL --" }, "mode", .left, .{ .number = 2 });
+    const prompt = try part.addEntry(.{ .name = "cmd", .text = ":" }, "cmd", .left, .{ .number = 1 });
+    _ = try part.addEntry(.{ .name = "pos", .text = "Ln 1, Col 9  Spaces: 4  UTF-8  LF  Plain Text" }, "pos", .right, .{ .number = 1 });
+
+    var box = ui.InputBox.init(allocator);
+    defer box.deinit();
+    box.borderless = true;
+    const value = "e abcdefghijklmnopqrstuvwxyz0123456789abcdefghijZ";
+    try box.setValue(value);
+    box.select(.{ .start = value.len - 1, .end = value.len - 1 });
+    part.setInput(prompt.handle, &box);
+
+    try part.render(ui.Rect.fromFloats(0, 0, 140, 1), .{});
+    try window.paintFrame();
+
+    // Shrinking the viewport must shrink the flex input container so InputBox
+    // scrolls horizontally to keep the caret and trailing "Z" visible.
+    try window.resize(80, 1);
+    try part.render(ui.Rect.fromFloats(0, 0, 80, 1), .{});
+    try window.paintFrame();
+
+    const row = try window.grid().rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOfScalar(u8, row, 'Z') != null);
+    const cursor = window.grid().text_cursor orelse return error.TestExpectedTextCursor;
+    try std.testing.expectEqual(@as(usize, 0), cursor.row);
+    try std.testing.expectEqual(@as(u21, 'Z'), window.grid().cluster[window.grid().index(cursor.col, cursor.row)]);
 }

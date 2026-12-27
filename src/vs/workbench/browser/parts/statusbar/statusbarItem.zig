@@ -258,12 +258,14 @@ pub const StatusbarItem = struct {
         try container.setStyle(.{
             .display = if (options.input != null) .flex else .inline_block,
             .flex_grow = if (options.input != null) 1 else 0,
+            .flex_shrink = if (options.input != null) 1 else 0,
+            .min_width = if (options.input != null) .{ .cells = 0 } else .auto,
+            .overflow = if (options.input != null) .hidden else .visible,
             .height = .{ .percent = 100 },
             .max_width = if (options.max_width_cells > 0)
                 .{ .cells = @floatFromInt(options.max_width_cells) }
             else
                 .auto,
-            .flex_shrink = 0,
             // Entry kinds paint the whole item, like the upstream CSS applied
             // to `.statusbar-item.<kind>`.
             .background = if (standard) null else self.labelBackground(state.hovered),
@@ -280,6 +282,7 @@ pub const StatusbarItem = struct {
         try label.setStyle(.{
             .pointer = if (actionable) .pointer else .default,
             .display = .flex,
+            .flex_shrink = if (options.input != null) 0 else 1,
             .align_items = .center,
             .height = .{ .percent = 100 },
             .white_space = .pre,
@@ -346,6 +349,7 @@ pub const StatusbarItem = struct {
                 .position = .relative,
                 .height = .{ .cells = 1 },
                 .flex_grow = 1,
+                .flex_shrink = 1,
                 .min_width = .{ .cells = 0 },
                 .overflow = .hidden,
             });
