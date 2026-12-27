@@ -39,3 +39,6 @@ runs:
       with:
         path: zig-pkg
         key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
+    - name: Prefetch Zig source packages
+      shell: bash
+      run: bash scripts/ci/prefetch-zig-packages.sh

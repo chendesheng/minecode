@@ -35,6 +35,9 @@ jobs:
         with:
           path: zig-pkg
           key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
+      - name: Prefetch Zig source packages
+        shell: bash
+        run: bash scripts/ci/prefetch-zig-packages.sh
       - name: Build minecode
         run: |
           zig build install terminal-vt-shim -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
