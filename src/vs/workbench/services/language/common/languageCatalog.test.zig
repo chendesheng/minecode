@@ -224,44 +224,44 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
     defer worker.deinit();
     const grammar = (try worker.loadGrammarForLanguage(io, id, 1)).?;
     const lines = [_]struct { line: []const u8, word: []const u8, scope: []const u8 }{
-        .{ .line = "file \"with spaces.txt\" <<BODY", .word = "BODY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "# literal content", .word = "#", .scope = "string.unquoted.heredoc.minecode-e2e" },
-        .{ .line = " BODY", .word = "BODY", .scope = "string.unquoted.heredoc.minecode-e2e" },
-        .{ .line = "BODY", .word = "BODY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file(\"with spaces.txt\").write(```BODY", .word = "BODY", .scope = "entity.name.tag.fence.minecode-e2e" },
+        .{ .line = "# literal content", .word = "#", .scope = "string.unquoted.raw.minecode-e2e" },
+        .{ .line = " BODY", .word = "BODY", .scope = "string.unquoted.raw.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
         .{ .line = "# comment", .word = "#", .scope = "comment.line.number-sign.minecode-e2e" },
-        .{ .line = "type \"Ctrl+S\" Ctrl+S", .word = "\"Ctrl+S", .scope = "string.quoted.double.minecode-e2e" },
-        .{ .line = "type Shift+F12", .word = "Shift+F12", .scope = "constant.language.key.minecode-e2e" },
-        .{ .line = "    expect-not screen(.picker:last) \"item\"", .word = ".picker:last", .scope = "variable.parameter.locator.minecode-e2e" },
-        .{ .line = "expect file(\"logs/output\") contains \"text\"", .word = "contains", .scope = "keyword.operator.comparison.minecode-e2e" },
-        .{ .line = "settings {\"editor.wordWrap\": true}", .word = "true", .scope = "constant.language.json" },
-        .{ .line = "launch --cols 100", .word = "--cols", .scope = "variable.parameter.option.minecode-e2e" },
-        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "ltrb", .scope = "variable.parameter.filter.minecode-e2e" },
-        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "68", .scope = "constant.numeric.minecode-e2e" },
-        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "down", .scope = "constant.language.direction.minecode-e2e" },
-        // `sh` heredoc bodies embed the shell grammar until the delimiter line.
-        .{ .line = "sh <<SCRIPT", .word = "sh", .scope = "keyword.control.minecode-e2e" },
+        .{ .line = "app.type(\"Ctrl+S\", key(\"Ctrl+S\"))", .word = "\"Ctrl+S", .scope = "string.quoted.double.minecode-e2e" },
+        .{ .line = "app.type(\"Ctrl+S\", key(\"Ctrl+S\"))", .word = "key", .scope = "support.function.builtin.minecode-e2e" },
+        .{ .line = "    expect screen(.picker:last) not contains \"item\"", .word = ".picker:last", .scope = "variable.parameter.selector.minecode-e2e" },
+        .{ .line = "expect file(\"logs/output\").text contains \"text\"", .word = "contains", .scope = "keyword.operator.logical.minecode-e2e" },
+        .{ .line = "app.setSettings({\"editor.wordWrap\": true})", .word = "true", .scope = "constant.language.minecode-e2e" },
+        .{ .line = "app.launch(cols=100)", .word = "cols", .scope = "variable.parameter.keyword.minecode-e2e" },
+        .{ .line = "expect(timeout=45s) app.extensionHost.ready", .word = "45s", .scope = "constant.numeric.duration.minecode-e2e" },
+        .{ .line = "screen(top=4, right=68).scroll(\"## Section 01\", \"down\", 25)", .word = "68", .scope = "constant.numeric.minecode-e2e" },
+        .{ .line = "screen(top=4, right=68).scroll(\"## Section 01\", \"down\", 25)", .word = "scroll", .scope = "entity.name.function.method.minecode-e2e" },
+        // `sh` fenced raw strings embed the shell grammar until the closing fence.
+        .{ .line = "sh(```sh", .word = "sh(", .scope = "support.function.builtin.minecode-e2e" },
         .{ .line = "    echo hi", .word = "echo", .scope = "support.function.builtin.shell" },
-        .{ .line = "    SCRIPT", .word = "SCRIPT", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        // File heredoc tags embed the matching language and close at the delimiter.
-        .{ .line = "file request.json <<JSON", .word = "JSON", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "    ```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        // Fenced raw string tags embed the matching language and close at the fence.
+        .{ .line = "file(\"request.json\").write(```json", .word = "json\"", .scope = "string.quoted.double.minecode-e2e" },
         .{ .line = "{\"enabled\": true}", .word = "true", .scope = "constant.language.json" },
-        .{ .line = "JSON", .word = "JSON", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "file README.md <<MD", .word = "MD", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "file(\"README.md\").write(```MD", .word = "MD", .scope = "entity.name.tag.fence.minecode-e2e" },
         .{ .line = "# Heading", .word = "Heading", .scope = "entity.name.section.markdown" },
-        .{ .line = "MD", .word = "MD", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "file src/folding.zig <<ZIG", .word = "ZIG", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "file(\"src/folding.zig\").write(```ZIG", .word = "ZIG", .scope = "entity.name.tag.fence.minecode-e2e" },
         .{ .line = "pub const marker = 1;", .word = "pub", .scope = "keyword.storage.zig" },
-        .{ .line = "ZIG", .word = "ZIG", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "file app.ts <<TS", .word = "TS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "file(\"app.ts\").write(```TS", .word = "TS", .scope = "entity.name.tag.fence.minecode-e2e" },
         .{ .line = "export const answer = 42;", .word = "export", .scope = "keyword.control.export.ts" },
-        .{ .line = "TS", .word = "TS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "file example.py <<PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "file(\"example.py\").write(```PY", .word = "PY", .scope = "entity.name.tag.fence.minecode-e2e" },
         .{ .line = "def hello():", .word = "def", .scope = "storage.type.function.python" },
-        .{ .line = "PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "file CircularBuffer.cs <<CS", .word = "CS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "file(\"CircularBuffer.cs\").write(```CS", .word = "CS", .scope = "entity.name.tag.fence.minecode-e2e" },
         .{ .line = "class CircularBuffer {}", .word = "class", .scope = "storage.type.class.cs" },
-        .{ .line = "CS", .word = "CS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
-        .{ .line = "launch app.ts", .word = "launch", .scope = "keyword.control.minecode-e2e" },
+        .{ .line = "```)", .word = "```", .scope = "punctuation.definition.string.end.minecode-e2e" },
+        .{ .line = "app.launch(\"app.ts\")", .word = "app", .scope = "variable.language.builtin.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     for (lines) |case| {
@@ -326,7 +326,7 @@ test "workspace extensions: embedded file heredocs load language grammars and cl
         .{ .tag = "SH", .content_scope = "meta.embedded.block.shell", .sample = "echo hi" },
     };
     for (cases) |case| {
-        const open = try std.fmt.allocPrint(allocator, "file fixture <<{s}", .{case.tag});
+        const open = try std.fmt.allocPrint(allocator, "file(\"fixture\").write(```{s}", .{case.tag});
         defer allocator.free(open);
         var state: ?*@import("vscode_textmate").main.StateStack = null;
         var result = try grammar.tokenizeLine(io, open, state, 0);
@@ -343,11 +343,11 @@ test "workspace extensions: embedded file heredocs load language grammars and cl
         }
         try testing.expect(has_content_scope);
         try testing.expect(has_embedded_scope);
-        result = try grammar.tokenizeLine(io, case.tag, state, 0);
+        result = try grammar.tokenizeLine(io, "```)", state, 0);
         state = result.rule_stack;
-        try testing.expectEqualStrings("entity.name.tag.heredoc.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
-        result = try grammar.tokenizeLine(io, "launch fixture", state, 0);
-        try testing.expectEqualStrings("keyword.control.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
+        try testing.expectEqualStrings("punctuation.definition.string.end.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
+        result = try grammar.tokenizeLine(io, "app.launch(\"fixture\")", state, 0);
+        try testing.expectEqualStrings("variable.language.builtin.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
     }
 }
 
@@ -376,7 +376,7 @@ test "workspace extensions: heredoc showcase embeds every builtin language" {
         const begin = object.get("begin") orelse continue;
         const content = object.get("contentName") orelse continue;
         if (begin != .string or content != .string) continue;
-        if (!std.mem.startsWith(u8, begin.string, "^\\s*(file)") or !std.mem.startsWith(u8, content.string, "meta.embedded.block.")) continue;
+        if (!std.mem.startsWith(u8, begin.string, "(```+)") or !std.mem.startsWith(u8, content.string, "meta.embedded.block.")) continue;
         embedded_rules += 1;
         const includes = object.get("patterns").?.array.items;
         for (includes) |include| {
@@ -441,17 +441,17 @@ test "workspace extensions: heredoc showcase embeds every builtin language" {
         state = result.rule_stack;
         if (active_tag == null) {
             if (line.len > 0 and line[0] == '#') continue;
-            const marker = std.mem.indexOf(u8, line, "<<") orelse return error.ExpectedHeredocStart;
-            if (!std.mem.startsWith(u8, line, "file ")) return error.ExpectedHeredocStart;
-            const tag = line[marker + 2 ..];
-            try testing.expectEqualStrings("entity.name.tag.heredoc.minecode-e2e", lastScopeAt(result.tokens, line.len - 1).?);
+            const marker = std.mem.indexOf(u8, line, "```") orelse return error.ExpectedHeredocStart;
+            if (!std.mem.startsWith(u8, line, "file(\"")) return error.ExpectedHeredocStart;
+            const tag = line[marker + 3 ..];
+            try testing.expectEqualStrings("entity.name.tag.fence.minecode-e2e", lastScopeAt(result.tokens, line.len - 1).?);
             active_tag = tag;
             block_colored = false;
             continue;
         }
-        if (std.mem.eql(u8, line, active_tag.?)) {
+        if (std.mem.eql(u8, line, "```)")) {
             const scope = lastScopeAt(result.tokens, 0) orelse "<none>";
-            if (!std.mem.eql(u8, scope, "entity.name.tag.heredoc.minecode-e2e")) {
+            if (!std.mem.eql(u8, scope, "punctuation.definition.string.end.minecode-e2e")) {
                 std.debug.print("delimiter mismatch for {s}: {s}\n", .{ active_tag.?, scope });
                 return error.BadDelimiterScope;
             }
@@ -502,11 +502,11 @@ test "workspace extensions: a nested shell heredoc keeps the e2e block scoped" {
     var worker = try textmate.WorkerRegistry.init(allocator);
     defer worker.deinit();
     const grammar = (try worker.loadGrammarForLanguage(io, id, 1)).?;
-    // A nested shell heredoc inside a `sh` block keeps its body and terminator
-    // at column 0, as the shell grammar requires. The outer e2e block must
-    // still end at HOOK and hand the next line back to e2e highlighting.
+    // A nested shell heredoc inside a `sh` fenced block keeps its body and
+    // terminator at column 0, as the shell grammar requires. The outer e2e
+    // block must still end at ```) and hand the next line back to e2e highlighting.
     const lines = [_][]const u8{
-        "sh <<HOOK",
+        "sh(```sh",
         "    set -e",
         "    cat > .git/hooks/pre-push <<'PREPUSH'",
         "#!/bin/sh",
@@ -514,8 +514,8 @@ test "workspace extensions: a nested shell heredoc keeps the e2e block scoped" {
         "sleep 6",
         "PREPUSH",
         "    chmod +x .git/hooks/pre-push",
-        "HOOK",
-        "sh <<EXTERNAL",
+        "```)",
+        "expect screen() contains \"ok\"",
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     var nested_body = false;
@@ -527,10 +527,10 @@ test "workspace extensions: a nested shell heredoc keeps the e2e block scoped" {
         if (std.mem.eql(u8, line, "#!/bin/sh")) {
             const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
             nested_body = std.mem.startsWith(u8, scope, "string.quoted.heredoc.no-indent");
-        } else if (std.mem.eql(u8, line, "HOOK")) {
+        } else if (std.mem.eql(u8, line, "```)")) {
             const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
-            outer_tag = std.mem.eql(u8, scope, "entity.name.tag.heredoc.minecode-e2e");
-        } else if (std.mem.eql(u8, line, "sh <<EXTERNAL")) {
+            outer_tag = std.mem.eql(u8, scope, "punctuation.definition.string.end.minecode-e2e");
+        } else if (std.mem.eql(u8, line, "expect screen() contains \"ok\"")) {
             const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
             next_keyword = std.mem.eql(u8, scope, "keyword.control.minecode-e2e");
         }
