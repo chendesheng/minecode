@@ -158,6 +158,7 @@ pub const Decoration = union(enum) {
                             const at = grid.index(x, y);
                             grid.attrs[at] |= cell.Attr.underline;
                             grid.fg[at] = packed_fg;
+                            grid.underline_fg[at] = 0;
                         }
                     }
                 }
@@ -233,6 +234,7 @@ pub const Decoration = union(enum) {
                     if (self == .underline) {
                         grid.attrs[at] |= cell.Attr.underline;
                         grid.fg[at] = cell.packColor(self.underline);
+                        grid.underline_fg[at] = 0;
                     } else {
                         if (grid.fg[at] != 0) grid.fg[at] = darken(grid.fg[at]) else grid.attrs[at] |= cell.Attr.dim;
                         if (grid.bg[at] != 0) grid.bg[at] = darken(grid.bg[at]);

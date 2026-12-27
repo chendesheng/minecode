@@ -844,6 +844,36 @@ test "paint: underline styles reach the cell attributes" {
     }
 }
 
+test "paint: underline color reaches the cell independently of foreground" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 4, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 } });
+    doc.setRoot(root);
+    const text = try doc.createText("ab");
+    const paint = try doc.internPaint(.{
+        .color = .{ .r = 10, .g = 20, .b = 30 },
+        .underline = true,
+        .underline_style = .curly,
+        .underline_color = .{ .r = 241, .g = 76, .b = 76 },
+    });
+    text.setPaintRef(paint);
+    _ = try root.appendChild(text);
+
+    var grid = try CellGrid.init(allocator, 4, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    for (0..2) |col| {
+        const index = grid.index(col, 0);
+        try std.testing.expectEqual(cell.packColor(.{ .r = 10, .g = 20, .b = 30 }), grid.fg[index]);
+        try std.testing.expectEqual(cell.packColor(.{ .r = 241, .g = 76, .b = 76 }), grid.underline_fg[index]);
+        try std.testing.expectEqual(ui.UnderlineStyle.curly, cell.underlineStyleOf(grid.attrs[index]));
+    }
+}
+
 test "paint: class cascade inherits color and an explicit false clears bold" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 2 });

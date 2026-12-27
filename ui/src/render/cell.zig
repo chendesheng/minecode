@@ -18,10 +18,12 @@ pub const Attr = @import("attributes.zig").Attr;
 pub const PaintStyle = struct {
     fg: u32 = 0,
     bg: u32 = 0,
+    /// Packed SGR 58 underline color; 0 uses the cell foreground.
+    underline_fg: u32 = 0,
     attrs: u16 = 0,
 
     pub fn eql(a: PaintStyle, b: PaintStyle) bool {
-        return a.fg == b.fg and a.bg == b.bg and a.attrs == b.attrs;
+        return a.fg == b.fg and a.bg == b.bg and a.underline_fg == b.underline_fg and a.attrs == b.attrs;
     }
 };
 
@@ -120,6 +122,9 @@ pub const CellGrid = struct {
     grapheme: []u32,
     fg: []u32,
     bg: []u32,
+    /// Packed underline color per cell. 0 means the terminal derives it from
+    /// the cell foreground, matching plain SGR 4.
+    underline_fg: []u32,
     attrs: []u16,
     /// Interned cell-border set id per cell; 0 is no border. The ANSI writer
     /// turns a change of this plane into a border pen around the glyph.
@@ -199,6 +204,8 @@ pub const CellGrid = struct {
         errdefer allocator.free(fg);
         const bg = try allocator.alloc(u32, size);
         errdefer allocator.free(bg);
+        const underline_fg = try allocator.alloc(u32, size);
+        errdefer allocator.free(underline_fg);
         const attrs = try allocator.alloc(u16, size);
         errdefer allocator.free(attrs);
         const border = try allocator.alloc(u16, size);
@@ -212,6 +219,7 @@ pub const CellGrid = struct {
             .grapheme = grapheme_ids,
             .fg = fg,
             .bg = bg,
+            .underline_fg = underline_fg,
             .attrs = attrs,
             .border = border,
             .borders = table,
@@ -231,6 +239,7 @@ pub const CellGrid = struct {
         self.allocator.free(self.grapheme);
         self.allocator.free(self.fg);
         self.allocator.free(self.bg);
+        self.allocator.free(self.underline_fg);
         self.allocator.free(self.attrs);
         self.allocator.free(self.border);
         if (self.owns_borders) self.allocator.destroy(self.borders);
@@ -249,6 +258,7 @@ pub const CellGrid = struct {
         }
         @memset(self.fg, 0);
         @memset(self.bg, 0);
+        @memset(self.underline_fg, 0);
         @memset(self.attrs, 0);
         if (self.has_borders) {
             @memset(self.border, 0);
@@ -435,6 +445,7 @@ pub const CellGrid = struct {
         self.grapheme[at] = 0;
         self.fg[at] = paint.fg;
         self.bg[at] = paint.bg;
+        self.underline_fg[at] = paint.underline_fg;
         self.attrs[at] = (paint.attrs & Attr.style_mask) |
             (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
     }
@@ -519,6 +530,7 @@ pub const CellGrid = struct {
         if (self.has_graphemes) @memset(self.grapheme[start..end], 0);
         @memset(self.fg[start..end], paint.fg);
         if (!keep_background) @memset(self.bg[start..end], paint.bg);
+        @memset(self.underline_fg[start..end], paint.underline_fg);
         @memset(self.attrs[start..end], attrs);
         for (text, start..) |byte, i| {
             self.cluster[i] = byte;
@@ -545,6 +557,7 @@ pub const CellGrid = struct {
         if (self.has_graphemes) @memset(self.grapheme[start .. start + len], 0);
         @memset(self.fg[start .. start + len], paint.fg);
         if (!keep_background) @memset(self.bg[start .. start + len], paint.bg);
+        @memset(self.underline_fg[start .. start + len], paint.underline_fg);
         @memset(self.attrs[start .. start + len], attrs);
     }
 
@@ -698,6 +711,7 @@ pub const CellGrid = struct {
             if (self.has_graphemes) @memset(self.grapheme[start..end], 0);
             @memset(self.fg[start..end], paint.fg);
             @memset(self.bg[start..end], paint.bg);
+            @memset(self.underline_fg[start..end], paint.underline_fg);
             @memset(self.attrs[start..end], attrs);
         }
     }
@@ -767,7 +781,12 @@ pub const CellGrid = struct {
         for (0..width) |col| {
             const x = left + col;
             const i = self.index(x, row);
-            const paint: PaintStyle = .{ .fg = self.fg[i], .bg = self.bg[i], .attrs = self.attrs[i] };
+            const paint: PaintStyle = .{
+                .fg = self.fg[i],
+                .bg = self.bg[i],
+                .underline_fg = self.underline_fg[i],
+                .attrs = self.attrs[i],
+            };
             const cells = self.widthAt(x, row);
             if (cells != 0 and !(cells == 2 and col + 1 == width)) {
                 const glyph = self.graphemeAt(x, row);
@@ -892,6 +911,7 @@ pub const CellGrid = struct {
             @memcpy(self.cluster[dest_start .. dest_start + copy_width], source.cluster[source_start .. source_start + copy_width]);
             @memcpy(self.fg[dest_start .. dest_start + copy_width], source.fg[source_start .. source_start + copy_width]);
             @memcpy(self.bg[dest_start .. dest_start + copy_width], source.bg[source_start .. source_start + copy_width]);
+            @memcpy(self.underline_fg[dest_start .. dest_start + copy_width], source.underline_fg[source_start .. source_start + copy_width]);
             @memcpy(self.attrs[dest_start .. dest_start + copy_width], source.attrs[source_start .. source_start + copy_width]);
             if (!source.has_borders) {
                 if (dest_had_borders) @memset(self.border[dest_start .. dest_start + copy_width], 0);
@@ -941,6 +961,7 @@ pub const CellGrid = struct {
         return a.cluster[a_index] == b.cluster[b_index] and
             a.fg[a_index] == b.fg[b_index] and
             a.bg[a_index] == b.bg[b_index] and
+            a.underline_fg[a_index] == b.underline_fg[b_index] and
             a.attrs[a_index] == b.attrs[b_index] and
             grapheme.Table.eql(a.graphemes, b.graphemes, a.grapheme[a_index], b.grapheme[b_index]) and
             sameBorder(a, a_index, b, b_index);

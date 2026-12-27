@@ -267,6 +267,30 @@ test "CellGrid clears a vanished cell" {
     try std.testing.expectEqual(@as(u32, 0), b.cluster[0]);
 }
 
+test "CellGrid preserves underline colors across fills, captures and blits" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 3, 1);
+    defer grid.deinit();
+    const underline = packColor(.{ .r = 55, .g = 148, .b = 255 });
+    grid.putCodepoint(0, 0, 'a', 1, .{ .attrs = Attr.underline, .underline_fg = underline });
+    grid.putCodepoint(1, 0, 'b', 1, .{ .attrs = Attr.underline, .underline_fg = underline });
+    grid.fillRect(2, 0, 1, 1, .{});
+    try std.testing.expectEqual(underline, grid.underline_fg[0]);
+    try std.testing.expectEqual(@as(u32, 0), grid.underline_fg[2]);
+
+    var captured = try grid.captureRow(allocator, 0, 0, 2);
+    defer captured.deinit();
+    try std.testing.expectEqual(underline, captured.underline_fg[0]);
+    try std.testing.expectEqual(underline, captured.underline_fg[1]);
+    try std.testing.expect(CellGrid.sameCell(&grid, 0, &captured, 0));
+
+    var dest = try CellGrid.init(allocator, 2, 1);
+    defer dest.deinit();
+    try dest.blit(&captured, 0, 0, 2, 1);
+    try std.testing.expectEqual(underline, dest.underline_fg[0]);
+    try std.testing.expectEqual(underline, dest.underline_fg[1]);
+}
+
 test "CellGrid keeps cell borders across text and background paints" {
     const allocator = std.testing.allocator;
     var grid = try CellGrid.init(allocator, 1, 1);

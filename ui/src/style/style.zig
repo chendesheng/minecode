@@ -1395,6 +1395,9 @@ fn mergePartialStruct(base: anytype, over: @TypeOf(base)) @TypeOf(base) {
 pub const PaintStyle = struct {
     color: ?Color = null,
     background: ?Color = null,
+    /// Independent underline color (SGR 58); null lets the terminal use the
+    /// cell foreground.
+    underline_color: ?Color = null,
     bold: ?bool = null,
     italic: ?bool = null,
     underline: ?bool = null,

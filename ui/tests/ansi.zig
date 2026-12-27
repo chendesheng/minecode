@@ -233,6 +233,32 @@ test "ansi: underline styles emit SGR 4 subparameters after a plain fallback" {
     try std.testing.expect(std.mem.indexOf(u8, encoded, "\x1b[4m\x1b[4:4mb") != null);
 }
 
+test "ansi: underline colors emit SGR 58 and reset with SGR 59" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 2, 1);
+    defer grid.deinit();
+    const fg = cell.packColor(.{ .r = 10, .g = 20, .b = 30 });
+    const underline = cell.packColor(.{ .r = 241, .g = 76, .b = 76 });
+    grid.putCodepoint(0, 0, 'a', 1, .{ .fg = fg, .attrs = cell.underlineAttr(.dotted), .underline_fg = underline });
+    grid.putCodepoint(1, 0, 'b', 1, .{ .fg = fg, .attrs = cell.underlineAttr(.dotted) });
+
+    const encoded = try encode(allocator, null, &grid, .{ .synchronized = false });
+    defer allocator.free(encoded);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "\x1b[4m\x1b[4:4m\x1b[58:2::241:76:76ma") != null);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "a\x1b[59mb") != null);
+
+    var prev = try CellGrid.init(allocator, 1, 1);
+    defer prev.deinit();
+    var next = try CellGrid.init(allocator, 1, 1);
+    defer next.deinit();
+    prev.putCodepoint(0, 0, 'x', 1, .{ .attrs = cell.underlineAttr(.curly), .underline_fg = underline });
+    next.putCodepoint(0, 0, 'x', 1, .{ .attrs = cell.underlineAttr(.curly), .underline_fg = 0 });
+    const changed = try encode(allocator, &prev, &next, .{ .synchronized = false });
+    defer allocator.free(changed);
+    try std.testing.expect(std.mem.indexOf(u8, changed, "x") != null);
+    try std.testing.expect(std.mem.indexOf(u8, changed, "\x1b[58:") == null);
+}
+
 test "ansi: rounded cell-border joints apply after glyphs and clear on repaint" {
     const allocator = std.testing.allocator;
     var rounded = try CellGrid.init(allocator, 3, 1);

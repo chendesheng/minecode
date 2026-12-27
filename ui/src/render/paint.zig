@@ -508,7 +508,7 @@ fn paintImage(
 }
 
 fn hasPaintDelta(paint: *const style_mod.PaintStyle) bool {
-    return paint.color != null or paint.background != null or
+    return paint.color != null or paint.background != null or paint.underline_color != null or
         paint.bold != null or paint.italic != null or paint.underline != null or
         paint.strikethrough != null or paint.dim != null or paint.reverse != null;
 }
@@ -517,6 +517,7 @@ fn mergeTextStyle(base: PaintStyle, paint: style_mod.PaintStyle) PaintStyle {
     var result = base;
     if (paint.color) |color| result.fg = cell.packColor(color);
     if (paint.background) |color| result.bg = cell.packColor(color);
+    if (paint.underline_color) |color| result.underline_fg = cell.packColor(color);
     if (paint.bold) |on| result.attrs = setAttr(result.attrs, cell.Attr.bold, on);
     if (paint.italic) |on| result.attrs = setAttr(result.attrs, cell.Attr.italic, on);
     if (paint.underline) |on| {
@@ -524,6 +525,7 @@ fn mergeTextStyle(base: PaintStyle, paint: style_mod.PaintStyle) PaintStyle {
             applyUnderline(&result, paint.underline_style);
         } else {
             result.attrs &= ~(cell.Attr.underline | cell.Attr.underline_style_mask);
+            result.underline_fg = 0;
         }
     }
     if (paint.strikethrough) |on| result.attrs = setAttr(result.attrs, cell.Attr.strikethrough, on);
@@ -544,6 +546,7 @@ fn mergeStyle(base: PaintStyle, style: *const Style) PaintStyle {
                 applyUnderline(&result, style.underlineStyle() orelse .single);
             } else {
                 result.attrs &= ~(cell.Attr.underline | cell.Attr.underline_style_mask);
+                result.underline_fg = 0;
             }
         } else if (style.underlineStyle()) |underline_style| {
             if ((result.attrs & cell.Attr.underline) != 0) applyUnderline(&result, underline_style);
@@ -569,6 +572,7 @@ fn mergeHoverStyle(base: PaintStyle, hover: style_mod.HoverStyle) PaintStyle {
             applyUnderline(&result, hover.underline_style);
         } else {
             result.attrs &= ~(cell.Attr.underline | cell.Attr.underline_style_mask);
+            result.underline_fg = 0;
         }
     }
     if (hover.strikethrough) |on| result.attrs = setAttr(result.attrs, cell.Attr.strikethrough, on);
@@ -643,7 +647,7 @@ fn drawBorder(
     const top = @min(border.top.snap(), y1 - y0);
     const bottom = @min(border.bottom.snap(), y1 - y0 - top);
 
-    var paint = PaintStyle{ .fg = inherited.fg, .bg = inherited.bg, .attrs = 0 };
+    var paint = PaintStyle{ .fg = inherited.fg, .bg = inherited.bg, .underline_fg = inherited.underline_fg, .attrs = 0 };
     if (border_color) |color| paint.fg = cell.packColor(color);
 
     const bounds = ClipBounds.init(grid, clip);

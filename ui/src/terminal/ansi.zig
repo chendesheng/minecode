@@ -9,7 +9,10 @@
 //! Underlined cells emit SGR `4` and then the ECMA-48 style subparameter
 //! (`4:2` double, `4:3` curly, `4:4` dotted, `4:5` dashed) when the cell
 //! carries a non-single style. The plain `4` is the fallback for terminals
-//! that do not implement underline subparameters.
+//! that do not implement underline subparameters. A cell with a non-zero
+//! `underline_fg` also emits SGR `58` for its underline color (and `59` when
+//! switching back); terminals without SGR 58 ignore it and keep the
+//! foreground-colored underline.
 
 const std = @import("std");
 const cell = @import("../render/cell.zig");
@@ -102,6 +105,7 @@ fn rowPlanesEqual(before: *const CellGrid, next: *const CellGrid, start: usize, 
     if (!std.mem.eql(u32, before.cluster[start..end], next.cluster[start..end])) return false;
     if (!std.mem.eql(u32, before.fg[start..end], next.fg[start..end])) return false;
     if (!std.mem.eql(u32, before.bg[start..end], next.bg[start..end])) return false;
+    if (!std.mem.eql(u32, before.underline_fg[start..end], next.underline_fg[start..end])) return false;
     if (!std.mem.eql(u16, before.attrs[start..end], next.attrs[start..end])) return false;
 
     if (before.has_graphemes or next.has_graphemes) {
@@ -258,6 +262,7 @@ fn encodeRow(
             var run_end = col + 1;
             const run_fg = current.fg;
             const run_bg = current.bg;
+            const run_underline_fg = current.underline_fg;
             const run_attrs = current.attrs;
             const run_pen = current_pen;
             while (run_end <= last) : (run_end += 1) {
@@ -265,7 +270,7 @@ fn encodeRow(
                 const rc = grid.cluster[ri];
                 if (rc < 0x20 or rc > 0x7e) break;
                 if (check_graphemes and grid.grapheme[ri] != 0) break;
-                if (grid.fg[ri] != run_fg or grid.bg[ri] != run_bg or
+                if (grid.fg[ri] != run_fg or grid.bg[ri] != run_bg or grid.underline_fg[ri] != run_underline_fg or
                     (grid.attrs[ri] & cell.Attr.style_mask) != run_attrs) break;
                 if (check_borders and grid.border[ri] != run_pen) break;
             }
@@ -322,6 +327,7 @@ fn emitStyle(
     const wanted = PaintStyle{
         .fg = grid.fg[index],
         .bg = grid.bg[index],
+        .underline_fg = grid.underline_fg[index],
         .attrs = grid.attrs[index] & cell.Attr.style_mask,
     };
     if (current.eql(wanted) and (any_style.* or PaintStyle.eql(wanted, .{}))) return;
@@ -336,6 +342,13 @@ fn emitStyle(
         }
         if (wanted.bg != current.bg) {
             if (wanted.bg == 0) try out.appendSlice(allocator, "\x1b[49m") else try writeColor(allocator, out, wanted.bg, false, depth);
+        }
+        if (wanted.underline_fg != current.underline_fg) {
+            if (wanted.underline_fg == 0) {
+                try out.appendSlice(allocator, "\x1b[59m");
+            } else {
+                try writeUnderlineColor(allocator, out, wanted.underline_fg, depth);
+            }
         }
         current.* = wanted;
         any_style.* = true;
@@ -361,6 +374,7 @@ fn emitStyle(
             .dotted => try out.appendSlice(allocator, "\x1b[4:4m"),
             .dashed => try out.appendSlice(allocator, "\x1b[4:5m"),
         }
+        if (wanted.underline_fg != 0) try writeUnderlineColor(allocator, out, wanted.underline_fg, depth);
     }
     if ((wanted.attrs & cell.Attr.blink) != 0) try out.appendSlice(allocator, "\x1b[5m");
     if ((wanted.attrs & cell.Attr.inverse) != 0) try out.appendSlice(allocator, "\x1b[7m");
@@ -452,6 +466,53 @@ fn writeColor(
             buf[1] = '[';
             var len: usize = 2;
             len += writeDecimalByte(buf[len..], code);
+            buf[len] = 'm';
+            len += 1;
+            try out.appendSlice(allocator, buf[0..len]);
+        },
+    }
+}
+
+fn writeUnderlineColor(
+    allocator: std.mem.Allocator,
+    out: *std.ArrayList(u8),
+    value: u32,
+    depth: ColorDepth,
+) !void {
+    const rgb = cell.unpackColor(value);
+    switch (depth) {
+        .rgb => {
+            var buf: [24]u8 = undefined;
+            const prefix = "\x1b[58:2::";
+            @memcpy(buf[0..prefix.len], prefix);
+            var len: usize = prefix.len;
+            len += writeDecimalByte(buf[len..], rgb.r);
+            buf[len] = ':';
+            len += 1;
+            len += writeDecimalByte(buf[len..], rgb.g);
+            buf[len] = ':';
+            len += 1;
+            len += writeDecimalByte(buf[len..], rgb.b);
+            buf[len] = 'm';
+            len += 1;
+            try out.appendSlice(allocator, buf[0..len]);
+        },
+        .ansi256 => {
+            var buf: [15]u8 = undefined;
+            const prefix = "\x1b[58:5:";
+            @memcpy(buf[0..prefix.len], prefix);
+            var len: usize = prefix.len;
+            len += writeDecimalByte(buf[len..], rgbTo256(rgb));
+            buf[len] = 'm';
+            len += 1;
+            try out.appendSlice(allocator, buf[0..len]);
+        },
+        .ansi => {
+            var buf: [15]u8 = undefined;
+            const prefix = "\x1b[58:5:";
+            @memcpy(buf[0..prefix.len], prefix);
+            var len: usize = prefix.len;
+            len += writeDecimalByte(buf[len..], rgbToAnsi(rgb));
             buf[len] = 'm';
             len += 1;
             try out.appendSlice(allocator, buf[0..len]);

@@ -150,6 +150,8 @@ into one frame and writes the ANSI diff.
 - `RowHost`, the retained virtualized DOM row host used by the shared list/tree
   contract: pooled visible rows, template disposal and a sticky-row overlay.
 - A double-buffered `CellGrid` renderer that emits only the ANSI frame diff.
+  Cells can carry an independent underline color, emitted with SGR 58/59 so
+  diagnostic squiggle colors do not have to replace the glyph foreground.
 - Kitty graphics support in `ui/src/terminal/image.zig`: capability probe,
   PNG/RGBA transmission, animation frames (`a=f`) and playback control
   (`a=a`), virtual placements, image deletion and Unicode-placeholder cells
