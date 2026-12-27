@@ -1,4 +1,15 @@
-// Port of the Explorer and comparison actions from src/vs/workbench/contrib/files/browser/fileActions.ts.
+// Port of the Explorer and comparison actions from
+// src/vs/workbench/contrib/files/browser/fileActions.ts and the Explorer
+// context-menu registrations from fileActions.contribution.ts.
+//
+// Cut/copy/paste use the in-memory resource clipboard contract added to
+// IClipboardService; paste operates on clipboard resources (native FileList
+// paste is a browser-only host feature). `incrementFileName` ports the simple
+// and smart naming suites. When `explorer.incrementalNaming` is `disabled` an
+// existing destination is overwritten directly instead of prompting through a
+// dialog; the rest of the paste path mirrors upstream bulk edits and cut-state
+// clearing. Context-menu clipboard/dialog behavior stays in the command
+// handlers rather than the native host adapter.
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const pane_composite = @import("../../../services/panecomposite/browser/panecomposite.zig");
@@ -47,6 +58,8 @@ const ExplorerItem = explorer_model.ExplorerItem;
 const files_mod = @import("../../../../platform/files/common/files.zig");
 const working_copy_file = @import("../../../services/workingCopy/common/workingCopyFileService.zig");
 const files_configuration_mod = @import("../../../services/filesConfiguration/common/filesConfigurationService.zig");
+const clipboard_mod = @import("../../../../platform/clipboard/common/clipboardService.zig");
+const std_uri = @import("../../../../base/common/stdUri.zig");
 const platform = @import("../../../../base/common/platform.zig");
 const extpath = @import("../../../../base/common/extpath.zig");
 const strings = @import("../../../../base/common/strings.zig");
@@ -62,6 +75,7 @@ const folders_view_visible: Expr = .{ .Defined = "foldersViewVisible" };
 const files_explorer_focus: Expr = .{ .Defined = "filesExplorerFocus" };
 const no_input_focus: Expr = .{ .Not = "inputFocus" };
 const not_explorer_root: Expr = .{ .Not = "explorerResourceIsRoot" };
+const explorer_is_root: Expr = .{ .Defined = "explorerResourceIsRoot" };
 const explorer_is_folder: Expr = .{ .Defined = "explorerResourceIsFolder" };
 const not_explorer_folder: Expr = .{ .Not = "explorerResourceIsFolder" };
 const not_readonly: Expr = .{ .Not = "explorerResourceReadonly" };
@@ -79,6 +93,32 @@ const explorer_view_title_when: Expr = .{ .Equals = .{ .key = "view", .value = .
 const explorer_context_menu_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_root, &moveable_to_trash }) };
 const explorer_context_delete_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_root, &not_moveable_to_trash }) };
 const explorer_commands_weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + 10;
+const explorer_resource_set: Expr = .{ .Defined = "resourceSet" };
+const is_file_system_resource: Expr = .{ .Defined = "isFileSystemResource" };
+const explorer_resource_cut: Expr = .{ .Defined = "explorerResourceCut" };
+const file_copied: Expr = .{ .Defined = "fileCopied" };
+const resource_selected_for_compare: Expr = .{ .Defined = "resourceSelectedForCompare" };
+const explorer_available_editor_ids: Expr = .{ .Defined = "explorerResourceAvailableEditorIds" };
+const list_double_selection: Expr = .{ .Defined = "listDoubleSelection" };
+const not_list_double_selection: Expr = .{ .Not = "listDoubleSelection" };
+const workbench_state_workspace: Expr = .{ .Equals = .{ .key = "workbenchState", .value = .{ .string = "workspace" } } };
+const enter_multi_root_support: Expr = .{ .Defined = "enterMultiRootWorkspaceSupport" };
+const workspace_root_support: Expr = .{ .Or = @constCast(&[_]*const Expr{ &enter_multi_root_support, &workbench_state_workspace }) };
+const workspace_folder_count_nonzero: Expr = .{ .Greater = .{ .key = "workspaceFolderCount", .value = .{ .number = 0 } } };
+const cut_menu_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_root, &not_readonly }) };
+const copy_menu_when: Expr = .{ .And = @constCast(&[_]*const Expr{&not_explorer_root}) };
+const paste_precondition: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_readonly, &file_copied }) };
+const cut_keybinding_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &files_explorer_focus_condition, &not_explorer_root, &not_readonly }) };
+const copy_keybinding_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &files_explorer_focus_condition, &not_explorer_root }) };
+const paste_keybinding_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &files_explorer_focus_condition, &not_readonly }) };
+const cancel_cut_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &files_explorer_focus_condition, &explorer_resource_cut }) };
+const open_to_side_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_folder, &explorer_resource_set }) };
+const open_with_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_folder, &explorer_available_editor_ids }) };
+const compare_files_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_folder, &explorer_resource_set, &resource_selected_for_compare, &not_list_double_selection }) };
+const select_for_compare_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_folder, &explorer_resource_set, &not_list_double_selection }) };
+const compare_selected_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &not_explorer_folder, &explorer_resource_set, &list_double_selection }) };
+const add_root_folder_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &explorer_is_root, &workspace_root_support }) };
+const remove_root_folder_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &explorer_is_root, &explorer_is_folder, &workspace_folder_count_nonzero, &workspace_root_support }) };
 
 const fileAction = actions.paletteAction;
 
@@ -164,6 +204,49 @@ pub const delete_file_action: actions.Action2 = .{
     .run_fn = deleteFileHandler,
 };
 
+pub const cut_file_action: actions.Action2 = .{
+    .command = .{ .id = "filesExplorer.cut", .title = "Cut" },
+    .f1 = false,
+    .keybindings = &.{.{
+        .weight = explorer_commands_weight,
+        .when = &cut_keybinding_when,
+        .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyX) },
+    }},
+    .context = @constCast(&{}),
+    .run_fn = cutFileHandler,
+};
+
+pub const copy_file_action: actions.Action2 = .{
+    .command = .{ .id = "filesExplorer.copy", .title = "Copy" },
+    .f1 = false,
+    .keybindings = &.{.{
+        .weight = explorer_commands_weight,
+        .when = &copy_keybinding_when,
+        .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyC) },
+    }},
+    .context = @constCast(&{}),
+    .run_fn = copyFileHandler,
+};
+
+pub const paste_file_action: actions.Action2 = .{
+    .command = .{ .id = "filesExplorer.paste", .title = "Paste" },
+    .f1 = false,
+    .context = @constCast(&{}),
+    .run_fn = pasteFileHandler,
+};
+
+pub const cancel_cut_action: actions.Action2 = .{
+    .command = .{ .id = "filesExplorer.cancelCut", .title = "Cancel Cut" },
+    .f1 = false,
+    .keybindings = &.{.{
+        .weight = explorer_commands_weight,
+        .when = &cancel_cut_when,
+        .bindings = .{ .primary = @backingInt(keys.KeyCode.Escape) },
+    }},
+    .context = @constCast(&{}),
+    .run_fn = cancelCutHandler,
+};
+
 fn createFileFromExplorerAction(_: *anyopaque, accessor: Accessor) !void {
     try newFile(@constCast(&{}), accessor);
 }
@@ -194,22 +277,112 @@ pub const explorer_command_actions = [_]actions.Action2{
     rename_file_action,
     move_file_to_trash_action,
     delete_file_action,
+    cut_file_action,
+    copy_file_action,
+    paste_file_action,
+    cancel_cut_action,
 };
 
-/// Explorer context-menu entries for creating and modifying files, matching
-/// `fileActions.contribution.ts`.
+/// Explorer context-menu entries matching `fileActions.contribution.ts`.
+/// Rename/Delete entries are contributed by their Action2 descriptors above;
+/// web-only Download/Upload are omitted because the browser file
+/// import/export/remote layers are not ported.
 pub fn registerExplorerMenus(menus: *actions.MenuRegistry) !void {
-    try menus.appendMenuItem(actions.menu_ids.ExplorerContext, .{
+    const context = actions.menu_ids.ExplorerContext;
+    try menus.appendMenuItem(context, .{
         .group = "navigation",
         .order = 4,
         .when = &explorer_is_folder,
         .command = .{ .id = "explorer.newFile", .title = "New File...", .precondition = &not_readonly },
     });
-    try menus.appendMenuItem(actions.menu_ids.ExplorerContext, .{
+    try menus.appendMenuItem(context, .{
         .group = "navigation",
         .order = 6,
         .when = &explorer_is_folder,
         .command = .{ .id = "explorer.newFolder", .title = "New Folder...", .precondition = &not_readonly },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "navigation",
+        .order = 10,
+        .when = &open_to_side_when,
+        .command = .{ .id = "explorer.openToSide", .title = "Open to the Side" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "navigation",
+        .order = 20,
+        .when = &open_with_when,
+        .command = .{ .id = "explorer.openWith", .title = "Open With..." },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "3_compare",
+        .order = 20,
+        .when = &compare_files_when,
+        .command = .{ .id = "compareFiles", .title = "Compare with Selected" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "3_compare",
+        .order = 30,
+        .when = &select_for_compare_when,
+        .command = .{ .id = "selectForCompare", .title = "Select for Compare" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "3_compare",
+        .order = 30,
+        .when = &compare_selected_when,
+        .command = .{ .id = "compareSelected", .title = "Compare Selected" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "5_cutcopypaste",
+        .order = 8,
+        .when = &cut_menu_when,
+        .command = .{ .id = "filesExplorer.cut", .title = "Cut" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "5_cutcopypaste",
+        .order = 10,
+        .when = &copy_menu_when,
+        .command = .{ .id = "filesExplorer.copy", .title = "Copy" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "5_cutcopypaste",
+        .order = 20,
+        .when = &explorer_is_folder,
+        .command = .{ .id = "filesExplorer.paste", .title = "Paste", .precondition = &paste_precondition },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "6_copypath",
+        .order = 10,
+        .when = &is_file_system_resource,
+        .command = .{ .id = "copyFilePath", .title = "Copy Path" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "6_copypath",
+        .order = 20,
+        .when = &is_file_system_resource,
+        .command = .{ .id = "copyRelativeFilePath", .title = "Copy Relative Path" },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "2_workspace",
+        .order = 10,
+        .when = &add_root_folder_when,
+        .command = .{ .id = "addRootFolder", .title = "Add Folder to Workspace..." },
+    });
+    try menus.appendMenuItem(context, .{
+        .group = "2_workspace",
+        .order = 30,
+        .when = &remove_root_folder_when,
+        .command = .{ .id = "removeRootFolder", .title = "Remove Folder from Workspace" },
+    });
+}
+
+/// `^filesExplorer.paste`: the caret keeps the Explorer binding from
+/// bubbling into the focused editor (upstream `registerKeybindingRule`).
+pub fn registerExplorerKeybindings(registry: *bindings.KeybindingsRegistry) !void {
+    _ = try registry.registerKeybindingRule(.{
+        .id = "^filesExplorer.paste",
+        .weight = explorer_commands_weight,
+        .when = &paste_keybinding_when,
+        .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyV) },
     });
 }
 
@@ -461,7 +634,7 @@ fn createExplorerItem(accessor: Accessor, folder: bool) !void {
     const view = sidebar orelse return error.ExplorerViewUnavailable;
 
     var parent_folder: ?*ExplorerItem = null;
-    if (view.selectedNode()) |node| {
+    if (view.tree.focusedElement()) |node| {
         parent_folder = if (node.is_directory) node else node.parent;
     }
     if (parent_folder == null) {
@@ -654,7 +827,7 @@ fn renameHandler(_: *anyopaque, accessor: Accessor) !void {
     const ws = try accessor.get(workspace.workspace_context_service_id);
     const view_service = try accessor.get(views.views_service_id);
     const sidebar = view_service.getViewWithId(Sidebar) orelse return;
-    const stat = sidebar.selectedNode() orelse return;
+    const stat = sidebar.tree.focusedElement() orelse return;
     if (stat.parent == null) return;
 
     const state = try ws.allocator.create(RenameState);
@@ -1205,6 +1378,385 @@ const DeleteState = struct {
 
 fn deleteFileHandler(_: *anyopaque, accessor: Accessor) !void {
     try deleteSelected(accessor, false);
+}
+
+/// Port of `copyFileHandler` / `cutFileHandler` from `fileActions.ts`.
+fn setExplorerToCopy(accessor: Accessor, cut: bool) !void {
+    const ws = try accessor.get(workspace.workspace_context_service_id);
+    const view_service = try accessor.get(views.views_service_id);
+    const sidebar = view_service.getViewWithId(Sidebar) orelse return;
+    const items = try sidebar.getContext(ws.allocator, true);
+    defer ws.allocator.free(items);
+    if (items.len == 0) return;
+    const clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*;
+    const resources = try ws.allocator.alloc(std.Uri, items.len);
+    defer ws.allocator.free(resources);
+    for (items, resources) |item, *resource| {
+        resource.* = .{ .scheme = "file", .path = .{ .raw = item.resource } };
+    }
+    try clipboard.writeResources(resources);
+    sidebar.itemsCopied(items, cut, null);
+}
+
+fn copyFileHandler(_: *anyopaque, accessor: Accessor) !void {
+    try setExplorerToCopy(accessor, false);
+}
+
+fn cutFileHandler(_: *anyopaque, accessor: Accessor) !void {
+    try setExplorerToCopy(accessor, true);
+}
+
+fn cancelCutHandler(_: *anyopaque, accessor: Accessor) !void {
+    const view_service = try accessor.get(views.views_service_id);
+    const sidebar = view_service.getViewWithId(Sidebar);
+    const clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*;
+    try clipboard.writeResources(&.{});
+    if (sidebar) |view| {
+        view.itemsCopied(&.{}, false, null);
+        view.paste_should_move = false;
+    }
+}
+
+const PasteState = struct {
+    allocator: std.mem.Allocator,
+    sidebar: *Sidebar,
+    notifications: notify.INotificationService,
+    clipboard: clipboard_mod.IClipboardService,
+    editors: editor.IEditorService,
+    targets: []const []u8,
+    first_is_file: bool,
+    was_move: bool,
+
+    fn destroy(self: *PasteState) void {
+        for (self.targets) |target| self.allocator.free(target);
+        self.allocator.free(self.targets);
+        self.allocator.destroy(self);
+    }
+
+    fn complete(context: *anyopaque, reply: anyerror!bulk.IBulkEditResult) void {
+        const self: *PasteState = @ptrCast(@alignCast(context));
+        const was_move = self.was_move;
+        const sidebar = self.sidebar;
+        const clipboard = self.clipboard;
+        defer {
+            if (was_move) {
+                clipboard.writeResources(&.{}) catch {};
+                sidebar.itemsCopied(&.{}, false, null);
+            }
+            self.destroy();
+        }
+        const result = reply catch |err| {
+            self.notifications.err(.{ .text = @errorName(err) });
+            return;
+        };
+        if (!result.is_applied or self.targets.len == 0) return;
+        sidebar.revealPath(self.targets[0]) catch {};
+        if (self.targets.len == 1 and self.first_is_file) {
+            self.editors.openEditor(self.targets[0], .{ .pinned = true, .preserve_focus = true }) catch {};
+        }
+    }
+};
+
+/// Port of `pasteFileHandler` for clipboard resources from `fileActions.ts`.
+/// Native `FileList` paste is not part of the terminal host contract.
+fn pasteFileHandler(_: *anyopaque, accessor: Accessor) !void {
+    const clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*;
+    const ws = try accessor.get(workspace.workspace_context_service_id);
+    const view_service = try accessor.get(views.views_service_id);
+    const sidebar = view_service.getViewWithId(Sidebar) orelse return;
+    if (sidebar.isEditable(null)) return;
+    const file_service = try accessor.get(files_mod.file_service_id);
+    const notifications = (try accessor.get(notify.notification_service_id)).*;
+    const editors = (try accessor.get(editor.editor_service_id)).*;
+    const configuration_service = try accessor.get(configuration.configuration_service_id);
+    const bulk_edits = try accessor.get(bulk.bulk_edit_service_id);
+    const a = ws.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const temp = arena.allocator();
+
+    const resources = clipboard.readResources(temp) catch return;
+    if (resources.len == 0) return;
+    const context = try sidebar.getContext(temp, false);
+    const element: *ExplorerItem = if (context.len > 0)
+        context[0]
+    else if (sidebar.model.roots.items.len > 0)
+        sidebar.model.roots.items[0]
+    else
+        return;
+    const target_folder = if (element.is_directory) element else element.parent orelse return;
+    const setting = configuration_service.getString("explorer.incrementalNaming") orelse "simple";
+    const naming: IncrementalNaming = if (std.mem.eql(u8, setting, "smart"))
+        .smart
+    else if (std.mem.eql(u8, setting, "disabled"))
+        .disabled
+    else
+        .simple;
+    const was_move = sidebar.paste_should_move;
+
+    var edits: std.ArrayList(languages.WorkspaceResourceEdit) = .empty;
+    var targets: std.ArrayList([]const u8) = .empty;
+    var first_is_file = false;
+    for (resources) |source| {
+        if (!std.mem.eql(u8, source.scheme, "file")) continue;
+        const source_path = std_uri.fsPath(source, temp) catch continue;
+        if (itemIsEqualOrParent(element.resource, source_path)) {
+            notifications.err(.{ .text = "Cannot paste a folder into itself." });
+            return;
+        }
+        const stat = file_service.stat(source) catch continue;
+        const is_directory = files_mod.FileType.isDirectory(stat.type);
+        if (std.mem.eql(u8, target_folder.resource, source_path)) continue;
+        var name = resourceBasename(source_path);
+        var target_path = try joinExplorerPath(temp, target_folder.resource, name);
+        while (true) {
+            const exists = sidebar.model.findClosest(target_path) != null or
+                file_service.exists(.{ .scheme = "file", .path = .{ .raw = target_path } });
+            if (!exists or naming == .disabled or was_move) break;
+            name = try incrementFileName(temp, name, is_directory, naming);
+            target_path = try joinExplorerPath(temp, target_folder.resource, name);
+        }
+        // A move can overwrite the original destination conflict only when
+        // incremental naming is disabled; otherwise a fresh name is found
+        // above. Copy edits follow upstream's `{ copy: true }`.
+        try edits.append(temp, .{ .file = .{
+            .old_resource = source,
+            .new_resource = .{ .scheme = "file", .path = .{ .raw = target_path } },
+            .options = .{
+                .copy = !was_move,
+                .overwrite = naming == .disabled,
+            },
+        } });
+        try targets.append(temp, target_path);
+        if (edits.items.len == 1) first_is_file = !is_directory;
+    }
+    if (edits.items.len == 0) return;
+
+    const state = try a.create(PasteState);
+    errdefer a.destroy(state);
+    const owned_targets = try a.alloc([]u8, targets.items.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (owned_targets[0..initialized]) |target| a.free(target);
+        a.free(owned_targets);
+    }
+    for (targets.items, owned_targets) |target, *slot| {
+        slot.* = try a.dupe(u8, target);
+        initialized += 1;
+    }
+    state.* = .{
+        .allocator = a,
+        .sidebar = sidebar,
+        .notifications = notifications,
+        .clipboard = clipboard,
+        .editors = editors,
+        .targets = owned_targets,
+        .first_is_file = first_is_file,
+        .was_move = was_move,
+    };
+    const label = if (targets.items.len > 1)
+        try std.fmt.allocPrint(temp, "Paste {d} files", .{targets.items.len})
+    else
+        try std.fmt.allocPrint(temp, "Paste {s}", .{resourceBasename(targets.items[0])});
+    _ = bulk_edits.apply(
+        .{ .edits = edits.items },
+        .{ .label = label, .code = "undoredo.explorerOperation", .confirm_before_undo = true },
+        .{ .context = state, .complete = PasteState.complete },
+    ) catch |err| {
+        state.destroy();
+        notifications.err(.{ .text = @errorName(err) });
+        return;
+    };
+}
+
+pub const IncrementalNaming = enum { simple, smart, disabled };
+
+const max_safe_small_integer: u64 = 1 << 30;
+
+fn jsExtname(name: []const u8) []const u8 {
+    if (name.len == 0) return "";
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return "";
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return "";
+    if (dot == 0) {
+        // ".test" has no extension; "..test" keeps ".test".
+        var later: ?usize = null;
+        for (name[1..], 1..) |ch, index| {
+            if (ch == '.') later = index;
+        }
+        if (later) |index| {
+            if (index == name.len - 1 and index == 1 and name.len == 2) return "";
+            return name[index..];
+        }
+        return "";
+    }
+    return name[dot..];
+}
+
+fn parseSmallNumber(digits: []const u8) ?u64 {
+    if (digits.len == 0) return null;
+    var value: u64 = 0;
+    for (digits) |ch| {
+        if (ch < '0' or ch > '9') return null;
+        value = value * 10 + (ch - '0');
+        if (value > max_safe_small_integer) return null;
+    }
+    return value;
+}
+
+fn formatPaddedNumber(allocator: std.mem.Allocator, value: u64, width: usize) ![]u8 {
+    const decimal = try std.fmt.allocPrint(allocator, "{d}", .{value});
+    defer allocator.free(decimal);
+    if (decimal.len >= width) return allocator.dupe(u8, decimal);
+    const out = try allocator.alloc(u8, width);
+    const pad = width - decimal.len;
+    @memset(out[0..pad], '0');
+    @memcpy(out[pad..], decimal);
+    return out;
+}
+
+pub fn incrementFileName(
+    allocator: std.mem.Allocator,
+    name: []const u8,
+    is_folder: bool,
+    strategy: IncrementalNaming,
+) ![]u8 {
+    if (strategy == .disabled) return allocator.dupe(u8, name);
+    if (strategy == .simple) return incrementSimpleFileName(allocator, name, is_folder);
+    return incrementSmartFileName(allocator, name, is_folder);
+}
+
+fn incrementSimpleFileName(allocator: std.mem.Allocator, name: []const u8, is_folder: bool) ![]u8 {
+    const extension = if (is_folder) "" else jsExtname(name);
+    const prefix = name[0 .. name.len - extension.len];
+    var group1: ?[]const u8 = null;
+    var copy_digits: []const u8 = "";
+    if (std.mem.endsWith(u8, prefix, " copy") and prefix.len > 5) {
+        group1 = prefix;
+    } else if (prefix.len > 6) {
+        var digits_start = prefix.len;
+        while (digits_start > 0 and prefix[digits_start - 1] >= '0' and prefix[digits_start - 1] <= '9') digits_start -= 1;
+        if (digits_start < prefix.len and digits_start > 0 and prefix[digits_start - 1] == ' ') {
+            const candidate = prefix[0 .. digits_start - 1];
+            if (candidate.len > 5 and std.mem.endsWith(u8, candidate, " copy")) {
+                group1 = candidate;
+                copy_digits = prefix[digits_start..];
+            }
+        }
+    }
+    const g1 = group1 orelse return std.fmt.allocPrint(allocator, "{s} copy{s}", .{ prefix, extension });
+    const number = if (copy_digits.len == 0)
+        @as(?u64, 1)
+    else
+        parseSmallNumber(copy_digits);
+    if (number) |value| {
+        if (value == 0) return std.fmt.allocPrint(allocator, "{s}{s}", .{ g1, extension });
+        if (value < max_safe_small_integer) return std.fmt.allocPrint(allocator, "{s} {d}{s}", .{ g1, value + 1, extension });
+    }
+    return std.fmt.allocPrint(allocator, "{s} {s} copy{s}", .{ g1, copy_digits, extension });
+}
+
+fn replaceSuffixVersion(
+    allocator: std.mem.Allocator,
+    prefix: []const u8,
+    digits: []const u8,
+    suffix: []const u8,
+) ![]u8 {
+    if (parseSmallNumber(digits)) |number| {
+        const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+        defer allocator.free(next);
+        return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ prefix, next, suffix });
+    }
+    return std.fmt.allocPrint(allocator, "{s}{s}.1{s}", .{ prefix, digits, suffix });
+}
+
+fn isVersionSeparator(ch: u8) bool {
+    return ch == '.' or ch == '-' or ch == '_';
+}
+
+fn incrementSmartFileName(allocator: std.mem.Allocator, name: []const u8, is_folder: bool) ![]u8 {
+    if (!is_folder) {
+        // (.*[.\-_])(\d+)(\..*)$
+        var dot_index = name.len;
+        while (dot_index > 0) {
+            dot_index -= 1;
+            if (name[dot_index] != '.') continue;
+            var digits_start = dot_index;
+            while (digits_start > 0 and name[digits_start - 1] >= '0' and name[digits_start - 1] <= '9') digits_start -= 1;
+            if (digits_start == dot_index or digits_start == 0) continue;
+            if (!isVersionSeparator(name[digits_start - 1])) continue;
+            return replaceSuffixVersion(allocator, name[0..digits_start], name[digits_start..dot_index], name[dot_index..]);
+        }
+        // (\d+)([.\-_].*)(\..*)$
+        var leading_len: usize = 0;
+        while (leading_len < name.len and name[leading_len] >= '0' and name[leading_len] <= '9') leading_len += 1;
+        if (leading_len > 0 and leading_len < name.len and isVersionSeparator(name[leading_len])) {
+            const rest = name[leading_len..];
+            if (std.mem.lastIndexOfScalar(u8, rest, '.')) |dot| {
+                if (dot > 0 and dot < rest.len) {
+                    const digits = name[0..leading_len];
+                    if (parseSmallNumber(digits)) |number| {
+                        const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+                        defer allocator.free(next);
+                        return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ next, rest[0..dot], rest[dot..] });
+                    }
+                    return std.fmt.allocPrint(allocator, "{s}.1{s}", .{ name[0 .. leading_len + dot], rest[dot..] });
+                }
+            }
+        }
+        // (\d+)(\..*)$
+        if (leading_len > 0 and leading_len < name.len and name[leading_len] == '.') {
+            const digits = name[0..leading_len];
+            const suffix = name[leading_len..];
+            if (parseSmallNumber(digits)) |number| {
+                const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+                defer allocator.free(next);
+                return std.fmt.allocPrint(allocator, "{s}{s}", .{ next, suffix });
+            }
+            return std.fmt.allocPrint(allocator, "{s}.1{s}", .{ digits, suffix });
+        }
+        // file.txt => file.1.txt
+        if (std.mem.lastIndexOfScalar(u8, name, '.')) |dot| {
+            return std.fmt.allocPrint(allocator, "{s}.1{s}", .{ name[0..dot], name[dot..] });
+        }
+        // 123 => 124, file1 => file2, file => file1
+        var digits_start = name.len;
+        while (digits_start > 0 and name[digits_start - 1] >= '0' and name[digits_start - 1] <= '9') digits_start -= 1;
+        if (digits_start < name.len) {
+            const digits = name[digits_start..];
+            if (parseSmallNumber(digits)) |number| {
+                const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+                defer allocator.free(next);
+                return std.fmt.allocPrint(allocator, "{s}{s}", .{ name[0..digits_start], next });
+            }
+            return std.fmt.allocPrint(allocator, "{s}.1", .{name});
+        }
+        return std.fmt.allocPrint(allocator, "{s}1", .{name});
+    }
+
+    // Folder names
+    var trailing_start = name.len;
+    while (trailing_start > 0 and name[trailing_start - 1] >= '0' and name[trailing_start - 1] <= '9') trailing_start -= 1;
+    if (trailing_start < name.len) {
+        const digits = name[trailing_start..];
+        if (parseSmallNumber(digits)) |number| {
+            const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+            defer allocator.free(next);
+            return std.fmt.allocPrint(allocator, "{s}{s}", .{ name[0..trailing_start], next });
+        }
+        return std.fmt.allocPrint(allocator, "{s}.1", .{name});
+    }
+    var leading_len: usize = 0;
+    while (leading_len < name.len and name[leading_len] >= '0' and name[leading_len] <= '9') leading_len += 1;
+    if (leading_len > 0 and leading_len < name.len) {
+        const digits = name[0..leading_len];
+        if (parseSmallNumber(digits)) |number| {
+            const next = try formatPaddedNumber(allocator, number + 1, digits.len);
+            defer allocator.free(next);
+            return std.fmt.allocPrint(allocator, "{s}{s}", .{ next, name[leading_len..] });
+        }
+        return std.fmt.allocPrint(allocator, "{s}.1", .{name});
+    }
+    return std.fmt.allocPrint(allocator, "{s}.1", .{name});
 }
 
 fn moveFileToTrashHandler(_: *anyopaque, accessor: Accessor) !void {

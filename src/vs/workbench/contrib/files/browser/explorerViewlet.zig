@@ -82,14 +82,7 @@ pub const ExplorerViewPaneContainer = struct {
     }
 
     fn disposeView(self: *@This()) void {
-        if (self.context_keys) |*keys| {
-            keys.folders_view_visible.reset();
-            keys.resource_is_folder.reset();
-            keys.resource_is_root.reset();
-            keys.resource_readonly.reset();
-            keys.resource_parent_readonly.reset();
-            keys.resource_moveable_to_trash.reset();
-        }
+        if (self.context_keys) |*keys| keys.reset();
         const view = self.view orelse return;
         self.view = null;
         view.deinit();
@@ -121,6 +114,10 @@ pub const ExplorerViewPaneContainer = struct {
         files_configuration: *@import("../../../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
         files: *const @import("../../../../platform/files/common/files.zig").IFileService,
         host: @import("../../../services/host/browser/host.zig").IHostService,
+        menu_service: *@import("../../../../platform/actions/common/menuService.zig").MenuService,
+        context_menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+        editor_resolver: *const @import("../../../services/editor/common/editorResolverService.zig").IEditorResolverService,
+        clipboard: *const @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
     };
 
     fn createView(context: *anyopaque) !void {
@@ -130,6 +127,7 @@ pub const ExplorerViewPaneContainer = struct {
         const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.settings, services.window);
         errdefer view.deinit();
         try view.attachContext(self.context_keys.?, services.files_configuration, services.files);
+        view.attachContextMenu(services.menu_service, services.context_menu, services.context_keys, services.editor_resolver.*, services.clipboard.*);
         try view.attachHostService(services.host);
         if (self.context_keys) |*keys| {
             const visible = if (self.container) |container| container.isBodyVisible("explorer") else false;

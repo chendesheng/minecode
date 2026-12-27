@@ -43,6 +43,19 @@ pub const explorer_properties = [_]registry.PropertySchema{
     .{ .key = "explorer.copyRelativePathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying relative file paths.", .default = .{ .string = "auto" } },
     .{ .key = "explorer.copyPathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying file paths.", .default = .{ .string = "auto" } },
     .{ .key = "explorer.confirmDelete", .value_type = "boolean", .description = "Controls whether the Explorer should ask for confirmation when deleting files and folders.", .default = .{ .bool = true } },
+    .{ .key = "explorer.confirmPasteNative", .value_type = "boolean", .description = "Controls whether the Explorer should ask for confirmation when pasting native files and folders.", .default = .{ .bool = true } },
+    .{
+        .key = "explorer.incrementalNaming",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "simple" }, .{ .string = "smart" }, .{ .string = "disabled" } },
+        .enum_descriptions = &.{
+            "Appends the word \"copy\" at the end of the duplicated name potentially followed by a number.",
+            "Adds a number at the end of the duplicated name. If some number is already part of the name, tries to increase that number.",
+            "Disables incremental naming. If two files with the same name exist you will be prompted to overwrite the existing file.",
+        },
+        .description = "Controls which naming strategy to use when giving a new name to a duplicated Explorer item on paste.",
+        .default = .{ .string = "simple" },
+    },
     .{ .key = "explorer.enableUndo", .value_type = "boolean", .description = "Controls whether the Explorer should support undoing file and folder operations.", .default = .{ .bool = true } },
     .{
         .key = "explorer.confirmUndo",

@@ -760,6 +760,10 @@ pub const TerminalWorkbench = struct {
                 .files_configuration = &self.files_configuration,
                 .files = &self.file_service_api,
                 .host = self.host_service.interface(),
+                .menu_service = &self.menu_service,
+                .context_menu = self.context_menu_api,
+                .editor_resolver = &self.editor_resolver_api,
+                .clipboard = &self.clipboard_api,
             },
         };
         try self.explorer.create();

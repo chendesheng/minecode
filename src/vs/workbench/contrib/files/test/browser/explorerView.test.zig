@@ -4,6 +4,7 @@ const std = @import("std");
 const Io = std.Io;
 const ui = @import("ui");
 const Sidebar = @import("../../browser/views/explorerView.zig").Sidebar;
+const ExplorerItemType = @import("../../common/explorerModel.zig").ExplorerItem;
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 
@@ -2209,6 +2210,347 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpOpenForTests(wb);
             _ = try tmp.dir.statFile(io, "blurred.txt", .{});
             try std.testing.expectEqualStrings("blurred.txt", wb.activeTab().?.input.getName());
+        }
+
+        test "Workbench: Explorer right-click context menu filters items and copies path" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "alpha.txt", "alpha");
+            defer allocator.free(path_a);
+            try tmp.dir.createDirPath(io, "folder");
+            var nested = try tmp.dir.createFile(io, "folder/beta.txt", .{});
+            try nested.writeStreamingAll(io, "beta");
+            nested.close(io);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const body = wb.explorer.container.?.bodyRect("explorer").?;
+            const RowIndex = struct {
+                fn find(view: *Sidebar, name: []const u8) ?usize {
+                    for (0..view.count()) |index| {
+                        const item = view.renderedItem(index) orelse continue;
+                        if (std.mem.eql(u8, item.name, name)) return index;
+                    }
+                    return null;
+                }
+            };
+            const alpha_index = RowIndex.find(sidebar, "alpha.txt") orelse return error.MissingAlphaRow;
+            const right_click = ui.MouseEvent{
+                .kind = .down,
+                .button = .right,
+                .x = body.x.snap() + 4,
+                .y = body.y.snap() + alpha_index,
+            };
+            try dispatchWindowPointer(wb, right_click);
+            const menu = wb.context_menu_service.current orelse return error.MissingContextMenu;
+            const menu_items = menu.items.items;
+            const Expect = struct {
+                fn has(items: []const ui.ContextMenuItem, label: []const u8) bool {
+                    for (items) |item| if (std.mem.eql(u8, item.label, label)) return true;
+                    return false;
+                }
+            };
+            try std.testing.expect(Expect.has(menu_items, "Open to the Side"));
+            try std.testing.expect(Expect.has(menu_items, "Open With..."));
+            try std.testing.expect(Expect.has(menu_items, "Select for Compare"));
+            try std.testing.expect(Expect.has(menu_items, "Copy"));
+            try std.testing.expect(Expect.has(menu_items, "Cut"));
+            try std.testing.expect(Expect.has(menu_items, "Copy Path"));
+            try std.testing.expect(Expect.has(menu_items, "Copy Relative Path"));
+            try std.testing.expect(Expect.has(menu_items, "Rename..."));
+            try std.testing.expect(Expect.has(menu_items, "Delete") or Expect.has(menu_items, "Delete Permanently"));
+            try std.testing.expect(!Expect.has(menu_items, "New File..."));
+            try std.testing.expect(!Expect.has(menu_items, "Paste"));
+            try std.testing.expect(!Expect.has(menu_items, "Compare Selected"));
+            try std.testing.expect(!Expect.has(menu_items, "Compare with Selected"));
+            try std.testing.expectEqualStrings("alpha.txt", sidebar.selectedNode().?.name);
+
+            // Execute Copy Path through the menu.
+            var copy_path_index: ?usize = null;
+            for (menu_items, 0..) |item, index| {
+                if (std.mem.eql(u8, item.label, "Copy Path")) copy_path_index = index;
+            }
+            const target_index = copy_path_index orelse return error.MissingCopyPath;
+            // Model items are not focusable rows; walk the keyboard focus to the item.
+            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+            var moves: usize = 0;
+            while (menu.popup.?.focusedItem()) |focused| {
+                if (std.mem.eql(u8, focused.label, "Copy Path")) break;
+                _ = wb.context_menu_service.handleKey(&.{ .key = .down });
+                moves += 1;
+                if (moves > target_index + 10) return error.CannotFocusCopyPath;
+            }
+            _ = wb.context_menu_service.handleKey(&.{ .key = .enter });
+            try std.testing.expect(wb.context_menu_service.current == null);
+            try std.testing.expectEqualStrings(path_a, wb.clipboard_service.text orelse return error.MissingClipboardText);
+
+            // Folder context menu shows creation/paste entries and omits file-only entries.
+            const folder_index = RowIndex.find(sidebar, "folder") orelse return error.MissingFolderRow;
+            const folder_click = ui.MouseEvent{
+                .kind = .down,
+                .button = .right,
+                .x = body.x.snap() + 4,
+                .y = body.y.snap() + folder_index,
+            };
+            try dispatchWindowPointer(wb, folder_click);
+            const folder_menu = wb.context_menu_service.current orelse return error.MissingFolderMenu;
+            const folder_items = folder_menu.items.items;
+            try std.testing.expect(Expect.has(folder_items, "New File..."));
+            try std.testing.expect(Expect.has(folder_items, "New Folder..."));
+            try std.testing.expect(Expect.has(folder_items, "Paste"));
+            try std.testing.expect(Expect.has(folder_items, "Cut"));
+            try std.testing.expect(Expect.has(folder_items, "Copy"));
+            try std.testing.expect(!Expect.has(folder_items, "Open to the Side"));
+            wb.context_menu_service.hideContextMenu();
+            try std.testing.expect(wb.context_menu_service.current == null);
+
+            // Background context menu passes the single root folder argument
+            // and preserves the previous selection.
+            const blank_y = body.y.snap() + body.h.snap() - 2;
+            const blank_click = ui.MouseEvent{
+                .kind = .down,
+                .button = .right,
+                .x = body.x.snap() + 4,
+                .y = blank_y,
+            };
+            try dispatchWindowPointer(wb, blank_click);
+            const background_menu = wb.context_menu_service.current orelse return error.MissingBackgroundMenu;
+            const background_items = background_menu.items.items;
+            try std.testing.expect(Expect.has(background_items, "New File..."));
+            try std.testing.expect(Expect.has(background_items, "New Folder..."));
+            try std.testing.expect(Expect.has(background_items, "Paste"));
+            try std.testing.expect(Expect.has(background_items, "Add Folder to Workspace..."));
+            try std.testing.expect(!Expect.has(background_items, "Open to the Side"));
+            try std.testing.expect(!Expect.has(background_items, "Rename..."));
+            try std.testing.expect(!Expect.has(background_items, "Copy"));
+            try std.testing.expectEqualStrings("folder", sidebar.selectedNode().?.name);
+            wb.context_menu_service.hideContextMenu();
+        }
+
+        test "Workbench: Explorer keyboard context menu preserves multi-selection" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "first.txt", "one");
+            defer allocator.free(path_a);
+            const path_b = try window_fixture.seedBinary(allocator, io, &tmp, "second.txt", "two");
+            defer allocator.free(path_b);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            const first = sidebar.model.findClosest(path_a).?;
+            const second = sidebar.model.findClosest(path_b).?;
+            sidebar.tree.setSelection(&.{ first, second });
+            sidebar.tree.setFocusElement(first);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const shift_f10 = ui.KeyEvent{ .key = .f10, .mods = .{ .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &shift_f10));
+            try std.testing.expect(wb.context_menu_service.current != null);
+            const context = try sidebar.getContext(allocator, true);
+            defer allocator.free(context);
+            try std.testing.expectEqual(@as(usize, 2), context.len);
+            try std.testing.expectEqual(first, context[0]);
+            try std.testing.expectEqual(second, context[1]);
+            const items = wb.context_menu_service.current.?.items.items;
+            var has_compare_selected = false;
+            var has_select_for_compare = false;
+            for (items) |item| {
+                if (std.mem.eql(u8, item.label, "Compare Selected")) has_compare_selected = true;
+                if (std.mem.eql(u8, item.label, "Select for Compare")) has_select_for_compare = true;
+            }
+            try std.testing.expect(has_compare_selected);
+            try std.testing.expect(!has_select_for_compare);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(wb.context_menu_service.current == null);
+            try std.testing.expectEqual(@as(usize, 2), sidebar.tree.getSelection().len);
+        }
+
+        test "Workbench: Explorer context menu is suppressed on inline edit input" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "editable.txt", "alpha");
+            defer allocator.free(path_a);
+            const root = std.fs.path.dirname(path_a).?;
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            try wb.commands.execute("renameFile");
+            const edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            const input = edit.inputElement() orelse return error.MissingInlineInput;
+            const selection_before = try allocator.dupe(*ExplorerItemType, sidebar.tree.getSelection());
+            defer allocator.free(selection_before);
+            var right_click = ui.MouseEvent{ .kind = .down, .button = .right, .x = 0, .y = 0, .target = input };
+            try std.testing.expect(try sidebar.handleBodyMouse(&right_click));
+            try std.testing.expect(wb.context_menu_service.current == null);
+            try std.testing.expectEqualSlices(*ExplorerItemType, selection_before, sidebar.tree.getSelection());
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+        }
+
+        test "Workbench: Explorer copy and paste commands create incrementally named files" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try window_fixture.seedBinary(allocator, io, &tmp, "paste-source.txt", "payload");
+            defer allocator.free(path);
+            const cut_source = try window_fixture.seedBinary(allocator, io, &tmp, "cut-source.txt", "moved");
+            defer allocator.free(cut_source);
+            try tmp.dir.createDirPath(io, "target");
+            try tmp.dir.createDirPath(io, "other");
+            const root = std.fs.path.dirname(path).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("filesExplorer.copy");
+            try std.testing.expect(wb.context_keys.getValue("fileCopied").boolean);
+            try std.testing.expect(!wb.context_keys.getValue("explorerResourceCut").boolean);
+
+            const target_path = try std.fs.path.join(allocator, &.{ root, "target" });
+            defer allocator.free(target_path);
+            try sidebar.revealPath(target_path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("filesExplorer.paste");
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            const expected = try std.fs.path.join(allocator, &.{ target_path, "paste-source.txt" });
+            defer allocator.free(expected);
+            _ = try std.Io.Dir.cwd().statFile(io, expected, .{});
+            const copied = try std.Io.Dir.cwd().readFileAlloc(io, expected, allocator, .limited(1024));
+            defer allocator.free(copied);
+            try std.testing.expectEqualStrings("payload", copied);
+
+            // Pasting again increments the copy name.
+            try sidebar.revealPath(target_path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("filesExplorer.paste");
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            const copy_name = try std.fs.path.join(allocator, &.{ target_path, "paste-source copy.txt" });
+            defer allocator.free(copy_name);
+            _ = try std.Io.Dir.cwd().statFile(io, copy_name, .{});
+
+            // Cut another file and paste it into an empty folder.
+            const other_path = try std.fs.path.join(allocator, &.{ root, "other" });
+            defer allocator.free(other_path);
+            try sidebar.revealPath(cut_source);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("filesExplorer.cut");
+            try std.testing.expect(wb.context_keys.getValue("explorerResourceCut").boolean);
+            try sidebar.revealPath(other_path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("filesExplorer.paste");
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            const moved_target = try std.fs.path.join(allocator, &.{ other_path, "cut-source.txt" });
+            defer allocator.free(moved_target);
+            _ = try std.Io.Dir.cwd().statFile(io, moved_target, .{});
+            try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, cut_source, .{}));
+            try std.testing.expect(!wb.context_keys.getValue("explorerResourceCut").boolean);
+        }
+
+        test "Workbench: Explorer select for compare, compare files and open to the side" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "left.txt", "left");
+            defer allocator.free(path_a);
+            const path_b = try window_fixture.seedBinary(allocator, io, &tmp, "right.txt", "right");
+            defer allocator.free(path_b);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("selectForCompare");
+            try std.testing.expect(wb.context_keys.getValue("resourceSelectedForCompare").boolean);
+            try std.testing.expectEqualStrings(path_a, sidebar.compare_resource.?);
+
+            try sidebar.revealPath(path_b);
+            pumpSidebarForTests(wb);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const body = wb.explorer.container.?.bodyRect("explorer").?;
+            const right_click = ui.MouseEvent{ .kind = .down, .button = .right, .x = body.x.snap() + 4, .y = body.y.snap() + 1 };
+            try dispatchWindowPointer(wb, right_click);
+            const menu = wb.context_menu_service.current orelse return error.MissingCompareMenu;
+            var has_compare = false;
+            for (menu.items.items) |item| if (std.mem.eql(u8, item.label, "Compare with Selected")) {
+                has_compare = true;
+            };
+            try std.testing.expect(has_compare);
+            wb.context_menu_service.hideContextMenu();
+            try wb.commands.execute("compareFiles");
+            var guard: usize = 0;
+            while (wb.editor_opening.isResolvingDiff() and guard < 5000) : (guard += 1) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.editor_opening.isResolvingDiff()) std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(wb.activeTab().?.diff != null);
+
+            wb.focusSidebar();
+            try sidebar.revealPath(path_b);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("explorer.openToSide");
+            try std.testing.expect(wb.groupCount() >= 2);
+            try std.testing.expectEqualStrings("right.txt", wb.activeTab().?.input.getName());
         }
     };
 }

@@ -13,6 +13,17 @@
 //! read at construction. The sticky rows reuse the Explorer row renderer, so
 //! they keep twisties, Nerd Font icons, compressed labels and indentation.
 //!
+//! Context menu: `ExplorerView.onContextMenu` is wired to the tree's
+//! right-click and Shift+F10 (the terminal has key_down only and no
+//! ContextMenu key). It selects unselected targets, preserves multi-selection,
+//! ignores editable inline inputs, clears focus on background right-click,
+//! updates the resource/explorer context keys and shows `MenuId.ExplorerContext`
+//! with the same `arg`/action-context data as upstream. Terminal adaptations:
+//! per-segment compressed folder navigation controllers are not ported, so a
+//! compressed row's menu target is its final element; the context menu paints
+//! through the shared `ui.ContextMenu` overlay. Reveal in OS and the web-only
+//! Download/Upload entries belong to unported native/web contributions.
+//!
 //! File change events arrive as `file:` URIs while the Explorer model stores
 //! canonical native paths. `recordFileChanges` converts them with
 //! `FileChangesEvent.nativeFileChanges` before running the upstream
@@ -125,6 +136,13 @@ const IEditorService = @import("../../../../services/editor/common/editorService
 const contextkey = @import("../../../../../platform/contextkey/common/contextkey.zig");
 const file_system = @import("../../../../../platform/files/common/files.zig");
 const files_configuration_mod = @import("../../../../services/filesConfiguration/common/filesConfigurationService.zig");
+const menu_service_mod = @import("../../../../../platform/actions/common/menuService.zig");
+const context_menus = @import("../../../../../platform/contextview/browser/contextMenuService.zig");
+const editor_resolver_mod = @import("../../../../services/editor/common/editorResolverService.zig");
+const clipboard_mod = @import("../../../../../platform/clipboard/common/clipboardService.zig");
+const std_uri = @import("../../../../../base/common/stdUri.zig");
+const context_keys_common = @import("../../../../common/contextkeys.zig");
+const actions_mod = @import("../../../../../platform/actions/common/actions.zig");
 const path_separators = if (std.fs.path.sep == '/') "/" else "/\\";
 
 /// Explorer resource context keys bound by `ExplorerView` upstream.
@@ -137,6 +155,18 @@ pub const ExplorerContextKeys = struct {
     resource_readonly: contextkey.IContextKey,
     resource_parent_readonly: contextkey.IContextKey,
     resource_moveable_to_trash: contextkey.IContextKey,
+    resource_available_editor_ids: contextkey.IContextKey,
+    resource_cut: contextkey.IContextKey,
+    file_copied: contextkey.IContextKey,
+    resource_selected_for_compare: contextkey.IContextKey,
+    resource: contextkey.IContextKey,
+    resource_scheme: contextkey.IContextKey,
+    resource_filename: contextkey.IContextKey,
+    resource_dirname: contextkey.IContextKey,
+    resource_path: contextkey.IContextKey,
+    resource_extname: contextkey.IContextKey,
+    has_resource: contextkey.IContextKey,
+    is_file_system_resource: contextkey.IContextKey,
 
     pub fn create(service: contextkey.IContextKeyService) !ExplorerContextKeys {
         return .{
@@ -146,13 +176,126 @@ pub const ExplorerContextKeys = struct {
             .resource_readonly = try service.createKey("explorerResourceReadonly", .{ .boolean = false }),
             .resource_parent_readonly = try service.createKey("explorerResourceParentReadonly", .{ .boolean = false }),
             .resource_moveable_to_trash = try service.createKey("explorerResourceMoveableToTrash", .{ .boolean = false }),
+            .resource_available_editor_ids = try service.createKey("explorerResourceAvailableEditorIds", .{ .string = "" }),
+            .resource_cut = try service.createKey("explorerResourceCut", .{ .boolean = false }),
+            .file_copied = try service.createKey("fileCopied", .{ .boolean = false }),
+            .resource_selected_for_compare = try service.createKey("resourceSelectedForCompare", .{ .boolean = false }),
+            .resource = try service.createKey("resource", null),
+            .resource_scheme = try service.createKey("resourceScheme", null),
+            .resource_filename = try service.createKey("resourceFilename", null),
+            .resource_dirname = try service.createKey("resourceDirname", null),
+            .resource_path = try service.createKey("resourcePath", null),
+            .resource_extname = try service.createKey("resourceExtname", null),
+            .has_resource = try service.createKey("resourceSet", .{ .boolean = false }),
+            .is_file_system_resource = try service.createKey("isFileSystemResource", .{ .boolean = false }),
         };
+    }
+
+    pub fn reset(self: *ExplorerContextKeys) void {
+        inline for (@typeInfo(ExplorerContextKeys).@"struct".field_names) |field| {
+            @field(self, field).reset();
+        }
     }
 };
 
 pub const EditableState = struct {
     stat: *ExplorerItem,
     data: workbench_views.IEditableData,
+};
+
+/// Port of the compressed navigation controller surface `getContext` reads
+/// upstream. Terminal compressed rows currently expose their final element,
+/// but the portable helper keeps the exact upstream controller rules so
+/// future per-segment navigation plugs in without changing this contract.
+pub const CompressedNavigationController = struct {
+    current: *ExplorerItem,
+    items: []const *ExplorerItem,
+};
+
+pub const CompressedNavigationControllerProvider = struct {
+    context: *anyopaque,
+    get: *const fn (*anyopaque, *ExplorerItem) ?[]const CompressedNavigationController,
+};
+
+/// Port of `getContext` from `explorerView.ts`.
+pub fn computeContext(
+    allocator: Allocator,
+    focus: []const *ExplorerItem,
+    selection: []const *ExplorerItem,
+    respect_multi_selection: bool,
+    controllers: ?CompressedNavigationControllerProvider,
+) ![]*ExplorerItem {
+    var focused: ?*ExplorerItem = if (focus.len > 0) focus[0] else null;
+    if (respect_multi_selection and selection.len > 1) focused = null;
+
+    var focused_controller: ?*const CompressedNavigationController = null;
+    if (focused) |item| {
+        if (controllers) |provider| {
+            if (provider.get(provider.context, item)) |controllers_list| {
+                if (controllers_list.len > 0) {
+                    focused_controller = &controllers_list[0];
+                    focused = controllers_list[0].current;
+                }
+            }
+        }
+    }
+
+    var selected: std.ArrayList(*ExplorerItem) = .empty;
+    errdefer selected.deinit(allocator);
+    for (selection) |stat| {
+        var controller: ?*const CompressedNavigationController = null;
+        if (controllers) |provider| {
+            if (provider.get(provider.context, stat)) |controllers_list| {
+                if (controllers_list.len > 0) controller = &controllers_list[0];
+            }
+        }
+        if (controller != null and focused != null and controller == focused_controller) {
+            if (focused.? == stat) try selected.append(allocator, stat);
+            continue;
+        }
+        if (controller) |info| {
+            try selected.appendSlice(allocator, info.items);
+        } else {
+            try selected.append(allocator, stat);
+        }
+    }
+
+    if (focused == null) {
+        if (respect_multi_selection) return selected.toOwnedSlice(allocator);
+        selected.deinit(allocator);
+        return allocator.alloc(*ExplorerItem, 0);
+    }
+    if (respect_multi_selection and std.mem.indexOfScalar(*ExplorerItem, selected.items, focused.?) != null) {
+        return selected.toOwnedSlice(allocator);
+    }
+    selected.deinit(allocator);
+    const result = try allocator.alloc(*ExplorerItem, 1);
+    result[0] = focused.?;
+    return result;
+}
+
+pub const getContext = computeContext;
+
+/// Context object carried by an Explorer context menu. It mirrors the
+/// delegate's `menuActionOptions` and `getActionsContext` payload while
+/// supplying menu `when` evaluation with the live selection keys the scoped
+/// tree service owns.
+pub const ExplorerContextMenu = struct {
+    sidebar: *Sidebar,
+    target: ?*ExplorerItem = null,
+    arg_resource: []const u8 = "",
+    action_resources: []const std.Uri = &.{},
+    selection_count: usize = 0,
+
+    fn getValue(context: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
+        const self: *ExplorerContextMenu = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, key, "listDoubleSelection")) return .{ .boolean = self.selection_count == 2 };
+        if (std.mem.eql(u8, key, "listMultiSelection")) return .{ .boolean = self.selection_count > 1 };
+        const service = self.sidebar.context_key_service orelse return .undefined_value;
+        return service.getContextKeyValue(key);
+    }
+
+    fn run(_: *ExplorerContextMenu, _: []const u8) !void {}
 };
 
 pub const Sidebar = struct {
@@ -197,6 +340,17 @@ pub const Sidebar = struct {
     context_keys: ?ExplorerContextKeys = null,
     files_configuration: ?*files_configuration_mod.FilesConfigurationService = null,
     file_service: ?*const file_system.IFileService = null,
+    menus: ?*menu_service_mod.MenuService = null,
+    context_menu: ?context_menus.IContextMenuService = null,
+    context_key_service: ?contextkey.IContextKeyService = null,
+    editor_resolver: ?editor_resolver_mod.IEditorResolverService = null,
+    clipboard_service: ?clipboard_mod.IClipboardService = null,
+    /// Cut items are dimmed like upstream `ExplorerService.cutItems`; paths
+    /// are owned snapshots since model items can be replaced by refreshes.
+    cut_paths: std.ArrayList([]u8) = .empty,
+    copied_resources: std.ArrayList([]u8) = .empty,
+    paste_should_move: bool = false,
+    compare_resource: ?[]u8 = null,
     readonly_listener: ?SignalSubscription = null,
     file_changes_listener: ?SignalSubscription = null,
     /// File changes are collected and debounced like upstream
@@ -358,7 +512,17 @@ pub const Sidebar = struct {
         self.files_filter.deinit();
         self.model.deinit();
         self.active_inline_edit = null;
+        self.freePathList(&self.cut_paths);
+        self.freePathList(&self.copied_resources);
+        if (self.compare_resource) |resource| self.allocator.free(resource);
+        self.compare_resource = null;
         self.allocator.destroy(self);
+    }
+
+    fn freePathList(self: *Sidebar, paths: *std.ArrayList([]u8)) void {
+        for (paths.items) |path| self.allocator.free(path);
+        paths.deinit(self.allocator);
+        paths.* = .empty;
     }
 
     fn isItemEditable(context: *anyopaque, item: *ExplorerItem) bool {
@@ -732,23 +896,78 @@ pub const Sidebar = struct {
         self.updateContextKeys();
     }
 
+    pub fn attachContextMenu(
+        self: *Sidebar,
+        menus: *menu_service_mod.MenuService,
+        context_menu: context_menus.IContextMenuService,
+        context_keys: contextkey.IContextKeyService,
+        editor_resolver: editor_resolver_mod.IEditorResolverService,
+        clipboard: clipboard_mod.IClipboardService,
+    ) void {
+        self.menus = menus;
+        self.context_menu = context_menu;
+        self.context_key_service = context_keys;
+        self.editor_resolver = editor_resolver;
+        self.clipboard_service = clipboard;
+    }
+
     fn onReadonlyChanged(self: *Sidebar) !void {
         self.updateContextKeys();
     }
 
     fn updateContextKeys(self: *Sidebar) void {
+        const focused = self.tree.focusedElement();
+        self.setContextKeys(focused);
+        self.updateMoveableToTrash(focused);
+    }
+
+    /// Port of `ExplorerView.setContextKeys`: updates the resource context keys
+    /// (including `ResourceContextKey`) for the selected/focused item, falling
+    /// back to the last workspace root like upstream.
+    pub fn setContextKeys(self: *Sidebar, stat_arg: ?*ExplorerItem) void {
         const keys = self.context_keys orelse return;
-        const selected = self.selectedNode();
-        var stat = selected;
-        if (stat == null) {
-            const folders = self.model.context.getWorkspace().folders.items;
-            if (folders.len > 0) {
-                stat = self.model.findClosest(folders[folders.len - 1].resource);
-            }
+        const workspace = self.model.context.getWorkspace();
+        const folders = workspace.folders.items;
+        var stat = stat_arg;
+        var resource_path: ?[]const u8 = null;
+        if (stat) |item| {
+            resource_path = item.resource;
+        } else if (folders.len > 0) {
+            const fallback = folders[folders.len - 1].resource;
+            stat = self.model.findClosest(fallback);
+            resource_path = fallback;
         }
+
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        if (resource_path) |path| {
+            const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = path } };
+            const uri_text = std.fmt.allocPrint(a, "{f}", .{uri}) catch path;
+            keys.resource.set(.{ .string = uri_text });
+            keys.resource_scheme.set(.{ .string = "file" });
+            keys.resource_filename.set(.{ .string = std.fs.path.basename(path) });
+            keys.resource_dirname.set(.{ .string = std.fs.path.dirname(path) orelse "" });
+            keys.resource_path.set(.{ .string = path });
+            keys.resource_extname.set(.{ .string = context_keys_common.ResourceContextKey.extnamePath(path) });
+            keys.has_resource.set(.{ .boolean = true });
+            keys.is_file_system_resource.set(.{ .boolean = if (self.file_service) |file_service| file_service.hasProvider(uri) else true });
+            keys.resource_available_editor_ids.set(.{ .string = self.availableEditorIds(a, path) });
+        } else {
+            keys.resource.set(.undefined_value);
+            keys.resource_scheme.set(.undefined_value);
+            keys.resource_filename.set(.undefined_value);
+            keys.resource_dirname.set(.undefined_value);
+            keys.resource_path.set(.undefined_value);
+            keys.resource_extname.set(.undefined_value);
+            keys.has_resource.set(.{ .boolean = false });
+            keys.is_file_system_resource.set(.{ .boolean = false });
+            keys.resource_available_editor_ids.set(.{ .string = "" });
+        }
+
         var is_readonly = false;
         var parent_readonly = false;
-        var moveable_to_trash = false;
         if (stat) |item| {
             const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = item.resource } };
             if (self.files_configuration) |files_configuration| {
@@ -757,21 +976,37 @@ pub const Sidebar = struct {
                     parent_readonly = files_configuration.isReadonly(.{ .scheme = "file", .path = .{ .raw = parent.resource } });
                 }
             }
-            if (selected != null) {
-                if (self.file_service) |file_service| {
-                    const enable_trash = if (self.reveal_configuration) |configuration|
-                        configuration.getBool("files.enableTrash", true)
-                    else
-                        true;
-                    moveable_to_trash = enable_trash and file_service.hasCapability(resource, file_system.FileSystemProviderCapabilities.Trash);
-                }
-            }
         }
         keys.resource_is_folder.set(.{ .boolean = if (stat) |item| item.is_directory else false });
         keys.resource_is_root.set(.{ .boolean = if (stat) |item| item.parent == null else false });
         keys.resource_readonly.set(.{ .boolean = if (stat != null) is_readonly else false });
         keys.resource_parent_readonly.set(.{ .boolean = if (stat != null) parent_readonly else false });
+    }
+
+    fn updateMoveableToTrash(self: *Sidebar, stat_arg: ?*ExplorerItem) void {
+        const keys = self.context_keys orelse return;
+        var moveable_to_trash = false;
+        if (stat_arg) |item| {
+            if (self.file_service) |file_service| {
+                const enable_trash = if (self.reveal_configuration) |configuration|
+                    configuration.getBool("files.enableTrash", true)
+                else
+                    true;
+                const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = item.resource } };
+                moveable_to_trash = enable_trash and file_service.hasCapability(resource, file_system.FileSystemProviderCapabilities.Trash);
+            }
+        }
         keys.resource_moveable_to_trash.set(.{ .boolean = moveable_to_trash });
+    }
+
+    fn availableEditorIds(self: *const Sidebar, allocator: Allocator, resource: []const u8) []const u8 {
+        const resolver = self.editor_resolver orelse return "";
+        var matches = resolver.getEditorMatches(allocator, resource, .{}) catch return "";
+        defer matches.deinit();
+        if (matches.has_exclusive_match) return "";
+        var ids: std.ArrayList([]const u8) = .empty;
+        for (matches.matches) |match| ids.append(allocator, match.editor.id) catch return "";
+        return std.mem.join(allocator, ",", ids.items) catch "";
     }
 
     pub fn hasPendingLoad(self: *const Sidebar) bool {
@@ -1138,6 +1373,12 @@ pub const Sidebar = struct {
         // Keep editing keys and any unconsumed keys from the focused inline
         // input away from tree navigation, like the browser input focus.
         if (self.inlineEditHasFocus()) return .none;
+        // ExplorerView listens to the tree's context-menu event; the terminal
+        // has only key_down, so Shift+F10 opens the menu here.
+        if (event.key == .f10 and event.mods.shift) {
+            self.openKeyboardContextMenu() catch {};
+            return .handled;
+        }
         // While the sticky widget owns the focus, upstream's
         // `list.stickyScroll*` commands take priority over the Explorer's own
         // Enter/Space handling. Tab enters the widget (the terminal analogue of
@@ -1199,6 +1440,15 @@ pub const Sidebar = struct {
             }
             return true;
         }
+        if (event.kind == .down and event.button == .right) {
+            const rect = self.last_rect;
+            if (event.x < rect.x.snap() or event.x >= rect.x.snap() + rect.w.snap() or
+                event.y < rect.y.snap() + self.header_rows or event.y >= rect.y.snap() + rect.h.snap())
+            {
+                return false;
+            }
+            return self.openMouseContextMenu(event);
+        }
         return switch (event.kind) {
             .move, .wheel => self.handleMouse(event),
             else => false,
@@ -1208,6 +1458,179 @@ pub const Sidebar = struct {
     /// Routes wheel and other pointer events to the ported tree viewport.
     pub fn handleMouse(self: *Sidebar, event: *const ui.MouseEvent) bool {
         return self.tree.handleMouse(event);
+    }
+
+    /// Port of `ExplorerView.onContextMenu`'s tree event handling. The tree's
+    /// context-menu event is produced for mouse right presses and keyboard
+    /// Shift+F10; editable inputs suppress the menu and unselected targets are
+    /// selected without forwarding the event.
+    fn openMouseContextMenu(self: *Sidebar, event: *const ui.MouseEvent) bool {
+        if (self.active_inline_edit) |edit| {
+            if (edit.inputElement()) |input| {
+                if (event.target) |target| if (input.contains(target)) return true;
+            }
+        }
+        const widget = &self.tree.tree.view.widget;
+        const index = widget.eventIndex(event);
+        const stat: ?*ExplorerItem = if (index) |value| self.tree.renderedItem(value) else null;
+        self.prepareContextMenuTarget(stat);
+        self.showExplorerContextMenu(stat, context_menus.Anchor.mouse(event)) catch {};
+        return true;
+    }
+
+    fn openKeyboardContextMenu(self: *Sidebar) !void {
+        if (self.inlineEditHasFocus()) return;
+        const focus_index = self.tree.tree.view.focusIndex();
+        const stat: ?*ExplorerItem = if (focus_index) |index|
+            self.tree.renderedItem(index)
+        else
+            self.tree.focusedElement();
+        self.prepareContextMenuTarget(stat);
+        const anchor = if (focus_index) |index|
+            self.contextRowAnchor(index)
+        else
+            context_menus.Anchor{ .x = self.last_rect.x.snap(), .y = self.last_rect.y.snap() + self.header_rows };
+        try self.showExplorerContextMenu(stat, anchor);
+    }
+
+    fn prepareContextMenuTarget(self: *Sidebar, stat: ?*ExplorerItem) void {
+        if (stat) |item| {
+            self.tree.setFocusElement(item);
+            var included = false;
+            for (self.tree.getSelection()) |selected| {
+                if (selected == item) {
+                    included = true;
+                    break;
+                }
+            }
+            if (!included) {
+                self.tree.setSelection(&.{item});
+                self.tree.setFocusElement(item);
+            }
+        } else {
+            // Background context menu clears the focus trait but preserves the
+            // selection, matching ListWidget.onContextMenu.
+            self.tree.setFocusElement(null);
+        }
+    }
+
+    fn contextRowAnchor(self: *Sidebar, index: usize) context_menus.Anchor {
+        const widget = &self.tree.tree.view.widget;
+        var rect = widget.last_rect;
+        if (rect.floatW() <= 0 or rect.floatH() <= 0) {
+            rect = ui.Rect.fromFloats(
+                @floatFromInt(self.last_rect.x.snap()),
+                @floatFromInt(self.last_rect.y.snap() + self.header_rows),
+                @floatFromInt(self.last_rect.w.snap()),
+                @floatFromInt(self.last_rect.h.snap() -| self.header_rows),
+            );
+        }
+        const top = widget.view.range_map.positionAt(@intCast(@min(index, self.tree.count() -| 1))) - widget.view.scroll_top;
+        const row_y = rect.y.snap() + (if (top <= 0) @as(usize, 0) else ui.cell.snap(top));
+        return .{
+            .x = rect.x.snap(),
+            .y = @min(row_y, rect.y.snap() + rect.h.snap() -| 1),
+            .width = rect.w.snap(),
+            .height = 1,
+        };
+    }
+
+    fn showExplorerContextMenu(self: *Sidebar, stat: ?*ExplorerItem, anchor: context_menus.Anchor) !void {
+        const menus = self.menus orelse return;
+        const popup = self.context_menu orelse return;
+        const keys = self.context_keys orelse return;
+        keys.file_copied.set(.{ .boolean = if (self.clipboard_service) |clipboard| clipboard.hasResources() else self.copied_resources.items.len > 0 });
+        self.setContextKeys(stat);
+        self.updateMoveableToTrash(stat);
+
+        const selection = self.tree.getSelection();
+        const menu = try context_menus.Menu.init(self.allocator, ExplorerContextMenu{
+            .sidebar = self,
+            .target = stat,
+            .selection_count = selection.len,
+        }, ExplorerContextMenu.run);
+        errdefer menu.deinit();
+        const arena = menu.arena.allocator();
+        const context = menu.getActionsContext(ExplorerContextMenu).?;
+        var resources: std.ArrayList(std.Uri) = .empty;
+        var selection_contains_target = false;
+        if (stat) |item| {
+            for (selection) |selected| {
+                if (selected == item) {
+                    selection_contains_target = true;
+                    break;
+                }
+            }
+        }
+        if (selection_contains_target) {
+            for (selection) |selected| {
+                try resources.append(arena, .{
+                    .scheme = try arena.dupe(u8, "file"),
+                    .path = .{ .raw = try arena.dupe(u8, selected.resource) },
+                });
+            }
+        } else if (stat) |item| {
+            try resources.append(arena, .{
+                .scheme = try arena.dupe(u8, "file"),
+                .path = .{ .raw = try arena.dupe(u8, item.resource) },
+            });
+        }
+        context.action_resources = resources.items;
+        if (stat) |item| {
+            context.arg_resource = try arena.dupe(u8, item.resource);
+        } else if (self.model.roots.items.len == 1) {
+            context.arg_resource = try arena.dupe(u8, self.model.roots.items[0].resource);
+        }
+
+        const evaluation: contextkey.IContext = .{ .context = context, .get_value = ExplorerContextMenu.getValue };
+        try menu.appendMenuActionsWithOptions(menus, actions_mod.menu_ids.ExplorerContext, evaluation, false, .{
+            .arg = context.arg_resource,
+            .should_forward_args = true,
+        });
+        if (menu.items.items.len == 0) {
+            menu.deinit();
+            return;
+        }
+        menu.on_hide = onContextMenuHide;
+        try popup.showContextMenu(menu, anchor);
+    }
+
+    fn onContextMenuHide(context: *anyopaque) void {
+        const menu_context: *ExplorerContextMenu = @ptrCast(@alignCast(context));
+        menu_context.sidebar.focusTreeDom();
+    }
+
+    pub fn isCut(self: *const Sidebar, item: *const ExplorerItem) bool {
+        for (self.cut_paths.items) |path| {
+            if (std.mem.eql(u8, path, item.resource)) return true;
+        }
+        return false;
+    }
+
+    /// Port of `ExplorerService.setToCopy` / `ExplorerView.itemsCopied`.
+    pub fn itemsCopied(self: *Sidebar, items: []const *ExplorerItem, cut: bool, _: ?[]const *ExplorerItem) void {
+        if (self.context_keys) |keys| {
+            keys.file_copied.set(.{ .boolean = items.len > 0 });
+            keys.resource_cut.set(.{ .boolean = cut and items.len > 0 });
+        }
+        self.freePathList(&self.cut_paths);
+        if (cut) {
+            for (items) |item| {
+                const copy = self.allocator.dupe(u8, item.resource) catch continue;
+                self.cut_paths.append(self.allocator, copy) catch self.allocator.free(copy);
+            }
+        }
+        self.freePathList(&self.copied_resources);
+        for (items) |item| {
+            const copy = self.allocator.dupe(u8, item.resource) catch continue;
+            self.copied_resources.append(self.allocator, copy) catch self.allocator.free(copy);
+        }
+        self.paste_should_move = cut;
+        self.rerenderBody();
+    }
+
+    pub fn clearCut(self: *Sidebar) void {
+        self.itemsCopied(&.{}, false, null);
     }
 
     pub fn clearHover(self: *Sidebar) void {
@@ -1494,19 +1917,30 @@ pub const Sidebar = struct {
     }
 
     /// Upstream `ExplorerView.getContext(respectMultiSelection)` for the
-    /// terminal tree's selection traits.
-    pub fn selectedItems(self: *Sidebar, allocator: Allocator) ![]*ExplorerItem {
+    /// terminal tree's selection and focus traits.
+    pub fn getContext(self: *Sidebar, allocator: Allocator, respect_multi_selection: bool) ![]*ExplorerItem {
+        var focus_buffer: [1]*ExplorerItem = undefined;
+        var focus: []const *ExplorerItem = &.{};
+        if (self.tree.focusedElement()) |item| {
+            focus_buffer[0] = item;
+            focus = focus_buffer[0..1];
+        }
+        const selection = self.tree.getSelection();
+        const raw = try computeContext(allocator, focus, selection, respect_multi_selection, null);
+        defer allocator.free(raw);
+        // Upstream `ExplorerService.getContext` wraps the view result in a Set.
         var items: std.ArrayList(*ExplorerItem) = .empty;
         errdefer items.deinit(allocator);
-        const indices = self.tree.tree.view.widget.getSelection();
-        if (indices.len > 0) {
-            for (indices) |index| {
-                if (self.renderedItem(index)) |item| try items.append(allocator, item);
-            }
-        } else if (self.selectedNode()) |item| {
+        for (raw) |item| {
+            if (std.mem.indexOfScalar(*ExplorerItem, items.items, item) != null) continue;
             try items.append(allocator, item);
         }
         return items.toOwnedSlice(allocator);
+    }
+
+    /// Upstream `ExplorerService.getContext(true)` / `ExplorerView.selectedItems`.
+    pub fn selectedItems(self: *Sidebar, allocator: Allocator) ![]*ExplorerItem {
+        return self.getContext(allocator, true);
     }
 
     pub fn renderedItem(self: *Sidebar, index: usize) ?*ExplorerItem {
@@ -1972,6 +2406,7 @@ pub const Sidebar = struct {
             }
         }
         const display_item = editable_stat orelse last_item;
+        const is_cut = self.isCut(last_item);
 
         const sticky_highlight = details.sticky and (details.sticky_hovered or details.sticky_focused);
         var fg = domFileForeground;
@@ -2008,12 +2443,14 @@ pub const Sidebar = struct {
             .overflow = .hidden,
             .background = bg,
             .color = fg,
+            .dim = is_cut,
         };
         if (sticky_highlight and details.sticky_focused) surface_style.bold = true;
         // The underline is only a fallback for a themed sticky border when the
         // terminal cannot draw cell borders; the default border color is null.
         if (details.sticky_last and !self.cell_borders and stickyScrollBorderColor(self.theme) != null) surface_style.underline = true;
         try template.surface.setStyle(surface_style);
+        if (is_cut) try template.surface.addClass(explorer_css.Class.cut) else template.surface.removeClass(explorer_css.Class.cut);
         if (details.sticky_last and self.cell_borders) {
             if (stickyScrollBorderColor(self.theme)) |color| try template.surface.setDecoration(.{ .hairline = .{
                 .color = color,
