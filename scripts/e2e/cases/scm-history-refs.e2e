@@ -7,6 +7,11 @@ sh <<SETUP
     git config user.name "Graph Fixture"
     git config user.email graph@example.invalid
     git config commit.gpgsign false
+    i=0
+    while [ "$i" -lt 60 ]; do
+        git commit --allow-empty -qm "Base $i"
+        i=$((i + 1))
+    done
     git add graph.txt
     git commit -qm Seed
     git checkout -qb feature
@@ -72,3 +77,16 @@ type Enter
 expect-not screen(:2) "Selected"
 expect screen(.sidepanel.scm.graph) "M-tip"
 expect-not screen(.sidepanel.scm.graph) "F-tip"
+
+# A scrolled Graph must survive selecting a row, pointer motion, and the
+# automatic Git status read caused by a working-tree file change.
+scroll .sidepanel.scm.graph, text="M-tip" down 12
+expect-not screen(.sidepanel.scm.graph) "M-tip"
+expect screen(.sidepanel.scm.graph) "Base "
+click .sidepanel.scm.graph, text="Base "
+hover .sidepanel.scm.graph, text="Base "
+file scroll.txt "Scroll marker\n"
+expect screen(.sidepanel.scm.changes) "scroll.txt"
+sh "sleep 2"
+expect-not screen(.sidepanel.scm.graph) "M-tip"
+expect screen(.sidepanel.scm.graph) "Base "

@@ -106,6 +106,20 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             return out.toOwnedSlice(allocator);
         }
 
+        fn pumpStatusForTests(workbench: anytype, repository: anytype, at: i64) !void {
+            const deadline = time_compat.milliTimestamp(std.testing.io) + 20_000;
+            while (repository.status_job == null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+                _ = workbench.window_events.dispatch(at);
+                if (repository.status_job == null) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+            }
+            try std.testing.expect(repository.status_job != null);
+            while (repository.status_job != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+                _ = workbench.window_events.dispatch(at);
+                if (repository.status_job != null) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+            }
+            try std.testing.expect(repository.status_job == null);
+        }
+
         /// Asserts that the local branch HEAD is the bare remote's `refs/heads/main`,
         /// proving a sync pushed the local commit.
         fn expectRemoteAtHead(allocator: Allocator, local_root: []const u8, remote_root: []const u8) !void {
@@ -2116,6 +2130,75 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
             try pumpHistoryForTests(workbench);
             try std.testing.expectEqual(@as(usize, 4), view.rows.items.len);
+        }
+
+        test "Workbench: Graph scroll survives background status refreshes" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            var number: usize = 0;
+            while (number < 20) : (number += 1) {
+                const message = try std.fmt.allocPrint(allocator, "scroll commit {d}", .{number});
+                defer allocator.free(message);
+                if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", message })) return error.SkipZigTest;
+            }
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try git_fixture.init(wb);
+            _ = try wb.showActivityById("scm");
+            try wb.layout.setSize(.sidebar, 40);
+            const view = wb.scm.history orelse return error.TestExpectedHistoryView;
+            view.setConfig(.{ .page_size = 20, .page_on_scroll = false });
+            try view.refresh(.reload);
+            try pumpHistoryForTests(wb);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const body = wb.scm.container.?.bodyRect("graph") orelse return error.TestExpectedGraphBody;
+            try dispatchWindowPointer(wb, .{ .kind = .wheel, .x = body.x.snap() + 5, .y = body.y.snap(), .delta_y = 3 });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 3), view.scroll);
+            try std.testing.expectEqual(@as(usize, 3), view.row_host.?.scrollTop());
+
+            // Selecting a row and moving the pointer must not change the
+            // viewport either.
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body.x.snap() + 5, .y = body.y.snap() + 1 });
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = body.x.snap() + 5, .y = body.y.snap() + 1 });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = body.x.snap() + 5, .y = body.y.snap() + 1 });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 3), view.scroll);
+            try std.testing.expect(view.selection_active);
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body.x.snap() + 5, .y = body.y.snap() + 2 });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 3), view.scroll);
+
+            // A file change runs the automatic status read. An automatic
+            // status read is not a history write operation, so it must not
+            // reload the Graph or move its viewport.
+            const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+            defer allocator.free(path);
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
+            const repository = wb.workspace_extensions.git.model.repository.?;
+            repository.onFileChange(path);
+            const due = repository.status_timer.at orelse return error.TestExpectedStatusTimer;
+            try pumpStatusForTests(wb, repository, due);
+            try pumpHistoryForTests(wb);
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 3), view.scroll);
+            try std.testing.expectEqual(@as(usize, 3), view.row_host.?.scrollTop());
+            try std.testing.expect(!view.isOutdated());
         }
 
         test "Workbench: git scm integration opens Graph Open Changes as a real virtualized multi-diff pane" {
