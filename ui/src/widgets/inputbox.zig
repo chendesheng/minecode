@@ -1031,10 +1031,11 @@ pub const InputBox = struct {
 
     fn rootStyle(self: *const InputBox, text_width: usize) style_mod.Style {
         var style: style_mod.Style = .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = if (self.borderless) .{ .percent = 100 } else .{ .cells = @floatFromInt(text_width) },
+            // The single terminal node stands in for upstream's
+            // `.monaco-inputbox` wrapper: it stays in normal flow and fills
+            // its host's content box.
+            .display = .block,
+            .width = if (self.borderless) null else .{ .cells = @floatFromInt(text_width) },
             .height = .{ .cells = @floatFromInt(if (self.multiline) self.content_rows else 1) },
             .overflow = .hidden,
             .color = self.color,

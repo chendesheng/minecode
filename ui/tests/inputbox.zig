@@ -549,6 +549,44 @@ test "InputBox: the focused placeholder stays in its original column" {
     try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.dim != 0);
 }
 
+test "InputBox: fills a flex holder in normal flow without clipping its first cell" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 20, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{
+        .position = .relative,
+        .display = .flex,
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1 },
+        .padding = .{ .left = 1 },
+        .overflow = .hidden,
+    });
+    const holder = try doc.createElement(.div);
+    try holder.setStyle(.{
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+    });
+    _ = try row.appendChild(holder);
+    doc.setRoot(row);
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    input.placeholder = "Search Extensions";
+    input.placeholder_when_focused = true;
+    const root = try input.build(doc, 17);
+    _ = try holder.appendChild(root);
+    try surface.paintFrame();
+
+    const row_text = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(row_text);
+    try std.testing.expectEqualStrings("Search Extensions", row_text);
+}
+
 test "InputBox: the native bar shares the first placeholder cell" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{

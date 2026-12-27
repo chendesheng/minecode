@@ -192,6 +192,39 @@ fn initTestView(allocator: std.mem.Allocator) !*views.ExtensionsListView {
     } });
 }
 
+test "Extension search field keeps its first character visible" {
+    const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 32, .rows = 1 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const view = try initTestView(allocator);
+    defer view.deinit();
+    view.focused = true;
+    view.input_focused = true;
+    try view.mountSearch(parent);
+    const rect = ui.Rect.fromFloats(0, 0, 32, 1);
+    try view.renderSearch(rect);
+    try ui_window.paintFrame();
+
+    const placeholder_row = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(placeholder_row);
+    try testing.expect(std.mem.indexOf(u8, placeholder_row, "Search Extensions") != null);
+
+    // The query is laid out inside the clipped input holder. Keep the whole
+    // composed query visible, including its first character.
+    for ([_][]const u8{ "c", "#" }) |text| {
+        var event = ui.KeyEvent{ .key = .{ .text = text } };
+        ui_window.document().dispatchEvent(&event);
+        try view.renderSearch(rect);
+        try ui_window.paintFrame();
+    }
+    try testing.expectEqualStrings("c#", view.queryText());
+    const query_row = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(query_row);
+    try testing.expect(std.mem.indexOf(u8, query_row, "c#") != null);
+}
+
 /// Drives the real DOM template through the view's normal render path. The
 /// list is virtualized, so one element is installed directly after init.
 fn renderSingleRow(parent: *ui.Node, view: *views.ExtensionsListView, window: *ui.Window, entry: *const IExtension, width: usize, height: usize) !void {
