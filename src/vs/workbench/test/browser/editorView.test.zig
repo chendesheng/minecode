@@ -3914,25 +3914,38 @@ test "view: diagnostic decoration classes map to cell flags" {
 }
 
 test "view: diagnostic flags select terminal underline styles" {
-    var error_style = ui.style.PaintStyle{};
+    const token_color: ui.Color = .{ .r = 10, .g = 20, .b = 30 };
+    var error_style = ui.style.PaintStyle{ .color = token_color };
     applyFlagPaint(&error_style, CellFlag.diagnostic_error, null, false);
     try std.testing.expect(error_style.underline == true);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, error_style.underline_style);
-    try std.testing.expectEqual(@as(u8, 241), error_style.color.?.r);
-    try std.testing.expectEqual(@as(u8, 76), error_style.color.?.g);
-    try std.testing.expectEqual(@as(u8, 76), error_style.color.?.b);
+    try std.testing.expectEqual(token_color, error_style.color.?);
+    try std.testing.expectEqual(@as(u8, 241), error_style.underline_color.?.r);
+    try std.testing.expectEqual(@as(u8, 76), error_style.underline_color.?.g);
+    try std.testing.expectEqual(@as(u8, 76), error_style.underline_color.?.b);
 
-    var warning_style = ui.style.PaintStyle{};
+    var warning_style = ui.style.PaintStyle{ .color = token_color };
     applyFlagPaint(&warning_style, CellFlag.diagnostic_warning, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, warning_style.underline_style);
+    try std.testing.expectEqual(token_color, warning_style.color.?);
+    try std.testing.expectEqual(@as(u8, 204), warning_style.underline_color.?.r);
+    try std.testing.expectEqual(@as(u8, 167), warning_style.underline_color.?.g);
 
-    var info_style = ui.style.PaintStyle{};
+    var info_style = ui.style.PaintStyle{ .color = token_color };
     applyFlagPaint(&info_style, CellFlag.diagnostic_info, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, info_style.underline_style);
+    try std.testing.expectEqual(token_color, info_style.color.?);
+    try std.testing.expectEqual(@as(u8, 55), info_style.underline_color.?.r);
+    try std.testing.expectEqual(@as(u8, 148), info_style.underline_color.?.g);
+    try std.testing.expectEqual(@as(u8, 255), info_style.underline_color.?.b);
 
-    var hint_style = ui.style.PaintStyle{};
+    var hint_style = ui.style.PaintStyle{ .color = token_color };
     applyFlagPaint(&hint_style, CellFlag.diagnostic_hint, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.dotted, hint_style.underline_style);
+    try std.testing.expectEqual(token_color, hint_style.color.?);
+    try std.testing.expectEqual(@as(u8, 138), hint_style.underline_color.?.r);
+    try std.testing.expectEqual(@as(u8, 138), hint_style.underline_color.?.g);
+    try std.testing.expectEqual(@as(u8, 138), hint_style.underline_color.?.b);
 
     var unnecessary_style = ui.style.PaintStyle{};
     applyFlagPaint(&unnecessary_style, CellFlag.diagnostic_unnecessary, null, false);
@@ -4137,6 +4150,57 @@ test "view: marker error ranges paint a curly underline" {
         try std.testing.expectEqual(ui.UnderlineStyle.curly, ui.cell.underlineStyleOf(attrs));
     }
     try std.testing.expect((grid.attrs[grid.index(gutter + 4, 0)] & ui.cell.Attr.underline) == 0);
+}
+
+test "view: hint ranges keep syntax foreground and color only the underline" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    var marker_service = MarkerService.init(allocator);
+    defer marker_service.deinit();
+    const marker_decorations = try MarkerDecorationsService.init(allocator, &marker_service);
+    defer marker_decorations.deinit();
+
+    const editor = try editor_all.createFromText(allocator, io, "private byte[] _outBuffer = new byte[kBufferSize];", "CodecBase.cs", 80, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.attachLanguageServices(null, &marker_service, marker_decorations);
+
+    var resource = try markers_mod.Resource.fromUri(allocator, editor.model.uri());
+    defer resource.deinit(allocator);
+    // Roslyn publishes a tagless Hint for the unused field. MarkerDecorations
+    // shortens hints to two characters, like upstream, but only the squiggle
+    // color changes; the identifier keeps its token foreground.
+    try marker_service.changeOne("csharp", resource, &.{
+        .{
+            .message = "Private member is unused",
+            .severity = markers_mod.MarkerSeverity.Hint,
+            .start_line_number = 1,
+            .start_column = 16,
+            .end_line_number = 1,
+            .end_column = 26,
+        },
+    }, null);
+
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const grid = view.surface.grid();
+    const gutter = editor.gutterWidth();
+    const token_fg = grid.fg[grid.index(gutter + 18, 0)];
+    for (15..17) |col| {
+        const index = grid.index(gutter + col, 0);
+        try std.testing.expectEqual(token_fg, grid.fg[index]);
+        try std.testing.expect((grid.attrs[index] & ui.cell.Attr.underline) != 0);
+        try std.testing.expectEqual(ui.UnderlineStyle.dotted, ui.cell.underlineStyleOf(grid.attrs[index]));
+        try std.testing.expectEqual(ui.cell.packColor(.{ .r = 138, .g = 138, .b = 138 }), grid.underline_fg[index]);
+    }
+    try std.testing.expect((grid.attrs[grid.index(gutter + 18, 0)] & ui.cell.Attr.underline) == 0);
 }
 
 test "View: block decorations paint a bordered range under the text" {

@@ -3220,20 +3220,23 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u64, palette: ?IColorTh
         style.color = themedColor(palette, "editorBracketMatch.border", bracket_match_foreground);
         style.underline = true;
     }
+    // Upstream diagnostic squiggles color only the CSS border; the glyph keeps
+    // its syntax token color. Cells carry the underline color separately via
+    // SGR 58, falling back to the token foreground on terminals without it.
     if (flag & CellFlag.diagnostic_error != 0) {
-        style.color = themedColor(palette, "editorError.foreground", diagnostic_error_color);
+        style.underline_color = themedColor(palette, "editorError.foreground", diagnostic_error_color);
         style.underline = true;
         style.underline_style = .curly;
     } else if (flag & CellFlag.diagnostic_warning != 0) {
-        style.color = themedColor(palette, "editorWarning.foreground", diagnostic_warning_color);
+        style.underline_color = themedColor(palette, "editorWarning.foreground", diagnostic_warning_color);
         style.underline = true;
         style.underline_style = .curly;
     } else if (flag & CellFlag.diagnostic_info != 0) {
-        style.color = themedColor(palette, "editorInfo.foreground", diagnostic_info_color);
+        style.underline_color = themedColor(palette, "editorInfo.foreground", diagnostic_info_color);
         style.underline = true;
         style.underline_style = .curly;
     } else if (flag & CellFlag.diagnostic_hint != 0) {
-        style.color = themedColor(palette, "editorHint.foreground", diagnostic_hint_color);
+        style.underline_color = themedColor(palette, "editorHint.foreground", diagnostic_hint_color);
         style.underline = true;
         style.underline_style = .dotted;
     }
