@@ -32,10 +32,9 @@ runs:
         path: .zig-cache
         key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
     # Zig 0.17 keeps downloaded source packages outside .zig-cache.
-    # Share the small, hash-pinned package cache with the Linux
-    # test, build and musl jobs so a Codeberg outage need not break a warm build.
+    # Share the small, hash-pinned package cache across test, build and release
+    # jobs on each OS so a Codeberg outage need not break a cold build.
     - name: Cache Zig source packages
-      if: runner.os == 'Linux'
       uses: actions/cache@v5
       with:
         path: zig-pkg
