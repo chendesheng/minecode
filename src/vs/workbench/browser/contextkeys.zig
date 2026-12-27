@@ -148,6 +148,9 @@ pub const WorkbenchContextKeysHandler = struct {
     panel_maximized: contextkeys.IContextKey,
     panel_position: contextkeys.IContextKey,
     panel_alignment: contextkeys.IContextKey,
+    workbench_state: contextkeys.IContextKey,
+    enter_multi_root_workspace_support: contextkeys.IContextKey,
+    state_listener: SignalSubscription = undefined,
     position_listener: usize,
     alignment_listener: usize,
     dirty_listener: usize,
@@ -193,6 +196,8 @@ pub const WorkbenchContextKeysHandler = struct {
             .panel_maximized = try keys.createKey("panelMaximized", .{ .boolean = false }),
             .panel_position = try keys.createKey("panelPosition", .{ .string = "bottom" }),
             .panel_alignment = try keys.createKey("panelAlignment", .{ .string = "center" }),
+            .workbench_state = try keys.createKey("workbenchState", null),
+            .enter_multi_root_workspace_support = try keys.createKey("enterMultiRootWorkspaceSupport", .{ .boolean = true }),
             .position_listener = undefined,
             .alignment_listener = undefined,
             .dirty_listener = undefined,
@@ -206,6 +211,8 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updatePartVisibility();
         self.panel_position.set(.{ .string = @tagName(layout.getPanelPosition()) });
         self.panel_alignment.set(.{ .string = @tagName(layout.getPanelAlignment()) });
+        // The terminal is a native desktop host, matching upstream isNative.
+        self.enter_multi_root_workspace_support.set(.{ .boolean = true });
         self.zen_listener = try layout.on_did_change_zen_mode.listen(self, onZenMode);
         errdefer layout.on_did_change_zen_mode.unlisten(self.zen_listener);
         self.centered_listener = try layout.on_did_change_main_editor_centered.listen(self, onCenteredLayout);
@@ -226,6 +233,8 @@ pub const WorkbenchContextKeysHandler = struct {
         try self.updateWorkspaceFolderCountContextKey();
         self.folders_listener = try self.context_service.on_did_change_workspace_folders.listenSignal(self, updateWorkspaceFolderCountContextKey);
         errdefer self.folders_listener.dispose();
+        self.state_listener = try self.context_service.on_did_change_workbench_state.listenSignal(self, onWorkbenchStateChanged);
+        errdefer self.state_listener.dispose();
         self.active_listener = try editors.on_did_active_editor_change.listenSignal(self, updateEditor);
         errdefer self.active_listener.dispose();
         self.visible_listener = try editors.on_did_visible_editors_change.listenSignal(self, updateEditor);
@@ -247,6 +256,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.group_keys.dispose();
         self.tab_listener.dispose();
         self.folders_listener.dispose();
+        self.state_listener.dispose();
         self.working_copy_service.on_did_change_dirty.unlisten(self.dirty_listener);
         self.layout_service.on_did_change_panel_position.unlisten(self.position_listener);
         self.layout_service.on_did_change_panel_alignment.unlisten(self.alignment_listener);
@@ -257,6 +267,20 @@ pub const WorkbenchContextKeysHandler = struct {
 
     fn updateWorkspaceFolderCountContextKey(self: *@This()) !void {
         self.window_keys.workspace_folder_count.set(.{ .number = @floatFromInt(self.context_service.getWorkspace().folders.items.len) });
+        try self.updateWorkbenchStateContextKey();
+    }
+
+    fn onWorkbenchStateChanged(self: *@This()) !void {
+        try self.updateWorkbenchStateContextKey();
+    }
+
+    fn updateWorkbenchStateContextKey(self: *@This()) !void {
+        const state: []const u8 = switch (self.context_service.getWorkbenchState()) {
+            .EMPTY => "empty",
+            .FOLDER => "folder",
+            .WORKSPACE => "workspace",
+        };
+        self.workbench_state.set(.{ .string = state });
     }
 
     /// A terminal document shares its command scope. Follow DOM focus as

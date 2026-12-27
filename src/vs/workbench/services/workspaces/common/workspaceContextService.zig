@@ -80,6 +80,22 @@ pub const WorkspaceContextService = struct {
         self.on_did_change_workspace_folders.fire(.{ .added = &added }) catch {};
     }
 
+    /// Removes one workspace folder and notifies listeners like upstream
+    /// `IWorkspaceEditingService.removeFolders`.
+    pub fn removeFolder(self: *WorkspaceContextService, resource: []const u8) !void {
+        const index = for (self.workspace.folders.items, 0..) |folder, i| {
+            if (std.mem.eql(u8, folder.resource, resource)) break i;
+        } else return;
+        const previous = self.getWorkbenchState();
+        const removed = self.workspace.folders.orderedRemove(index);
+        for (self.workspace.folders.items, 0..) |*folder, i| folder.index = i;
+        self.notifyStateChanged(previous);
+        const removed_slice = [_]WorkspaceFolder{removed};
+        self.on_did_change_workspace_folders.fire(.{ .removed = &removed_slice }) catch {};
+        var copy = removed;
+        copy.deinit(self.allocator);
+    }
+
     /// Update the portable workspace without replacing the service and its
     /// listeners. The configuration owner publishes the folder event once
     /// the new configuration has been loaded. The replacement then owns
