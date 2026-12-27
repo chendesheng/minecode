@@ -233,6 +233,10 @@ pub fn ObjectTree(comptime T: type) type {
             self.view.setFocusNode(node);
         }
 
+        pub fn focusedNode(self: *Self) ?*Model.Node {
+            return self.view.focusedNode();
+        }
+
         pub fn setFilter(self: *Self, filter: ?tree.TreeFilter(T)) !void {
             if (filter) |value| {
                 self.filter_adapter = .{ .tree_filter = value };
@@ -617,6 +621,10 @@ pub fn CompressibleObjectTree(comptime T: type) type {
 
         pub fn setFocusNode(self: *Self, node: ?*Model.Node) void {
             self.view.setFocusNode(node);
+        }
+
+        pub fn focusedNode(self: *Self) ?*Model.Node {
+            return self.view.focusedNode();
         }
 
         pub fn rerender(self: *Self, element: ?T) void {

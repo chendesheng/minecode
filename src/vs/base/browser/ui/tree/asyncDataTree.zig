@@ -757,6 +757,23 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
         }
 
+        /// `AbstractTree.focusedNode` projected through the compressible
+        /// element mapper, mirroring `selectionNode`.
+        pub fn focusedNode(self: *Self) ?*NodeType {
+            const model_node = self.tree.focusedNode() orelse return null;
+            if (comptime compressible) {
+                const compressed_node = model_node.element orelse return null;
+                return compressedLast(&compressed_node);
+            } else {
+                return model_node.element;
+            }
+        }
+
+        pub fn focusedElement(self: *Self) ?T {
+            const node = self.focusedNode() orelse return null;
+            return node.element;
+        }
+
         pub fn getSelection(self: *Self) []const T {
             self.selection_elements_buf.clearRetainingCapacity();
             for (self.tree.getSelection()) |node| {
@@ -803,6 +820,19 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             } else {
                 self.tree.setSelectionElement(null);
             }
+        }
+
+        /// `ListWidget.onContextMenu` moves the focus trait without changing
+        /// the selection. Resolve the async node back to its backing model
+        /// node so focus and rendered selection stay independent.
+        pub fn setFocusElement(self: *Self, element: ?T) void {
+            var model_node: ?*BackingTree.Node = null;
+            if (element) |value| {
+                if (self.nodes.get(value)) |node| {
+                    model_node = self.tree.model.getNode(node) catch null;
+                }
+            }
+            self.tree.setFocusNode(model_node);
         }
 
         /// Reveal a loaded element without changing its selection in O(depth).
