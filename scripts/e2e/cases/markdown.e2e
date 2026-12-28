@@ -329,8 +329,11 @@ expect {
     screen(.context-menu) contains "Paste"
 }
 screen(.context-menu).click("Copy")
-expect clipboard.text == "Arrived"
-expect screen(.markdown.preview, onRow="Arrived at destination.", bg="#ebbc62") contains "Arrived"
+# The clipboard write can arrive with the only frame showing copy feedback.
+expect {
+    clipboard.text == "Arrived"
+    screen(.markdown.preview, onRow="Arrived at destination.", bg="#ebbc62") contains "Arrived"
+}
 expect screen(.markdown.preview, onRow="Arrived at destination.", bg="#345678") contains "Arrived"
 
 # Right-clicking a rendered link offers Open Link and Copy Link.
