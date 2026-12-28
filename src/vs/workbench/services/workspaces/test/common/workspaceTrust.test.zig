@@ -3,6 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Storage = @import("../../../../../platform/storage/common/storage.zig").StorageService;
+const std_uri = @import("../../../../../base/common/stdUri.zig");
 const Workspace = @import("../../common/workspaceContextService.zig").WorkspaceContextService;
 const Trust = @import("../../common/workspaceTrust.zig").WorkspaceTrustManagementService;
 
@@ -49,6 +50,47 @@ test "Workspace trust: explicit grants survive restart and only cover canonical 
     try testing.expect(!try restored.getUriTrustInfo(a, file(parent)));
     try testing.expect(!try restored.getUriTrustInfo(a, file(sibling)));
     try testing.expect(!try restored.getUriTrustInfo(a, .{ .scheme = "git", .path = .{ .raw = repo } }));
+}
+
+test "Workspace trust: persisted path segments match a reopened relative folder" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "repo #1/src");
+    try tmp.dir.createDirPath(io, "repo #10");
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const parent = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const db = try std.fs.path.join(a, &.{ parent, "sharedStorage", "state.vscdb" });
+    const saved_path = try std.fs.path.join(a, &.{ parent, "repo #1", "..", "repo #1", "." });
+    const saved_uri = try std_uri.fileUriComponents(a, file(saved_path), .components);
+    const relative = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    const sibling = try std.fs.path.join(a, &.{ relative, "repo #10" });
+    const storage_key = "content.trust.model.key";
+    const value = try std.json.Stringify.valueAlloc(a, .{ .uriTrustInfo = .{
+        .{ .uri = .{ .scheme = "file", .authority = try std_uri.authority(saved_uri, a), .path = try std_uri.path(saved_uri, a) }, .trusted = true },
+        .{ .uri = .{ .scheme = "file", .path = sibling }, .trusted = true },
+    } }, .{});
+    {
+        const storage = try Storage.init(testing.allocator);
+        defer storage.deinit();
+        try storage.attachApplicationSharedStorage(io, db);
+        try storage.store(storage_key, .{ .string = value }, .application_shared, .machine);
+        try storage.flush(.shutdown);
+    }
+
+    const storage = try Storage.init(testing.allocator);
+    defer storage.deinit();
+    try storage.attachApplicationSharedStorage(io, db);
+    const workspace = try Workspace.initEmpty(testing.allocator, "loose file");
+    defer workspace.deinit();
+    const restored: Trust = .{ .workspace = workspace, .io = io, .storage = storage.interface() };
+    const reopened = try std.fs.path.join(a, &.{ relative, "repo #10", "..", "repo #1" });
+    const descendant = try std.fs.path.join(a, &.{ relative, "repo #1", "src" });
+    try testing.expectEqual(true, try restored.requestResourcesTrust(a, file(reopened)));
+    try testing.expectEqual(true, try restored.requestResourcesTrust(a, file(descendant)));
+    try testing.expectEqual(null, try restored.requestResourcesTrust(a, file(sibling)));
 }
 
 const Io = std.Io;

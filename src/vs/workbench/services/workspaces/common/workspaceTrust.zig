@@ -77,8 +77,8 @@ pub const WorkspaceTrustManagementService = struct {
         };
     }
 
-    // Compare the resolved resource with the original grant. Resolving the
-    // saved path again could follow a replacement symlink outside that grant.
+    // Match the path normalization in VS Code's ExtUri.isEqualOrParent.
+    // Normalize saved paths lexically so a replacement symlink cannot move a grant.
     pub fn isTrustedPath(self: WorkspaceTrustManagementService, arena: std.mem.Allocator, canonical: []const u8) !bool {
         if (try self.isInsideWorkspace(arena, canonical)) return true;
         const info = try self.loadTrustInfo(arena);
@@ -88,7 +88,8 @@ pub const WorkspaceTrustManagementService = struct {
             if (uri.authority.len != 0 and builtin.os.tag != .windows) continue;
             const root = try std_uri.fsPath(.{ .scheme = uri.scheme, .host = .{ .raw = uri.authority }, .path = .{ .raw = uri.path } }, arena);
             if (!std.fs.path.isAbsolute(root)) continue;
-            if (try std_uri.isEqualOrParent(fileUri(canonical), fileUri(root), arena, builtin.os.tag == .windows)) return true;
+            const normalized = try std.fs.path.resolveAlloc(arena, &.{root});
+            if (try std_uri.isEqualOrParent(fileUri(canonical), fileUri(normalized), arena, builtin.os.tag == .windows)) return true;
         }
         return false;
     }
