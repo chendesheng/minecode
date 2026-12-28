@@ -557,14 +557,7 @@ pub const Window = struct {
         };
         for (matches) |match| {
             const layout_box = self.box_tree.find(match.node) orelse continue;
-            var rect = style.Rect.intersect(layout_box.rect, viewport);
-            var ancestor = layout_box.parent;
-            while (ancestor) |parent| : (ancestor = parent.parent) {
-                if (parent.isText()) continue;
-                if (parent.styleConst().overflow != .visible) {
-                    rect = style.Rect.intersect(rect, parent.paddingRect());
-                }
-            }
+            const rect = style.Rect.intersect(layout_box.clippedRect(), viewport);
             if (rect.isEmpty()) continue;
             const left = @max(@as(i32, 0), rect.x.round());
             const top = @max(@as(i32, 0), rect.y.round());

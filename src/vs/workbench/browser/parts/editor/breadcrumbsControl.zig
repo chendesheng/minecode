@@ -463,6 +463,9 @@ pub const BreadcrumbsControl = struct {
             const row = try title.appendChild(try doc.createElement(.div));
             errdefer row.remove();
             try row.setTestId("editor.breadcrumbs");
+            // The row handles focus and delegated presses. Only its items
+            // and the optional editor-type button are F4 targets.
+            try row.setAttribute("data-hint-ignore-self", "");
             row.setFocusable(true);
             try row.setTabIndex(-1);
             try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse });

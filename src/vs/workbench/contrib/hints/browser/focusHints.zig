@@ -44,22 +44,19 @@ pub fn buildFlatTargets(allocator: std.mem.Allocator, doc: *ui.Document, viewpor
 }
 
 /// Include controls whose activation is delegated to the containing part.
-/// Keep the rendered order and clip status labels to their visible group.
+/// Use the same ancestor clips as the DOM pass, including status bar groups.
 pub const Chrome = struct {
     panel: *const @import("../../../browser/parts/panel/panelPart.zig").PanelPart,
     sidebar: *const @import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart,
     statusbar: *const @import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarPart,
 
-    pub fn appendTargets(self: Chrome, targets: *std.ArrayList(*HintNode), allocator: std.mem.Allocator) !void {
-        for (self.panel.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
-        for (self.panel.title_action_nodes.items) |action| try appendClickHint(targets, allocator, action.node.boundingRect());
-        for (self.sidebar.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
-        for (self.sidebar.bar_nodes.items) |button| try appendClickHint(targets, allocator, button.node.boundingRect());
-        for (self.statusbar.nodes.items) |entry| {
-            const group = entry.container_node.parent orelse continue;
-            const visible = ui.Rect.intersect(entry.label_node.boundingRect(), group.boundingRect());
-            if (visible.w.snap() != 0) try appendClickHint(targets, allocator, visible);
-        }
+    pub fn appendTargets(self: Chrome, targets: *std.ArrayList(*HintNode), allocator: std.mem.Allocator, viewport: ui.Rect) !void {
+        const visible = ui.hint_overlay.visibleTargetRect;
+        for (self.panel.title_nodes.items) |tab| try appendClickHint(targets, allocator, visible(tab.node, viewport));
+        for (self.panel.title_action_nodes.items) |action| try appendClickHint(targets, allocator, visible(action.node, viewport));
+        for (self.sidebar.title_nodes.items) |tab| try appendClickHint(targets, allocator, visible(tab.node, viewport));
+        for (self.sidebar.bar_nodes.items) |button| try appendClickHint(targets, allocator, visible(button.node, viewport));
+        for (self.statusbar.nodes.items) |entry| try appendClickHint(targets, allocator, visible(entry.label_node, viewport));
     }
 };
 

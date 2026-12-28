@@ -332,6 +332,94 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(!workbench.focus_hints.?.isActive());
         }
 
+        test "Workbench: F4 gives each breadcrumb item one clickable hint" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "src/example.txt", "hello world");
+            defer allocator.free(path);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setWorkspaceFolders(&.{root});
+            try wb.openPath(path);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+
+            const control = wb.breadcrumbs.activeControl().?;
+            const row = control.dom_row.?.boundingRect();
+            const items = control.widget.item_nodes.items;
+            try std.testing.expectEqual(2, items.len);
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .f4 }));
+            const overlay = &wb.focus_hints.?.overlay.?;
+            var count: usize = 0;
+            for (overlay.level) |hint| {
+                if (hint.rect.y.snap() == row.y.snap() and !ui.Rect.intersect(row, hint.rect).isEmpty()) count += 1;
+            }
+            try std.testing.expectEqual(items.len, count);
+            var labels: [2][2]u8 = undefined;
+            for (items, &labels) |item, *label| {
+                const rect = item.boundingRect();
+                label.* = for (overlay.level) |hint| {
+                    if (std.meta.eql(rect, hint.rect)) break hint.label;
+                } else return error.MissingBreadcrumbHint;
+            }
+            for (labels[1]) |ch| {
+                var key = ui.KeyEvent{ .key = .{ .char = ch } };
+                try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &key, null));
+            }
+            try std.testing.expect(!overlay.active);
+            try std.testing.expect(wb.breadcrumbs.pickerVisible());
+            try std.testing.expectEqual(@as(?usize, 1), control.widget.selected);
+        }
+
+        test "Workbench: F4 in Zen Mode omits hidden controls" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "build.zig", "const x = 1;");
+            defer a.free(path);
+            const settings = try seedFile(a, io, &tmp, "settings.json",
+                \\{"zenMode.showTabs":"none","zenMode.centerLayout":false,"zenMode.hideLineNumbers":false}
+            );
+            defer a.free(settings);
+            const window = try TestWindow.init(a, io, &.{}, 80, 29);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings});
+            try wb.initSidebar(std.fs.path.dirname(path).?);
+            try wb.openPath(path);
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+            try wb.layout_api.toggleZenMode();
+            try terminal.renderFrame(wb, &out.writer);
+            try std.testing.expect(!wb.layout_api.isVisible(.sidebar));
+            try std.testing.expect(!wb.layout_api.isVisible(.statusbar));
+            const control = wb.breadcrumbs.activeControl().?;
+            const row = control.dom_row.?.boundingRect();
+            try std.testing.expectEqual(1, control.widget.itemCount());
+
+            // Zen Mode keeps the Explorer and status bar mounted in clipped
+            // parts. Neither should place hints over the frame or file name.
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .f4 }));
+            const overlay = &wb.focus_hints.?.overlay.?;
+            var count: usize = 0;
+            for (overlay.level) |hint| {
+                try std.testing.expect(hint.rect.y.snap() >= row.y.snap());
+                if (hint.rect.y.snap() == row.y.snap()) {
+                    try std.testing.expectEqual(control.widget.item_nodes.items[0].boundingRect(), hint.rect);
+                    count += 1;
+                }
+            }
+            try std.testing.expectEqual(1, count);
+        }
+
         test "Workbench: F4 labels all visible focusable targets at once" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

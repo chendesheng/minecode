@@ -348,6 +348,7 @@ pub const SpinnerObserver = struct {
 pub const GeometryProvider = struct {
     context: *anyopaque,
     bounding_rect: *const fn (context: *anyopaque, node: *const Node) Rect,
+    clipped_bounding_rect: ?*const fn (context: *anyopaque, node: *const Node) Rect = null,
     element_from_point: ?*const fn (*anyopaque, usize, usize) ?*Node = null,
     text_column_at: ?*const fn (*anyopaque, *const Node, usize, usize) ?usize = null,
     list_marker: ?*const fn (*anyopaque, *const Node) []const u8 = null,
@@ -1385,12 +1386,23 @@ pub const Node = struct {
     /// geometry must first ensure layout (e.g. Surface.ensureLayout).
     /// Detached nodes and nodes without an attached box return an empty rect.
     pub fn boundingRect(self: *const Node) Rect {
-        const doc = self.ownerDocument();
-        const provider = doc.geometry_provider orelse return .{};
-        var ancestor = self;
-        while (ancestor.parent) |parent| ancestor = parent;
-        if (ancestor != doc.root) return .{};
+        const provider = self.attachedGeometryProvider() orelse return .{};
         return provider.bounding_rect(provider.context, self);
+    }
+
+    /// Border box after ancestor overflow clips, without accounting for
+    /// overlapping siblings. Uses the same completed layout as boundingRect.
+    pub fn clippedBoundingRect(self: *const Node) Rect {
+        const provider = self.attachedGeometryProvider() orelse return .{};
+        const rect = provider.clipped_bounding_rect orelse provider.bounding_rect;
+        return rect(provider.context, self);
+    }
+
+    fn attachedGeometryProvider(self: *const Node) ?GeometryProvider {
+        const doc = self.ownerDocument();
+        const root = doc.root orelse return null;
+        if (!root.contains(self)) return null;
+        return doc.geometry_provider;
     }
 
     /// Map a cell in the last layout to a column in this block's inline text.

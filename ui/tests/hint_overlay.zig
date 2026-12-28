@@ -1,6 +1,60 @@
 const std = @import("std");
 const ui = @import("ui");
 
+test "hint overlay clips targets to visible cells and skips hidden descendants" {
+    const a = std.testing.allocator;
+    var window = try ui.Window.init(a, .{ .cols = 20, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const viewport = ui.Rect.fromFloats(0, 0, 20, 4);
+    const panel = try root.appendChild(try doc.createElement(.div));
+    var style = ui.Style{
+        .position = .absolute,
+        .left = .{ .cells = 4 },
+        .top = .{ .cells = 1 },
+        .width = .{ .cells = 5 },
+        .height = .{ .cells = 1 },
+        .overflow = .clip,
+    };
+    try panel.setStyle(style);
+    const button = try panel.appendChild(try doc.createElement(.div));
+    try button.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 3 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 1 },
+        .pointer = .pointer,
+    });
+    try window.paintFrame();
+    const targets = try ui.hint_overlay.collectDomTargets(a, doc, viewport, null);
+    defer a.free(targets);
+    try std.testing.expectEqual(1, targets.len);
+    try std.testing.expectEqual(ui.Rect.fromFloats(7, 1, 8, 1), button.boundingRect());
+    try std.testing.expectEqual(ui.Rect.fromFloats(7, 1, 2, 1), targets[0].rect);
+
+    style.overflow = .hidden;
+    style.width = .{ .cells = 0 };
+    try panel.setStyle(style);
+    try window.paintFrame();
+    try std.testing.expect(ui.hint_overlay.visibleTargetRect(button, viewport).isEmpty());
+    style.overflow = .visible;
+    try panel.setStyle(style);
+    try window.paintFrame();
+    try std.testing.expectEqual(button.boundingRect(), ui.hint_overlay.visibleTargetRect(button, viewport));
+    style.visibility = .hidden;
+    try panel.setStyle(style);
+    try window.paintFrame();
+    try std.testing.expect(ui.hint_overlay.visibleTargetRect(button, viewport).isEmpty());
+    style.visibility = .visible;
+    style.display = .none;
+    try panel.setStyle(style);
+    try window.paintFrame();
+    try std.testing.expect(ui.hint_overlay.visibleTargetRect(button, viewport).isEmpty());
+}
+
 test "hint overlay labels start single-character and stay prefix-free" {
     const Node = ui.hint_overlay.HintNode(void);
     var nodes: [27]Node = undefined;

@@ -219,6 +219,18 @@ pub const LayoutBox = struct {
         return self.asElementConst().padding_rect;
     }
 
+    /// Overflow clips descendants at the padding edge, as in hitTestBoxAt.
+    pub fn clippedRect(self: *const LayoutBox) style_mod.Rect {
+        var rect = self.rect;
+        var ancestor = self.parent;
+        while (ancestor) |box| : (ancestor = box.parent) {
+            if (box.isText() or box.styleConst().overflow == .visible) continue;
+            rect = style_mod.Rect.intersect(rect, box.paddingRect());
+            if (rect.isEmpty()) break;
+        }
+        return rect;
+    }
+
     pub inline fn contentRect(self: *const LayoutBox) style_mod.Rect {
         if (self.bits.kind == .text) return self.rect;
         return self.asElementConst().content_rect;
@@ -755,7 +767,7 @@ pub const BoxTree = struct {
     /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
     /// before destroying this tree, as `Surface.deinit` does.
     pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
-        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt, .list_marker = listMarker };
+        return .{ .context = self, .bounding_rect = boundingRect, .clipped_bounding_rect = clippedBoundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt, .list_marker = listMarker };
     }
 
     fn listMarker(context: *anyopaque, node: *const dom.Node) []const u8 {
@@ -817,6 +829,13 @@ pub const BoxTree = struct {
         if (!self.node_generation.isCurrent()) return .{};
         const layout_box = self.node_boxes.get(@constCast(node)) orelse return .{};
         return layout_box.rect;
+    }
+
+    fn clippedBoundingRect(context: *anyopaque, node: *const dom.Node) style_mod.Rect {
+        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return .{};
+        const layout_box = self.node_boxes.get(@constCast(node)) orelse return .{};
+        return layout_box.clippedRect();
     }
 
     pub fn find(self: *const BoxTree, node: *dom.Node) ?*LayoutBox {

@@ -574,6 +574,12 @@ paint order and clips to `overflow: hidden`/`clip`, so the deepest, topmost
 element under a cell wins. A text box reports its parent element, matching
 `document.elementFromPoint`.
 
+`Node.clippedBoundingRect()` applies ancestor overflow clips to the last
+layout's border box. Keyboard hints use the intersection with the viewport
+for placement and activation. They skip hidden elements and descendants of
+hidden elements. A container that delegates clicks can set
+`data-hint-ignore-self` to omit its own hint while keeping its children eligible.
+
 Listeners can handle `mouse_down`, `mouse_move`, `mouse_up`, `click` and
 `wheel`; all run capture → target → bubble and honor `stopPropagation` /
 `preventDefault`. A non-canceled press focuses the nearest focusable ancestor,

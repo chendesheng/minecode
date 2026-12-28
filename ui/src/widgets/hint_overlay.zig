@@ -42,21 +42,19 @@ fn rectIsEmpty(rect: Rect) bool {
     return rect.floatW() <= 0 or rect.floatH() <= 0;
 }
 
-fn rectCenterInside(rect: Rect, area: Rect) bool {
-    const x = rect.floatX() + rect.floatW() / 2;
-    const y = rect.floatY() + rect.floatH() / 2;
-    return x >= area.floatX() and x < area.floatX() + area.floatW() and y >= area.floatY() and y < area.floatY() + area.floatH();
-}
-
-fn displayVisible(doc: *Document, node: *const Node) bool {
+/// Both DOM candidates and delegated controls use the part of the target
+/// that can receive a press. A collapsed pane can still have sized children.
+pub fn visibleTargetRect(node: *const Node, viewport: Rect) Rect {
+    if (node.hasAttribute("data-hint-ignore-self")) return .{};
+    const doc = node.ownerDocument();
     var current: ?*const Node = node;
     while (current) |candidate| : (current = candidate.parent) {
         if (candidate.isElement()) {
             const style = doc.computedStyle(candidate);
-            if (style.display == .none or style.visibility != .visible) return false;
+            if (style.display == .none or style.visibility != .visible) return .{};
         }
     }
-    return true;
+    return Rect.intersect(node.clippedBoundingRect(), viewport);
 }
 
 fn hasMouseListener(node: *const Node) bool {
@@ -74,12 +72,7 @@ fn isCandidate(doc: *Document, node: *Node, extra: ?ExtraCandidateFn) bool {
     // inheriting its cursor should not get duplicate hints.
     const pointer = node.style().pointer orelse doc.mergedClassStyle(node.classList()).pointer;
     const is_extra = if (extra) |predicate| predicate(node) else false;
-    if (!node.isFocusableFlag() and pointer != .pointer and !is_extra and !hasMouseListener(node)) {
-        return false;
-    }
-    if (!displayVisible(doc, node)) return false;
-    const rect = node.boundingRect();
-    return !rectIsEmpty(rect);
+    return node.isFocusableFlag() or pointer == .pointer or is_extra or hasMouseListener(node);
 }
 
 /// Collects visible focusable/interactive DOM nodes inside `viewport`, sorted
@@ -99,8 +92,8 @@ pub fn collectDomTargets(
     try stack.append(allocator, root);
     while (stack.pop()) |node| {
         if (isCandidate(doc, node, extra_candidate)) {
-            const rect = node.boundingRect();
-            if (rectCenterInside(rect, viewport)) try candidates.append(allocator, .{ .node = node, .rect = rect });
+            const rect = visibleTargetRect(node, viewport);
+            if (!rect.isEmpty()) try candidates.append(allocator, .{ .node = node, .rect = rect });
         }
         var children = dom.children(node);
         while (children.next()) |child| try stack.append(allocator, child);

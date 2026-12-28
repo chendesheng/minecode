@@ -18,6 +18,8 @@
 //
 // The mounted group tracks focus entering an empty container. Native
 // panes still report focus through the explicit EditorGroupView.focus call.
+// F4 targets the group itself only while empty. Its mouse listeners otherwise
+// delegate focus to the mounted editor, which has its own hint.
 // Window keydown and Tab traversal use the focused DOM element.
 //
 // Tab rendering and input handling live in `editorPane.zig`, and the
@@ -484,6 +486,7 @@ pub fn EditorGroupView(comptime View: type) type {
             const dom = self.dom orelse return;
             if (self.group.model.count() == 0) {
                 try dom.editor_container.addClass(css.editor_group.Class.empty_editor_container);
+                dom.group.removeAttribute("data-hint-ignore-self");
                 dom.group.setFocusable(true);
                 try dom.group.setTabIndex(0);
                 var buffer: [64]u8 = undefined;
@@ -491,6 +494,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 try dom.group.setAttribute("aria-label", label);
             } else {
                 dom.editor_container.removeClass(css.editor_group.Class.empty_editor_container);
+                try dom.group.setAttribute("data-hint-ignore-self", "");
                 dom.group.setFocusable(false);
                 dom.group.removeAttribute("aria-label");
                 dom.group.blur();

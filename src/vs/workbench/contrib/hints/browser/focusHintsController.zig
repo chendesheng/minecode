@@ -191,7 +191,7 @@ pub const Controller = struct {
         var targets: std.ArrayList(*hints.HintNode) = .empty;
         defer targets.deinit(overlay.allocator());
         try targets.appendSlice(overlay.allocator(), flat);
-        try self.chrome.appendTargets(&targets, overlay.allocator());
+        try self.chrome.appendTargets(&targets, overlay.allocator(), viewport);
         if (targets.items.len == 0) {
             overlay.close();
             return;

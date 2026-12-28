@@ -13,6 +13,8 @@
 // including between setItems and the next drawDom.
 //
 // Terminal adaptations:
+// - Only the item declares the pointer. Its icon, label and separator
+//   inherit it so F4 offers one target for the whole item.
 // - The one-cell row cannot accommodate a separate horizontal scrollbar.
 //   ScrollView clips/translates the row; wheel and focus reveal scroll it.
 //   The 80% maximum item width from editortitlecontrol.css is measured in
@@ -373,7 +375,7 @@ pub const BreadcrumbsWidget = struct {
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(item_width + (if (has_separator) separator_width else 0)) },
                 .height = .{ .cells = 1 },
-                .pointer = .pointer,
+                .pointer = if (self.enabled) .pointer else .default,
             });
             _ = try root.appendChild(item_node);
             try self.item_nodes.append(self.allocator, item_node);
@@ -454,7 +456,6 @@ fn textSpan(
         .white_space = .nowrap,
         .overflow = .hidden,
         .background = background,
-        .pointer = .pointer,
         .color = paint.color,
         .bold = paint.bold,
         .italic = paint.italic,
