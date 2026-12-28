@@ -170,6 +170,13 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     defer outline.dispose();
 
     try std.testing.expect(outline.is_empty);
+
+    // Let the initial sticky model finish before Markdown registers its
+    // providers. Late activation must replace the indentation fallback.
+    const sticky = tab.editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
+    _ = sticky.onTick(std.math.maxInt(i64));
+    try std.testing.expect(sticky.getStickyScrollWidgetState() != null);
+
     try workbench.language_extensions.enable();
     try std.testing.expect(workbench.language_extensions.markdown_extension != null);
     const deadline = time_compat.milliTimestamp(io) + 10000;
@@ -193,7 +200,6 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     // Sticky scroll consumes the same document symbols through the real
     // editor contribution: at the Dependencies prose the open section chain is
     // Installation / Requirements / Dependencies.
-    const sticky = tab.editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
     _ = tab.editor.setTopViewLine(21);
     _ = sticky.onTick(std.math.maxInt(i64));
     const sticky_deadline = time_compat.milliTimestamp(io) + 10000;

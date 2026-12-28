@@ -4,6 +4,8 @@
 // Terminal adaptations:
 // - candidate-model requests are debounced with the existing
 //   window scheduler from `base/common/async.zig`;
+// - the editor can receive a populated language feature service after mount.
+//   Rebinding it triggers the same update as a provider registry change;
 // - the widget is always registered as a top-left overlay and hides itself by
 //   reporting zero height, instead of being added/removed from the editor;
 // - the 25% viewport cap is recomputed from the current text height, so there
@@ -163,12 +165,13 @@ pub const StickyScrollController = struct {
         self.symbol_features = self.editor.language_features;
         if (self.symbol_features) |features| {
             self.definition_listener = features.definition_provider.on_did_change.listenSignal(self, onDefinitionsChanged) catch null;
-            self.document_symbol_listener = features.document_symbol_provider.on_did_change.listen(self, onDocumentSymbolsChanged) catch null;
+            self.document_symbol_listener = features.document_symbol_provider.on_did_change.listen(self, onProviderRegistryChanged) catch null;
             // Upstream `StickyModelFromCandidateSyntaxFoldingProvider` listens
             // to the folding provider registry and schedules an update when
             // providers are added, removed or changed.
-            self.folding_listener = features.folding_range_provider.on_did_change.listen(self, onFoldingProvidersChanged) catch null;
+            self.folding_listener = features.folding_range_provider.on_did_change.listen(self, onProviderRegistryChanged) catch null;
         }
+        self.providersChanged();
     }
 
     fn attachModel(self: *StickyScrollController) void {
@@ -751,18 +754,17 @@ pub const StickyScrollController = struct {
         return @intFromFloat(value);
     }
 
-    fn onDocumentSymbolsChanged(_: usize, context: *StickyScrollController) !void {
-        context.provider.onProvidersChanged();
-        context.scheduleUpdate();
+    fn onProviderRegistryChanged(_: usize, context: *StickyScrollController) !void {
+        context.providersChanged();
+    }
+
+    fn providersChanged(self: *StickyScrollController) void {
+        self.provider.onProvidersChanged();
+        self.scheduleUpdate();
     }
 
     fn onModelContentChanged(_: @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent, context: *StickyScrollController) !void {
         context.clearDefinition();
-        context.scheduleUpdate();
-    }
-
-    fn onFoldingProvidersChanged(_: usize, context: *StickyScrollController) !void {
-        context.provider.onProvidersChanged();
         context.scheduleUpdate();
     }
 
