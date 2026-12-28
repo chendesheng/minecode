@@ -401,6 +401,9 @@ fn setupInstalledTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.R
     const run_integration = b.addRunArtifact(integration);
     run_integration.addArtifactArg(runner);
     run_integration.addArtifactArg(stub);
+    // The timeout fixture measures the entire child process. Keep its
+    // worker slot independent of other suites waiting on the checkout cache.
+    run_integration.setCwd(b.addTempFiles().getDirectory());
     run_integration.stdio = .inherit;
     test_step.dependOn(&run_integration.step);
     const run = b.addRunArtifact(runner);
