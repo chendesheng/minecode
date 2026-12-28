@@ -740,7 +740,7 @@ pub const PanelPart = struct {
             geom.part.cell_borders,
             geom.glyphPanelFrame(frame),
             manager.isSashHighlighted(.panel),
-            sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+            sash_css.activeColor(if (palette) |colors| colors.sashHoverBorder() else null),
             palette,
         );
     }

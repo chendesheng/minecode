@@ -3211,13 +3211,13 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
         try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
-        try std.testing.expectEqual(expected_highlight, cells.bg[background_at]);
+        try std.testing.expectEqual(idle_background, cells.bg[background_at]);
         if (borders) {
             const stroke = cells.borderSetAt(x, y).strokeAt(ui.cell_border.Segment.top) orelse return error.MissingSashStroke;
-            try std.testing.expectEqual(@as(u8, 64), stroke.width);
-            try std.testing.expectEqual(expected_highlight, ui.cell.packColor(stroke.color.rgb));
+            try std.testing.expectEqual(@as(u8, 16), stroke.width);
+            try std.testing.expectEqual(expected_idle, ui.cell.packColor(stroke.color.rgb));
         } else {
-            try std.testing.expectEqual(expected_bg, cells.fg[at]);
+            try std.testing.expectEqual(expected_idle, cells.fg[at]);
         }
 
         try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = y, .button = .left });
@@ -3225,6 +3225,7 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
         try std.testing.expectEqual(expected_highlight, cells.bg[background_at]);
         if (borders) {
             const stroke = cells.borderSetAt(x, y).strokeAt(ui.cell_border.Segment.top) orelse return error.MissingSashStroke;
+            try std.testing.expectEqual(@as(u8, 64), stroke.width);
             try std.testing.expectEqual(expected_highlight, ui.cell.packColor(stroke.color.rgb));
         } else {
             try std.testing.expectEqual(@as(u32, '─'), cells.cluster[at]);
@@ -3233,6 +3234,8 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
 
         try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = y, .button = .left });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
+        try renderFrame(workbench, &out.writer);
+        try std.testing.expectEqual(idle_background, cells.bg[background_at]);
         // Outside the sash the editor body supplies the text cursor.
         try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y - 2 });
         try std.testing.expectEqual(ui.Pointer.text, workbench.pointerShape());
@@ -3899,7 +3902,7 @@ test "terminal host flushes final output and fires one exit before removing pane
     }
 }
 
-test "Workbench: sidebar and single editor have outlines with and without cell borders" {
+test "Workbench: sidebar sash and editor outlines with and without cell borders" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -3954,18 +3957,19 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
             try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = 3 });
             try std.testing.expectEqual(ui.Pointer.ew_resize, workbench.pointerShape());
             try renderFrame(workbench, &out.writer);
-            const highlight = ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?);
+            try std.testing.expectEqual(idle_background, grid_cells.bg[background_at]);
+
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = 3, .button = .left });
+            try renderFrame(workbench, &out.writer);
+            const highlight = ui.cell.packColor(sash_css.activeColor(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null));
             try std.testing.expectEqual(highlight, grid_cells.bg[background_at]);
             if (native) {
                 const stroke = grid_cells.borderSetAt(border_x, 3).strokeAt(ui.cell_border.Segment.right) orelse return error.MissingSashStroke;
                 try std.testing.expectEqual(highlight, ui.cell.packColor(stroke.color.rgb));
             }
-            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x + 4, .y = 3 });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = 3, .button = .left });
             try renderFrame(workbench, &out.writer);
             try std.testing.expectEqual(idle_background, grid_cells.bg[background_at]);
-
-            try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = 3, .button = .left });
-            try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = 3, .button = .left });
             try std.testing.expectEqual(width, workbench.layout.size(.sidebar));
 
             try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = 3, .button = .left });
@@ -4025,16 +4029,20 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
             const panel = workbench.panel_part.base.bounds.?;
             const x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
             const y = panel.y.snap() - inset;
+            const grid = workbench.ui_window.grid();
+            const background_at = grid.index(x, panel.y.snap());
+            const idle_background = grid.bg[background_at];
             var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
             try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.ui_window.pointer);
             try renderFrame(workbench, &output.writer);
-            const grid = workbench.ui_window.grid();
-            try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, panel.y.snap())]);
+            try std.testing.expectEqual(idle_background, grid.bg[background_at]);
 
             event.kind = .down;
             event.button = .left;
             try dispatchWindowPointer(workbench, event);
+            try renderFrame(workbench, &output.writer);
+            try std.testing.expectEqual(ui.cell.packColor(sash_css.activeColor(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null)), grid.bg[background_at]);
             try std.testing.expectEqual(@as(usize, 10), ui.cell.snap(workbench.panel_part.base.bounds.?.h));
             event.kind = .move;
             event.button = .none;

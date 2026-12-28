@@ -1,7 +1,8 @@
 // Port of `src/vs/base/browser/ui/sash/sash.css`.
-// The terminal uses one cell for the sash size and a paint-only style for
-// the hover/active pseudo-element. Browser touch, transitions, debugging rules,
-// platform cursor aliases, and orthogonal drag handles are omitted. Directional cursors represent the sidebar width limits.
+// Terminal sashes are one cell thick. Hover changes the cursor alone.
+// The active drag keeps the highlight. Browser touch, transitions, debugging
+// rules, platform cursor aliases and orthogonal drag handles are omitted.
+// Directional cursors represent the sidebar width limits.
 
 const ui = @import("ui");
 
@@ -39,7 +40,7 @@ pub fn pointer(class: Class) ui.Pointer {
     return styles[@backingInt(class) - base].pointer orelse .default;
 }
 
-/// .monaco-sash.hover:before and .monaco-sash.active:before
-pub fn hoverStyle(hover_border: ?ui.Color) ui.HoverStyle {
-    return .{ .background = hover_border orelse .{ .r = 0, .g = 0x7f, .b = 0xd4 } };
+/// .monaco-sash.active:before uses the theme's sash.hoverBorder.
+pub fn activeColor(hover_border: ?ui.Color) ui.Color {
+    return hover_border orelse .{ .r = 0, .g = 0x7f, .b = 0xd4 };
 }

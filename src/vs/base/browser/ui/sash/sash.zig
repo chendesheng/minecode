@@ -5,8 +5,8 @@
 // Terminal events carry cell coordinates and have no touch pointer IDs.
 // A terminal blur or resize can lose the release. A pointercancel ends
 // capture without applying a final mouse coordinate.
-// The terminal highlights on motion immediately. There is no CSS hover
-// transition or linked orthogonal hover delay in the current port.
+// Terminal sashes track hover for the resize cursor only. The highlight
+// is reserved for the active drag, including while the pointer is captured.
 const ui = @import("ui");
 
 pub const MouseEventFactory = struct {

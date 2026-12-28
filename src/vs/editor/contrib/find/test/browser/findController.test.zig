@@ -945,7 +945,7 @@ pub fn Tests(comptime ViewType: type) type {
             _ = try view.dispatchMouse(&hover);
             try view.refresh();
             try view.renderAnsi(&out.writer);
-            try std.testing.expect(grid.bg[index] != idle_background);
+            try std.testing.expectEqual(idle_background, grid.bg[index]);
 
             hover.x = left + 1;
             _ = try view.dispatchMouse(&hover);

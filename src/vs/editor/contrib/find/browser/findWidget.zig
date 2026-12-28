@@ -867,12 +867,10 @@ pub const FindWidget = struct {
 
         const sash = try doc.createElement(.div);
         try sash.setClasses(&.{ sash_css.Class.sash, sash_css.Class.vertical });
-        const sash_highlight = sash_css.hoverStyle(self.theme.sash_hover_border);
         try sash.setStyle(.{
             .left = .{ .cells = 0 },
-            .background = if (self.resizing) sash_highlight.background else null,
+            .background = if (self.resizing) sash_css.activeColor(self.theme.sash_hover_border) else null,
         });
-        try sash.setHoverStyle(sash_highlight);
         try sash.addEventListener(.{ .context = self, .mouse_down = onSashDown });
         _ = try root.appendChild(sash);
 

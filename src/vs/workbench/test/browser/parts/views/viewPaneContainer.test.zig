@@ -202,13 +202,22 @@ test "ViewPaneContainer: sash enablement follows pane minimums and blocks disabl
     try testing.expect(container.body_rows.items[1] > 1);
     try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.horizontal_minimum));
     const sash_y = container.sashes.items[0].rect.y.snap();
+    try window.paintFrame();
+    const at = window.grid().index(1, sash_y);
+    const idle_color = window.grid().fg[at];
     var move: ui.MouseEvent = .{ .kind = .move, .x = 1, .y = sash_y };
     _ = try window.dispatchMouseAt(&move);
     try testing.expectEqual(ui.Pointer.s_resize, container.sashPointer().?);
+    try container.render(rect, true, null);
+    try window.paintFrame();
+    try testing.expectEqual(idle_color, window.grid().fg[at]);
 
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 1, .y = sash_y };
     _ = try window.dispatchMouseAt(&down);
     try testing.expect(container.sash_dragging != null);
+    try container.render(rect, true, null);
+    try window.paintFrame();
+    try testing.expect(window.grid().fg[at] != idle_color);
     var blocked: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 1, .y = sash_y -| 4 };
     _ = try window.dispatchMouseAt(&blocked);
     try testing.expectEqual(@as(usize, 1), container.body_rows.items[0]);

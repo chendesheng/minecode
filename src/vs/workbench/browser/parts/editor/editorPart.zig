@@ -228,7 +228,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 self.visible,
                 presentation.centered,
                 palette,
-                sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+                sash_css.activeColor(if (palette) |colors| colors.sashHoverBorder() else null),
                 presentation.collapsed_sash,
             );
             if (comptime @hasDecl(GroupView, "activeTab")) {
@@ -1237,7 +1237,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             else
                 null;
             if (!std.meta.eql(style, element.style())) try element.setStyle(style);
-            try self.renderOutline(self.sashes.hovered, .{
+            try self.renderOutline(.{
                 .border = editor_border,
                 .background = editor_bg,
                 .hover = hover,
@@ -1254,7 +1254,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         /// editorBorder.css frames the editor area once. The split tree
         /// supplies each sash inside that outline in parent-first order.
-        pub fn renderOutline(self: *Self, hovered: ?*LayoutNode, colors: OutlineColors) !void {
+        pub fn renderOutline(self: *Self, colors: OutlineColors) !void {
             try self.base.beginDecorations();
             defer self.base.endDecorations();
             if (self.cell_borders or self.glyphFrame()) try self.base.decorate(self.viewport, .{ .outline = .{
@@ -1278,11 +1278,11 @@ pub fn EditorPart(comptime GroupView: type) type {
                     .background = colors.background,
                 } });
             }
-            if (self.maximized_group == null) try self.renderDividers(self.root, hovered, colors);
+            if (self.maximized_group == null) try self.renderDividers(self.root, colors);
             if (colors.collapsed_sash) |sash| try self.base.decorate(sash, .{ .highlight_background = colors.hover });
         }
 
-        fn renderDividers(self: *Self, node: *LayoutNode, hovered_node: ?*LayoutNode, colors: OutlineColors) !void {
+        fn renderDividers(self: *Self, node: *LayoutNode, colors: OutlineColors) !void {
             const split = switch (node.kind) {
                 .leaf => return,
                 .split => |split| split,
@@ -1291,8 +1291,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const pos = if (horizontal) split.first.rect.floatRight() else split.first.rect.floatBottom();
             const bounds = node.rect;
             if ((self.cell_borders or self.gap(split.direction, bounds) != 0) and pos > (if (horizontal) bounds.floatX() else bounds.floatY()) and pos < (if (horizontal) bounds.floatRight() else bounds.floatBottom())) {
-                const hovered = hovered_node == node;
-                const active = self.active_sash == node or hovered;
+                const active = self.active_sash == node;
                 const rect = if (horizontal) ui.Rect.fromFloats(pos, bounds.floatY(), 1, bounds.floatH()) else ui.Rect.fromFloats(bounds.floatX(), pos, bounds.floatW(), 1);
                 try self.base.decorate(rect, .{ .rule = .{
                     .edge = if (horizontal) .left else .top,
@@ -1302,8 +1301,8 @@ pub fn EditorPart(comptime GroupView: type) type {
                     .background = colors.background,
                 } });
             }
-            try self.renderDividers(split.first, hovered_node, colors);
-            try self.renderDividers(split.second, hovered_node, colors);
+            try self.renderDividers(split.first, colors);
+            try self.renderDividers(split.second, colors);
         }
 
         pub fn setCellBorders(self: *Self, enabled: bool) void {

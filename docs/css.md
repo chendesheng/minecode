@@ -263,9 +263,10 @@ The ports attach classes in the terminal view:
   dashed borders have no direct terminal equivalent.
 
 The sidebar, editor splits, diff gutter and terminal splitters use the sash
-cursor declarations with their cell hit tests. The find widget attaches the
-sheet's `HoverStyle` to its sash node. The sidebar and editor splits use the
-same `sash.hoverBorder` declaration for native cell borders or line glyphs.
+cursor declarations with their cell hit tests. Hover changes only the resize
+cursor. The terminal omits VS Code's `.monaco-sash.hover:before` highlight
+and uses `sash.hoverBorder` for active drags on workbench dividers and the
+find widget's resize handle.
 The terminal uses one-cell sash geometry. Limit and disabled state are
 explicit `SashState` classes with state-aware cursors and drag gating; linked
 orthogonal handles, hover delay and class leases remain outside the port.

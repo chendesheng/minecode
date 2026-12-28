@@ -1361,7 +1361,6 @@ pub const ViewPaneContainer = struct {
             const state = self.sashState(index);
             const dragging = if (self.sash_dragging) |drag| drag.index == index else false;
             if (state == .disabled and !dragging and self.sash_hovered == index) self.sash_hovered = null;
-            const active = dragging or (state != .disabled and self.sash_hovered == index);
             var classes: [3]sash_css.Class = undefined;
             const desired = sash_ui.classesFor(self.sashOrientationClass(), state, &classes);
             const node = self.sash_nodes.items[index];
@@ -1376,8 +1375,8 @@ pub const ViewPaneContainer = struct {
                 }
             }
             if (!same) try node.setClasses(desired);
-            const fallback = if (active) ui.Color{ .r = 0, .g = 127, .b = 212 } else ui.Color{ .r = 62, .g = 62, .b = 66 };
-            const color = if (palette) |colors| colors.colorOr(if (active) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
+            const fallback = if (dragging) sash_css.activeColor(null) else ui.Color{ .r = 62, .g = 62, .b = 66 };
+            const color = if (palette) |colors| colors.colorOr(if (dragging) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
             try self.renderSash(index, node, sash, color, background);
         }
     }

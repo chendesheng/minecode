@@ -436,7 +436,7 @@ pub const SidebarPart = struct {
             geom.part.cell_borders,
             geom.glyphSidebarFrame(),
             manager.isSashHighlighted(.sidebar),
-            sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+            sash_css.activeColor(if (palette) |colors| colors.sashHoverBorder() else null),
             palette,
             if (self.getViewPaneContainer(self.pane.active_id orelse "")) |container| container.drop_activity else null,
         );

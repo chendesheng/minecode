@@ -689,7 +689,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(area.floatW(), workbench.part.viewport.floatW());
         }
 
-        test "Workbench: zen mode centered borders drag resize and reset" {
+        test "Workbench: zen mode centered sash hover, drag resize and reset" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -716,7 +716,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const y = ui.cell.snap(initial.floatY() + initial.floatH() / 2);
             const left_border = ui.cell.snap(initial.floatX());
             try std.testing.expectEqual(ui.Pointer.ew_resize, (try workbench.ui_window.pointerAt(left_border, y)).?);
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = left_border, .y = y });
+            try std.testing.expect(!workbench.part.centered_view.isSashHighlighted(.left));
             try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = left_border, .y = y });
+            try std.testing.expect(workbench.part.centered_view.isSashHighlighted(.left));
             try dispatchWindowPointer(workbench, .{ .kind = .move, .button = .left, .x = left_border + 4, .y = y });
 
             // The pointer already resizes synchronously, before the release.

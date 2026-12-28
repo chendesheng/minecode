@@ -347,8 +347,6 @@ pub const CenteredViewLayout = struct {
     }
 
     pub fn isSashHighlighted(self: *const CenteredViewLayout, edge: Sash) bool {
-        if (self.active_sash_index == @backingInt(edge)) return true;
-        if (self.sashes.active == edge or self.sashes.hovered == edge) return true;
-        return false;
+        return self.active_sash_index == @backingInt(edge) or self.sashes.active == edge;
     }
 };
