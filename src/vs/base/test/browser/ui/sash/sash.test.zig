@@ -82,6 +82,25 @@ test "SashState maps to upstream cursor classes" {
     try std.testing.expectEqual(ui.Pointer.default, sash.pointerFor(.horizontal, .disabled));
 }
 
+test "SashContainer: resize dividers accept pointer input without a focus hint" {
+    const allocator = std.testing.allocator;
+    var fixture: Fixture = .{ .window = undefined, .root = undefined };
+    try fixture.init(allocator);
+    defer fixture.deinit(allocator);
+
+    try fixture.layout(allocator, .enabled);
+    try fixture.window.paintFrame();
+    const targets = try ui.hint_overlay.collectDomTargets(allocator, fixture.window.document(), ui.Rect.fromFloats(0, 0, 12, 4), null);
+    defer allocator.free(targets);
+    try std.testing.expectEqual(0, targets.len);
+    try fixture.dispatch(.down, .left);
+    try fixture.dispatch(.move, .left);
+    try fixture.dispatch(.up, .left);
+    try std.testing.expectEqual(@as(usize, 1), fixture.events.downs);
+    try std.testing.expectEqual(@as(usize, 1), fixture.events.moves);
+    try std.testing.expectEqual(@as(usize, 1), fixture.events.ups);
+}
+
 test "SashContainer: state classes and hover cursor follow SashState transitions" {
     const allocator = std.testing.allocator;
     var fixture: Fixture = .{ .window = undefined, .root = undefined };

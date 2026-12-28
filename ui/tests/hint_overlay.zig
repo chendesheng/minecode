@@ -1,6 +1,46 @@
 const std = @import("std");
 const ui = @import("ui");
 
+test "hint overlay skips scrollbars and keeps links when tracks are recreated" {
+    const a = std.testing.allocator;
+    var window = try ui.Window.init(a, .{ .cols = 20, .rows = 6 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const options = ui.ScrollViewOptions{
+        .width = 20,
+        .height = 6,
+        .content_width = 40,
+        .content_height = 20,
+        .horizontal_scrollbar = true,
+    };
+    var view: ui.ScrollView = undefined;
+    try view.init(doc, root, options);
+    const link = try view.contentNode().appendChild(try doc.createElement(.div));
+    try link.setStyle(.{ .pointer = .pointer, .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
+    for (0..2) |pass| {
+        if (pass == 1) {
+            try view.reconfigure(.{ .width = 20, .height = 6, .content_height = 1 });
+            try view.reconfigure(options);
+        }
+        try window.paintFrame();
+        try std.testing.expect(!view.track.?.boundingRect().isEmpty());
+        try std.testing.expect(!view.horizontal_track.?.boundingRect().isEmpty());
+        const targets = try ui.hint_overlay.collectDomTargets(a, doc, ui.Rect.fromFloats(0, 0, 20, 6), null);
+        defer a.free(targets);
+        try std.testing.expectEqual(1, targets.len);
+        try std.testing.expectEqual(link, targets[0].node);
+    }
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 19, .y = 3 };
+    _ = try window.dispatchMouseAt(&down);
+    try std.testing.expect(view.scrollTop() > 0);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 19, .y = 3 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expect(!view.isScrollbarDragging());
+}
+
 test "hint overlay clips targets to visible cells and skips hidden descendants" {
     const a = std.testing.allocator;
     var window = try ui.Window.init(a, .{ .cols = 20, .rows = 4 });

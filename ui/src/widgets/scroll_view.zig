@@ -13,6 +13,7 @@
 //! `ScrollView`'s scrollbar API: `fitWidth` reserves it for an auto-sized box,
 //! `contentWidth`/`optimalWidth` compute viewport-minus-bar widths, and callers
 //! never add or subtract the bar themselves.
+//! Scrollbar tracks handle pointer input without taking a keyboard hint.
 //!
 //! A `ScrollView` owns no heap memory. The wheel listener stores `self` as its
 //! context, so the `ScrollView` storage must outlive the nodes it creates.
@@ -260,16 +261,7 @@ pub const ScrollView = struct {
                 .background = options.track_color,
                 .pointer = .default,
             });
-            if (options.handle_scrollbar) try track_node.addEventListener(.{
-                .context = self,
-                .mouse_down = onScrollbarMouse,
-                .mouse_move = onScrollbarMouse,
-                .mouse_up = onScrollbarMouse,
-                .click = onScrollbarMouse,
-                .pointer_cancel = onScrollbarMouse,
-                .mouse_enter = onScrollbarMouse,
-                .mouse_leave = onScrollbarMouse,
-            });
+            if (options.handle_scrollbar) try self.bindScrollbarMouse(track_node);
             _ = try root.appendChild(track_node);
             track = track_node;
 
@@ -555,16 +547,7 @@ pub const ScrollView = struct {
                 .background = track_color,
                 .pointer = .default,
             });
-            if (self.handle_scrollbar) try track_node.addEventListener(.{
-                .context = self,
-                .mouse_down = onScrollbarMouse,
-                .mouse_move = onScrollbarMouse,
-                .mouse_up = onScrollbarMouse,
-                .click = onScrollbarMouse,
-                .pointer_cancel = onScrollbarMouse,
-                .mouse_enter = onScrollbarMouse,
-                .mouse_leave = onScrollbarMouse,
-            });
+            if (self.handle_scrollbar) try self.bindScrollbarMouse(track_node);
             _ = try self.root.appendChild(track_node);
             const thumb_height = verticalThumbHeight(self.viewport_height, self.scroll_y.content, self.round_thumb);
             const thumb_node = try self.doc.createElement(.div);
@@ -951,6 +934,20 @@ pub const ScrollView = struct {
             event.preventDefault();
             event.stopPropagation();
         }
+    }
+
+    fn bindScrollbarMouse(self: *ScrollView, track: *Node) !void {
+        try track.setAttribute("data-hint-ignore-self", "");
+        try track.addEventListener(.{
+            .context = self,
+            .mouse_down = onScrollbarMouse,
+            .mouse_move = onScrollbarMouse,
+            .mouse_up = onScrollbarMouse,
+            .click = onScrollbarMouse,
+            .pointer_cancel = onScrollbarMouse,
+            .mouse_enter = onScrollbarMouse,
+            .mouse_leave = onScrollbarMouse,
+        });
     }
 
     /// Vertical scrollbar pointer handling: clicks on the track center or page

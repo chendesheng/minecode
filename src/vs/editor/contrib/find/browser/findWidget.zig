@@ -866,6 +866,7 @@ pub const FindWidget = struct {
         }
 
         const sash = try doc.createElement(.div);
+        try sash.setAttribute("data-hint-ignore-self", "");
         try sash.setClasses(&.{ sash_css.Class.sash, sash_css.Class.vertical });
         try sash.setStyle(.{
             .left = .{ .cells = 0 },

@@ -256,6 +256,7 @@ pub const SimpleFindWidget = struct {
 
         if (self.options.enable_sash) {
             const sash = try doc.createElement(.div);
+            try sash.setAttribute("data-hint-ignore-self", "");
             try sash.setClasses(&.{css.Class.sash});
             try sash.addEventListener(.{ .context = self, .mouse_down = onSashDown });
             self.sash = sash;

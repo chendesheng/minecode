@@ -1111,6 +1111,7 @@ fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, h
     const foreground = tabs.color(palette, "terminal.border", .{ 69, 69, 69 });
     const column = try doc.createElement(.div);
     try column.setAttribute("role", "separator");
+    try column.setAttribute("data-hint-ignore-self", "");
     try column.setAttribute("data-terminal", if (index == null) "sash" else "pane_sash");
     var buf: [32]u8 = undefined;
     if (index) |i| try column.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{i}));

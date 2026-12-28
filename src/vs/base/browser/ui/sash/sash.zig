@@ -7,6 +7,7 @@
 // capture without applying a final mouse coordinate.
 // Terminal sashes track hover for the resize cursor only. The highlight
 // is reserved for the active drag, including while the pointer is captured.
+// Resize handles accept pointer input without taking an F4 hint.
 const ui = @import("ui");
 
 pub const MouseEventFactory = struct {
@@ -147,6 +148,7 @@ pub fn SashContainer(comptime Boundary: type) type {
                 const element = try parent.appendChild(try parent.ownerDocument().createElement(.div));
                 errdefer element.remove();
                 try element.setAttribute("role", "separator");
+                try element.setAttribute("data-hint-ignore-self", "");
                 try element.addEventListener(.{
                     .context = self,
                     .mouse_down = onPointerStart,

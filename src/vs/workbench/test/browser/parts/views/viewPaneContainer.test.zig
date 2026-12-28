@@ -130,6 +130,10 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     try testing.expect(!model.isCollapsed("changes"));
     try container.render(rect, true, null);
     const sash_y = container.sashes.items[0].rect.y.snap();
+    try window.ensureLayout();
+    const targets = try ui.hint_overlay.collectDomTargets(allocator, doc, rect, null);
+    defer allocator.free(targets);
+    for (targets) |target| try testing.expect(target.node != container.sash_nodes.items[0]);
     var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 1, .y = sash_y };
     _ = try window.dispatchMouseAt(&press);
     try testing.expect(container.sash_dragging != null);

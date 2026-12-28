@@ -1344,6 +1344,7 @@ pub const ViewPaneContainer = struct {
             const doc = layer.ownerDocument();
             const node = try doc.createElement(.div);
             try node.setAttribute("role", "separator");
+            try node.setAttribute("data-hint-ignore-self", "");
             try node.addClass(sash_css.Class.sash);
             try node.addClass(self.sashOrientationClass());
             try node.addEventListener(.{
