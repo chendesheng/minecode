@@ -1,0 +1,77 @@
+name: Retry runner allocation
+
+# A job that never acquired a runner cannot retry itself. Only inspect GitHub
+# metadata here. Never check out the triggering branch or load its artifacts.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            const repo = context.repo
+            const paths = { CI: '.github/workflows/ci.yml', Release: '.github/workflows/release.yml' }
+            if (run.path !== paths[run.name]) return
+
+            const params = { ...repo, run_id: run.id }
+            const { data: attempt } = await github.request(
+              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+              { ...params, attempt_number: run.run_attempt, per_page: 100 }
+            )
+            if (attempt.jobs.length !== attempt.total_count) return core.warning('Incomplete job list')
+
+            // The failed-jobs API retries every failure. A single real failure
+            // or unexplained cancellation must veto the entire retry.
+            const failed = attempt.jobs.filter(job => !['success', 'skipped'].includes(job.conclusion))
+            if (!failed.length) return
+            for (const job of failed) {
+              if (!['cancelled', 'failure'].includes(job.conclusion) ||
+                  job.runner_id !== 0 || job.runner_name || job.steps?.length !== 0) {
+                return core.info(`Job ${job.id} is not an unassigned runner failure`)
+              }
+              const { data: annotations } = await github.rest.checks.listAnnotations({
+                ...repo, check_run_id: job.id
+              })
+              if (!annotations.some(a => a.message.includes(
+                'The job was not acquired by Runner of type hosted even after multiple attempts'
+              ))) return core.info(`No runner allocation error for job ${job.id}`)
+            }
+
+            // Retrying an outdated CI run could cancel a newer run on the ref.
+            if (run.event === 'pull_request') {
+              if (run.pull_requests.length !== 1) return core.info('No unique pull request')
+              const { data: pr } = await github.rest.pulls.get({
+                ...repo, pull_number: run.pull_requests[0].number
+              })
+              if (pr.state !== 'open' || pr.head.sha !== run.head_sha) return core.info('Stale pull request')
+            } else {
+              const tag = run.name === 'Release' && run.event === 'push'
+              const ref = (tag ? 'tags/' : 'heads/') + run.head_branch
+              const { data: head } = await github.rest.repos.getCommit({ ...repo, ref })
+              if (head.sha !== run.head_sha) return core.info('Ref has moved')
+            }
+
+            const { data: current } = await github.rest.actions.getWorkflowRun(params)
+            if (current.run_attempt !== run.run_attempt || current.status !== 'completed' ||
+                current.conclusion !== 'failure' || current.head_sha !== run.head_sha) {
+              return core.info('Run already changed')
+            }
+            await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs', params)
+            core.notice(`Requested attempt ${run.run_attempt + 1}/4 for ${run.html_url}`)
