@@ -9,7 +9,8 @@
 // existing destination is overwritten directly instead of prompting through a
 // dialog; the rest of the paste path mirrors upstream bulk edits and cut-state
 // clearing. Context-menu clipboard/dialog behavior stays in the command
-// handlers rather than the native host adapter.
+// handlers rather than the native host adapter. Minecode adds the Explorer
+// center-selection action for its zz keybinding.
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const pane_composite = @import("../../../services/panecomposite/browser/panecomposite.zig");
@@ -272,6 +273,12 @@ pub const create_folder_from_explorer_action: actions.Action2 = .{
 };
 
 pub const explorer_command_actions = [_]actions.Action2{
+    .{
+        .command = .{ .id = "explorer.centerSelection", .title = "Center Selection", .precondition = &files_explorer_focus_condition },
+        .f1 = false,
+        .context = @constCast(&{}),
+        .run_fn = centerSelection,
+    },
     create_file_from_explorer_action,
     create_folder_from_explorer_action,
     rename_file_action,
@@ -282,6 +289,12 @@ pub const explorer_command_actions = [_]actions.Action2{
     paste_file_action,
     cancel_cut_action,
 };
+
+fn centerSelection(_: *anyopaque, accessor: Accessor) !void {
+    const service = try accessor.get(views.views_service_id);
+    const sidebar = service.getViewWithId(Sidebar) orelse return;
+    sidebar.centerSelection();
+}
 
 /// Explorer context-menu entries matching `fileActions.contribution.ts`.
 /// Rename/Delete entries are contributed by their Action2 descriptors above;

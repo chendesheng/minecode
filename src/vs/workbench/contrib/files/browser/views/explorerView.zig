@@ -1916,6 +1916,16 @@ pub const Sidebar = struct {
         return self.tree.selectionElement();
     }
 
+    /// Minecode's zz action scrolls without firing selection or open events.
+    pub fn centerSelection(self: *Sidebar) void {
+        const tree_view = self.tree.tree.view;
+        const selection = tree_view.widget.getSelection();
+        if (selection.len == 0) return;
+        const focused_index = tree_view.focusIndex() orelse selection[0];
+        const index = if (std.mem.indexOfScalar(usize, selection, focused_index) != null) focused_index else selection[0];
+        tree_view.revealIndex(index, 0.5);
+    }
+
     /// Upstream `ExplorerView.getContext(respectMultiSelection)` for the
     /// terminal tree's selection and focus traits.
     pub fn getContext(self: *Sidebar, allocator: Allocator, respect_multi_selection: bool) ![]*ExplorerItem {

@@ -1353,6 +1353,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.focus_index;
         }
 
+        /// AbstractTree.reveal for a row already in the expanded projection.
+        pub fn revealIndex(self: *Self, index: usize, relative_top: ?f64) void {
+            if (index >= self.rendered.items.len) return;
+            self.widget.reveal(index, relative_top, self.selectionPadding(self.rendered.items[index]));
+        }
+
         pub fn setSelectionIndices(self: *Self, indexes: []const usize) void {
             self.widget.selectOnlyArray(indexes);
             self.syncTraitsFromRendered();

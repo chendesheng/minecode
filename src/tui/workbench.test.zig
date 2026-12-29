@@ -1151,6 +1151,83 @@ test "Workbench: modal list navigation requires an explicit search trigger" {
     try std.testing.expect(dispatchWindowKey(wb, &escape));
 }
 
+test "Workbench: modal list navigation centers the selected Explorer row with zz" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "dir");
+    for (0..32) |i| {
+        var buf: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&buf, "dir/f{d:0>2}.txt", .{i});
+        var file = try tmp.dir.createFile(io, name, .{});
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const middle = try std.fs.path.join(allocator, &.{ root, "dir", "f16.txt" });
+    defer allocator.free(middle);
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 15);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const sidebar = wb.explorer.view.?;
+    try sidebar.revealPath(middle);
+    pumpSidebarForTests(wb);
+    try renderFrame(wb, &out.writer);
+    const tree = sidebar.tree.tree.view;
+    const view = &tree.widget.view;
+    const index = tree.focusIndex().?;
+    const before = view.scroll_top;
+    const z = ui.KeyEvent{ .key = .{ .text = "z" } };
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
+    try std.testing.expectEqual(before, view.scroll_top);
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(@as(f64, 1), tree.stickyScrollHeight());
+    try std.testing.expectEqual(view.viewport_height / 2, view.range_map.positionAt(@intCast(index)) - view.scroll_top);
+    try std.testing.expectEqualStrings("f16.txt", sidebar.selectedNode().?.name);
+    try std.testing.expectEqual(index, tree.focusIndex().?);
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try std.testing.expectEqual(.sidebar, wb.focus);
+
+    const modal = try @import("../vs/workbench/workbench.desktop.main.zig").ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.vim.enable();
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .text = "r" } }));
+    const edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try std.testing.expectEqualStrings("zz.txt", edit.getValue());
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .escape }));
+
+    // The focused row is the second selected item. Centering keeps both.
+    const centered = view.scroll_top;
+    tree.setSelectionIndices(&.{ index - 1, index });
+    view.setScrollTop(0);
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try std.testing.expect(dispatchWindowKey(wb, &z));
+    try std.testing.expectEqual(centered, view.scroll_top);
+    try std.testing.expectEqualSlices(usize, &.{ index - 1, index }, tree.widget.getSelection());
+    try std.testing.expectEqual(index, tree.focusIndex().?);
+    tree.setSelectionIndices(&.{index});
+    modal.vim.disable();
+    try modal.helix.enable();
+    for ([_][]const u8{ "list.focusFirst", "list.focusLast" }, 0..) |command, i| {
+        try wb.commands.execute(command);
+        view.setScrollTop(centered);
+        try std.testing.expect(dispatchWindowKey(wb, &z));
+        try std.testing.expect(dispatchWindowKey(wb, &z));
+        try std.testing.expectEqual(if (i == 0) @as(f64, 0) else view.maxScroll(), view.scroll_top);
+    }
+}
+
 test "Workbench: Vim list keys navigate the focused Explorer" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

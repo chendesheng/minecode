@@ -11,7 +11,8 @@
 // focus, so without it an unregistered view (Extensions, Timeline) could move
 // a stale last-focused list. The anchored breadcrumb pickers register with
 // IListService like the Explorer tree, but they are not in the side bar, so
-// they name their own focus key. Explorer owns / for list type navigation.
+// they name their own focus key. Explorer owns / for list type navigation
+// and Minecode's zz chord for centering the selected row.
 //
 // The Explorer file operation keys (`a`, `r`, `d`) mirror the common
 // VSCodeVim Explorer mappings to VS Code core commands (`explorer.newFile`,
@@ -118,6 +119,11 @@ const slash_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr
     &when,
     &explorer_focus,
 }) };
+const center_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &list_focus,
+    &no_input_focus,
+    &.{ .Defined = "filesExplorerFocus" },
+}) };
 const not_explorer_root = contextkey.Expr{ .Not = "explorerResourceIsRoot" };
 const not_explorer_readonly = contextkey.Expr{ .Not = "explorerResourceReadonly" };
 const not_moveable_to_trash = contextkey.Expr{ .Not = "explorerResourceMoveableToTrash" };
@@ -146,6 +152,7 @@ pub const rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "list.select", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyL) } },
     .{ .id = "list.toggleExpand", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyO) } },
     .{ .id = "list.focusFirst", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyG), @backingInt(key_codes.KeyCode.KeyG)) } },
+    .{ .id = "explorer.centerSelection", .weight = weight, .when = &center_when, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyZ), @backingInt(key_codes.KeyCode.KeyZ)) } },
     .{ .id = "list.focusLast", .weight = weight, .when = &helix_last, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyG), @backingInt(key_codes.KeyCode.KeyE)) } },
     .{ .id = "list.focusLast", .weight = weight, .when = &vim_last, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyG) } },
     .{ .id = "list.focusPageDown", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },

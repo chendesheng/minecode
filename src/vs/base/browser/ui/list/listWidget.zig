@@ -167,6 +167,15 @@ pub const ListWidget = struct {
         self.view.setScrollTop(value);
     }
 
+    /// List.reveal positions the row within the space below any sticky rows.
+    pub fn reveal(self: *ListWidget, index: usize, relative_top: ?f64, padding_top: f64) void {
+        if (index >= self.count()) return;
+        const relative = relative_top orelse return self.view.revealAt(index, padding_top);
+        const element_top = self.view.range_map.positionAt(@intCast(index));
+        const m = self.view.elementHeight(index) - self.view.viewport_height + padding_top;
+        self.setScrollTop(m * std.math.clamp(relative, 0, 1) + element_top - padding_top);
+    }
+
     pub fn setScrollbarColors(self: *ListWidget, track_color: ?ui.Color, thumb_color: ui.Color) void {
         self.view.setScrollbarColors(track_color, thumb_color);
     }

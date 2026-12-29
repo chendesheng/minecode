@@ -89,6 +89,29 @@ const WindowFixture = struct {
     }
 };
 
+test "ListWidget: relative reveal respects padding and preserves the selected rows" {
+    var widget = makeWidget(testing.allocator);
+    defer widget.deinit();
+    var items: [25]Item = @splat(.{ .label = 'a' });
+    var elements: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| elements[i] = @ptrCast(item);
+    try widget.splice(0, 0, &elements);
+    widget.view.setViewportHeight(10);
+    widget.setSelectionArray(&.{ 10, 11 });
+    widget.setFocusIndices(&.{11});
+
+    widget.reveal(11, 0.5, 1);
+    try testing.expectEqual(@as(f64, 6), widget.scrollTop());
+    widget.reveal(11, null, 1);
+    try testing.expectEqual(@as(f64, 6), widget.scrollTop());
+    widget.reveal(11, -1, 1);
+    try testing.expectEqual(@as(f64, 10), widget.scrollTop());
+    widget.reveal(11, 2, 1);
+    try testing.expectEqual(@as(f64, 2), widget.scrollTop());
+    try testing.expectEqualSlices(usize, &.{ 10, 11 }, widget.getSelection());
+    try testing.expectEqualSlices(usize, &.{11}, widget.getFocus());
+}
+
 test "ListWidget: keyboard selection and activation" {
     const allocator = testing.allocator;
     var widget = makeWidget(allocator);

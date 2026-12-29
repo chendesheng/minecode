@@ -84,6 +84,7 @@
 ["explorer.newFolder","New Folder...","File","",true,false,true,false,false]
 ["workbench.action.files.showOpenedFileInNewWindow","Open Active Editor in New Empty Workspace","File","",true,false,true,true,true]
 ["workbench.action.files.resetActiveEditorReadonlyInSession","Reset Active Editor Read-only in Session","File","",true,false,true,false,true]
+["explorer.centerSelection","Center Selection","","",false,false,true,false,false]
 ["workbench.files.action.createFileFromExplorer","New File...","","",false,false,true,false,false]
 ["workbench.files.action.createFolderFromExplorer","New Folder...","","",false,false,true,false,false]
 ["renameFile","Rename...","","",false,false,true,false,false]
