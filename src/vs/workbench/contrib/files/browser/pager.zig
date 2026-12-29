@@ -115,6 +115,107 @@ const Text = struct {
     }
 };
 
+const patch_probe_bytes = 512;
+
+fn isPatchCandidatePrefix(allocator: Allocator, raw: []const u8) bool {
+    const sample = raw[0..@min(raw.len, patch_probe_bytes)];
+    var probe: Text = .{};
+    defer probe.output.deinit(allocator);
+    const clean = probe.decode(allocator, sample) catch return false;
+    const first_line = std.mem.sliceTo(clean, '\n');
+    return patch.isCandidate(first_line);
+}
+
+// Patch parsing needs the unmodified hunk contents (control bytes and escape
+// sequences are data in files such as ANSI snapshots), while the streamed text
+// model strips them for terminal display. Keep line-ending normalization in
+// sync with Text so patches from CRLF files still match Git's blobs.
+const RawText = struct {
+    output: std.ArrayList(u8) = .empty,
+    cr: bool = false,
+
+    fn append(self: *RawText, a: Allocator, bytes: []const u8) !void {
+        for (bytes) |c| {
+            const skip = self.cr and c == '\n';
+            self.cr = c == '\r';
+            if (skip) continue;
+            try self.output.append(a, if (self.cr) '\n' else c);
+        }
+    }
+
+    fn appendNormalized(self: *RawText, a: Allocator, bytes: []const u8, cr_after: bool) !void {
+        try self.output.appendSlice(a, bytes);
+        self.cr = cr_after;
+    }
+};
+
+const RawCapture = struct {
+    raw: RawText = .{},
+    state: enum { undecided, tracking, dropped } = .undecided,
+
+    fn append(self: *RawCapture, a: Allocator, bytes: []const u8) !void {
+        if (self.state == .dropped) return;
+        try self.raw.append(a, bytes);
+        try self.decide(a);
+    }
+
+    fn appendNormalized(self: *RawCapture, a: Allocator, bytes: []const u8, cr_after: bool) !void {
+        if (self.state == .dropped) return;
+        try self.raw.appendNormalized(a, bytes, cr_after);
+        try self.decide(a);
+    }
+
+    fn decide(self: *RawCapture, a: Allocator) !void {
+        if (self.state != .undecided) return;
+        if (self.raw.output.items.len < patch_probe_bytes and
+            std.mem.indexOfScalar(u8, self.raw.output.items, '\n') == null) return;
+        if (isPatchCandidatePrefix(a, self.raw.output.items)) {
+            self.state = .tracking;
+        } else {
+            self.drop(a);
+        }
+    }
+
+    fn finish(self: *RawCapture, a: Allocator) void {
+        if (self.state != .undecided) return;
+        if (isPatchCandidatePrefix(a, self.raw.output.items)) {
+            self.state = .tracking;
+        } else {
+            self.drop(a);
+        }
+    }
+
+    fn drop(self: *RawCapture, a: Allocator) void {
+        self.release(a);
+    }
+
+    fn release(self: *RawCapture, a: Allocator) void {
+        self.raw.output.clearAndFree(a);
+        self.raw.cr = false;
+        self.state = .dropped;
+    }
+
+    fn patchBytes(self: *const RawCapture) ?[]const u8 {
+        return if (self.state == .tracking) self.raw.output.items else null;
+    }
+
+    fn deinit(self: *RawCapture, a: Allocator) void {
+        self.raw.output.deinit(a);
+    }
+};
+
+fn parsePatch(a: Allocator, io: Io, raw: ?[]const u8, decoded: []const u8) !patch.Patch {
+    if (raw) |bytes| {
+        if (patch.parse(a, io, bytes)) |parsed| {
+            return parsed;
+        } else |err| switch (err) {
+            error.OutOfMemory, error.Canceled => return err,
+            else => {},
+        }
+    }
+    return patch.parse(a, io, decoded);
+}
+
 // A TextMate region delegates patch lines to VS Code's bundled Diff grammar.
 // The outer scope stays plain for log headers, commit messages and --stat.
 const grammar =
@@ -139,6 +240,8 @@ pub const Prefetch = struct {
     first_bytes: []const u8,
     text: Text = .{},
     decoded: std.ArrayList(u8) = .empty,
+    raw: RawText = .{},
+    first_raw_len: usize = 0,
     first_decoded_len: usize = 0,
     scratch: std.heap.ArenaAllocator,
     parsed: ?patch.Patch = null,
@@ -148,15 +251,6 @@ pub const Prefetch = struct {
     mutex: Io.Mutex = .init,
     done: bool = false,
     wake_task: ?*dispatch.Task = null,
-
-    fn isPatchCandidatePrefix(allocator: Allocator, raw: []const u8) bool {
-        const sample = raw[0..@min(raw.len, 512)];
-        var probe: Text = .{};
-        defer probe.output.deinit(allocator);
-        const clean = probe.decode(allocator, sample) catch return false;
-        const first_line = std.mem.sliceTo(clean, '\n');
-        return patch.isCandidate(first_line);
-    }
 
     pub fn start(allocator: Allocator, io: Io, source: *const stdin.Input, stream: Io.File) !?*Prefetch {
         const first_bytes = source.buffer[0..source.first];
@@ -184,15 +278,18 @@ pub const Prefetch = struct {
         const first_clean = try self.text.decode(self.allocator, self.first_bytes);
         try self.decoded.appendSlice(self.allocator, first_clean);
         self.first_decoded_len = self.decoded.items.len;
+        try self.raw.append(self.allocator, self.first_bytes);
+        self.first_raw_len = self.raw.output.items.len;
 
         var chunk: [64 * 1024]u8 = undefined;
         while (!self.stop_requested.load(.acquire)) {
             const count = try stdin.read(self.io, self.stream, &chunk);
             const piece = try self.text.decode(self.allocator, chunk[0..count]);
             try self.decoded.appendSlice(self.allocator, piece);
+            try self.raw.append(self.allocator, chunk[0..count]);
             if (count == 0) {
                 self.eof.store(true, .release);
-                self.parsed = patch.parse(self.scratch.allocator(), self.io, self.decoded.items) catch |err| switch (err) {
+                self.parsed = parsePatch(self.scratch.allocator(), self.io, self.raw.output.items, self.decoded.items) catch |err| switch (err) {
                     error.OutOfMemory, error.Canceled => return err,
                     else => null,
                 };
@@ -233,6 +330,7 @@ pub const Prefetch = struct {
         }
         self.scratch.deinit();
         self.decoded.deinit(self.allocator);
+        self.raw.output.deinit(self.allocator);
         self.text.output.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -257,6 +355,7 @@ pub const Page = struct {
     editors: IEditorService,
     comparison: ?Io.Future(anyerror!patch.Patch) = null,
     patch_text: ?strings.String = null,
+    raw: RawCapture = .{},
     scratch: std.heap.ArenaAllocator,
     refs: std.ArrayList(ModelReference) = .empty,
     target: ?[]const u8 = null,
@@ -266,9 +365,14 @@ pub const Page = struct {
 
     pub fn open(a: Allocator, io: Io, source: *const stdin.Input, models: ITextModelService, editors: IEditorService) !Page {
         var text: Text = .{};
-        errdefer text.output.deinit(a);
+        var text_owned = true;
+        errdefer if (text_owned) text.output.deinit(a);
         const first = try text.decode(a, source.buffer[0..source.first]);
-        return openStreamText(a, io, source.buffer, text, first, models, editors);
+        var raw: RawCapture = .{};
+        errdefer raw.deinit(a);
+        try raw.append(a, source.buffer[0..source.first]);
+        text_owned = false;
+        return openStreamText(a, io, source.buffer, text, first, raw, models, editors);
     }
 
     /// Consumes `prefetch.*` if non-null. When stdin already hit EOF during
@@ -319,14 +423,14 @@ pub const Page = struct {
                         try page.openDirectComparison(parsed);
                         return page;
                     }
-                    var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, models, editors);
+                    var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, .{}, models, editors);
                     errdefer page.deinit();
                     page.finished = true;
                     try page.openComparison(parsed, false);
                     return page;
                 }
             }
-            var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, models, editors);
+            var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, .{}, models, editors);
             page.finished = true;
             return page;
         }
@@ -346,6 +450,7 @@ pub const Page = struct {
         buffer: []u8,
         text_in: Text,
         initial_text: []const u8,
+        raw: RawCapture,
         models: ITextModelService,
         editors: IEditorService,
     ) !Page {
@@ -372,6 +477,7 @@ pub const Page = struct {
             .invocation = invocation,
             .editors = editors,
             .models = models,
+            .raw = raw,
             .scratch = .init(a),
         };
     }
@@ -415,6 +521,7 @@ pub const Page = struct {
         self.refs.deinit(self.allocator);
         self.scratch.deinit();
         if (self.patch_text) |value| value.deinit();
+        self.raw.deinit(self.allocator);
         if (self.target) |value| self.allocator.free(value);
         self.invocation.deinit(self.allocator);
         if (self.input) |input| input.destroy();
@@ -468,6 +575,8 @@ pub const Page = struct {
             }
             self.text.decoder = pf.text.decoder;
             self.text.cr = pf.text.cr;
+            const raw_prefix = @min(pf.first_raw_len, pf.raw.output.items.len);
+            try self.raw.appendNormalized(self.allocator, pf.raw.output.items[raw_prefix..], pf.raw.cr);
             if (pf.eof.load(.acquire)) {
                 self.finished = true;
                 if (pf.parsed) |parsed| {
@@ -486,6 +595,7 @@ pub const Page = struct {
             defer {
                 self.patch_text.?.deinit();
                 self.patch_text = null;
+                self.raw.release(self.allocator);
                 _ = self.scratch.reset(.free_all);
             }
             const parsed = result catch |err| switch (err) {
@@ -503,11 +613,13 @@ pub const Page = struct {
         const count = try result;
         const input = self.input orelse return;
         try input.document.appendGeneratedContents(try self.text.decode(self.allocator, self.buffer[0..count]));
+        try self.raw.append(self.allocator, self.buffer[0..count]);
         if (count != 0) {
             self.pending = try Io.concurrent(self.io, readNext, .{self});
             return;
         }
         self.finished = true;
+        self.raw.finish(self.allocator);
         const model = input.document.model;
         const first = try model.getLineContent(1);
         defer first.deinit();
@@ -518,7 +630,7 @@ pub const Page = struct {
 
     fn prepareComparison(self: *Page) anyerror!patch.Patch {
         defer self.task.post();
-        return patch.parse(self.scratch.allocator(), self.io, self.patch_text.?.items);
+        return parsePatch(self.scratch.allocator(), self.io, self.raw.patchBytes(), self.patch_text.?.items);
     }
 
     fn snapshot(self: *Page, path: []const u8, text: []const u8) !std.Uri {

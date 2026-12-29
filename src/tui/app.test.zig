@@ -1666,6 +1666,75 @@ test "app: pager opens streamed git diff and git show in the native read-only co
     }
 }
 
+test "app: pager preserves raw escape bytes in streamed and prefetched patch snapshots" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "\x1b[31mold\x1b[m";
+    const modified = "\x1b[32mnew\x1b[m";
+    const body = "git a/ansi.txt b/ansi.txt\n--- a/ansi.txt\n+++ b/ansi.txt\n@@ -1 +1 @@\n-" ++ original ++ "\n+" ++ modified ++ "\n";
+    const full = "diff --" ++ body;
+
+    inline for (.{ .stream, .prefetch }) |mode| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = if (mode == .stream) body else "" });
+        const stream = try tmp.dir.openFile(io, "patch", .{});
+        defer stream.close(io);
+
+        var owned: ?[]u8 = null;
+        defer if (owned) |buffer| a.free(buffer);
+        var prefix = "diff --".*;
+        var source = if (mode == .prefetch) blk: {
+            owned = try a.dupe(u8, full);
+            break :blk stdin.Input{ .keyboard = .stdin(), .buffer = owned.?, .first = owned.?.len };
+        } else stdin.Input{ .keyboard = .stdin(), .buffer = &prefix, .first = prefix.len };
+
+        var prefetch: ?*pager.Prefetch = null;
+        if (mode == .prefetch) {
+            prefetch = try pager.Prefetch.start(a, io, &source, stream);
+            try std.testing.expect(prefetch != null);
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!prefetch.?.eof.load(.acquire)) {
+                if (time_compat.milliTimestamp(io) >= deadline) return error.PrefetchTimeout;
+                try io.sleep(.fromMilliseconds(1), .awake);
+            }
+        }
+
+        const window = try TestWindow.init(a, io, &.{}, 120, 25);
+        defer window.deinit();
+        const wb = window.workbench;
+        var page = try pager.Page.openWithPrefetch(a, io, &source, &prefetch, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        const native = wb.native_window.?;
+        try native.trackClosedWaitFiles(&page.invocation, io, &wb.window_events, &wb.working_copy_service);
+        defer native.stopTracking();
+        var failure: ?anyerror = null;
+        try page.start(stream, &wb.window_events, &failure);
+        defer page.stop();
+
+        const deadline = time_compat.milliTimestamp(io) + 5000;
+        while (true) {
+            const now = time_compat.milliTimestamp(io);
+            if (now >= deadline) return error.ComparisonTimeout;
+            _ = try wb.window_events.dispatchChecked(now);
+            if (failure) |err| return err;
+            if (wb.activeTab()) |tab| {
+                if (tab.isDiff()) break;
+            }
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        const widget = wb.activeTab().?.diff.?.widget;
+        const original_line = try widget.original_editor.model.getLineContent(1);
+        defer original_line.deinit();
+        const modified_line = try widget.modified_editor.model.getLineContent(1);
+        defer modified_line.deinit();
+        try std.testing.expectEqualStrings(original, original_line.items);
+        try std.testing.expectEqualStrings(modified, modified_line.items);
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try expectExternalEditorShutdown(wb);
+    }
+}
+
 test "app: pager prefetch opens git diff directly without raw stdin tab and keeps git show stream" {
     const a = std.testing.allocator;
     const io = std.testing.io;
