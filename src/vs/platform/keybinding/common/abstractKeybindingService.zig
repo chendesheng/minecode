@@ -3,10 +3,9 @@
 // Terminal adaptations:
 // - The browser adapter resolves the event target to an IContext before
 //   dispatch. Calls without a target use the service context.
-// - The 300 ms single-modifier clear, 500 ms/5 s chord-leave timers and IME
-//   enable/disable are not ported (the terminal read loop owns time/IME).
-//   Chord mode and single-modifier state are cleared by the next dispatch or by
-//   `leaveChordMode`.
+// - Window deadlines replace browser timers. Native extensions can observe
+//   the same pending chords as the status message, including timeout and
+//   cancellation. IME enable/disable stays with the terminal.
 // - Telemetry is not ported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -34,7 +33,7 @@ const ResultKind = resolver_mod.ResultKind;
 const KeybindingResolver = resolver_mod.KeybindingResolver;
 const ResolvedKeybindingItem = item_mod.ResolvedKeybindingItem;
 
-const CurrentChord = struct {
+pub const CurrentChord = struct {
     keypress: []const u8,
     label: ?[]const u8,
 };
@@ -82,6 +81,8 @@ pub const AbstractKeybindingService = struct {
     listener_context: *anyopaque,
 
     current_chords: std.ArrayList(CurrentChord),
+    /// Borrowed from the window. Chord strings are valid during delivery.
+    on_did_change_chords: ?*emitter.Emitter([]const CurrentChord) = null,
     current_chord_status: ?IStatusHandle = null,
     window_queue: ?*window_dispatch.Queue = null,
     chord_checker: ?window_dispatch.Task = null,
@@ -456,6 +457,7 @@ pub const AbstractKeybindingService = struct {
         }
         self.current_chord_status = self.notification_service.status(.{ .text = message }, null);
         self.scheduleLeaveChordMode();
+        if (self.on_did_change_chords) |event| event.fire(self.current_chords.items) catch {};
     }
 
     fn joinedLabels(self: *AbstractKeybindingService) []const u8 {
@@ -484,8 +486,10 @@ pub const AbstractKeybindingService = struct {
             status.release();
             self.current_chord_status = null;
         }
+        const was_pending = self.inChordMode();
         self.current_chords.clearRetainingCapacity();
         _ = self.arena.reset(.retain_capacity);
+        if (was_pending) if (self.on_did_change_chords) |event| event.fire(&.{}) catch {};
     }
 };
 

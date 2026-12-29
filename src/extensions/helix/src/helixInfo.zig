@@ -83,16 +83,17 @@ fn gotoRows(extend: bool) []const Row {
     return rows;
 }
 
-fn spaceRows() []const Row {
+fn spaceRows(empty: bool) []const Row {
     comptime var rows: []const Row = &.{};
     for (engine.space_bindings) |binding| {
+        if (empty and !binding.availableWithoutBuffer()) continue;
         const key = if (binding.alt) "A-" ++ &[_]u8{binding.key} else &[_]u8{binding.key};
         rows = rows ++ [_]Row{.{ .keys = key, .description = if (binding.command) |cmd| cmd.label() else "Window" }};
     }
     return rows;
 }
 
-fn windowRows() []const Row {
+fn windowRows(empty: bool) []const Row {
     comptime var rows: []const Row = &.{};
     const bindings = keymap.windowBindings(.helix);
     for (bindings, 0..) |binding, index| {
@@ -110,6 +111,7 @@ fn windowRows() []const Row {
             rows = rows ++ [_]Row{.{ .keys = keys, .description = description }};
         }
     }
+    if (empty) return rows;
     for (engine.window_files) |entry| {
         rows = rows ++ [_]Row{.{ .keys = &[_]u8{entry[0]}, .description = entry[1].label() }};
     }
@@ -200,6 +202,9 @@ fn overlay(comptime title: []const u8, comptime rows: []const Row) api.WindowOve
 pub const Menu = enum {
     goto,
     goto_select,
+    empty_goto,
+    empty_space,
+    empty_window,
     space,
     window,
     match,
@@ -213,13 +218,20 @@ pub const Menu = enum {
     left_bracket,
     right_bracket,
 
+    pub fn isEmptyGroup(self: Menu) bool {
+        return self == .empty_goto or self == .empty_space or self == .empty_window;
+    }
+
     pub fn widget(self: Menu) api.WindowOverlay {
         @setEvalBranchQuota(10000);
         return switch (self) {
             .goto => overlay("Goto", comptime gotoRows(false)),
             .goto_select => overlay("Goto", comptime gotoRows(true)),
-            .space => overlay("Space", comptime spaceRows()),
-            .window => overlay("Window", comptime windowRows()),
+            .empty_goto => overlay("Goto", &.{.{ .keys = "w", .description = engine.Command.goto_word.label() }}),
+            .empty_space => overlay("Space", comptime spaceRows(true)),
+            .space => overlay("Space", comptime spaceRows(false)),
+            .window => overlay("Window", comptime windowRows(false)),
+            .empty_window => overlay("Window", comptime windowRows(true)),
             .match => overlay("Match", comptime matchRows()),
             .inside => overlay("Match inside", &objects),
             .around => overlay("Match around", &objects),
@@ -233,6 +245,19 @@ pub const Menu = enum {
         };
     }
 };
+
+// Workbench chords already use normalized dispatch keys. Never interpret
+// raw input independently of the keybinding service.
+pub fn forEmptyGroup(chords: []const api.CurrentChord) ?Menu {
+    const eql = std.mem.eql;
+    if (chords.len == 1) {
+        if (eql(u8, chords[0].keypress, "Space")) return .empty_space;
+        if (eql(u8, chords[0].keypress, "ctrl+W")) return .empty_window;
+        if (eql(u8, chords[0].keypress, "G")) return .empty_goto;
+    }
+    if (chords.len == 2 and eql(u8, chords[0].keypress, "Space") and eql(u8, chords[1].keypress, "W")) return .empty_window;
+    return null;
+}
 
 pub fn forEngine(owner: *const engine.HelixEngine) ?Menu {
     return switch (owner.mode) {

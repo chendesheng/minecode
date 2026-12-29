@@ -628,6 +628,7 @@ pub const TerminalWorkbench = struct {
             .window_queue = &self.window_events,
             .on_did_update_keybindings = .init(allocator),
             .on_did_dispatch = .init(allocator),
+            .on_did_change_chords = .init(allocator),
         };
         errdefer self.window_keybindings.deinit();
         try self.window_keybindings.registerKeyListeners();
@@ -1725,6 +1726,7 @@ pub const TerminalWorkbench = struct {
                 .context = self,
                 .register_fn = registerBuiltinKeybinding,
                 .on_did_dispatch = &self.window_keybindings.on_did_dispatch,
+                .on_did_change_chords = &self.window_keybindings.on_did_change_chords,
                 .cancel_chord_fn = cancelBuiltinChord,
             },
         };

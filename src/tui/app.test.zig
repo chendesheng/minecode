@@ -1829,6 +1829,191 @@ fn expectHelixRow(wb: *Workbench, row: usize, expected: []const u8) !void {
     }
 }
 
+fn emptyHelixPicker(key: u8) !void {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(wb.activePane().?.dom.?.group, wb.ui_window.document().focusedElement().?);
+    try previewKeys(wb, &.{ ' ', key });
+    try std.testing.expectEqual(0, wb.tabCount());
+    if (key == 'f') {
+        try std.testing.expect(wb.isQuickAccessOpen());
+    } else {
+        try std.testing.expectEqualStrings("explorer", wb.activity_bar_part.active_id.?);
+        try std.testing.expect(wb.explorer.view != null);
+    }
+}
+
+test "app: Helix empty group Space f opens Quick Open" {
+    try emptyHelixPicker('f');
+}
+
+test "app: Helix empty group Space e opens Explorer" {
+    try emptyHelixPicker('e');
+}
+
+test "app: Helix empty group limits hints to workbench chords and cancels on focus change" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const group = wb.activePane().?.dom.?.group;
+    const doc = wb.ui_window.document();
+    try previewKeys(wb, " ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(group, doc.focusedElement().?);
+    try expectHelixRow(wb, 25, "┌Space");
+    try expectHelixRow(wb, 26, "f  Open file picker");
+    try expectHelixRow(wb, 28, "e  Open file explorer");
+    try expectHelixRow(wb, 37, "?  Open command palette");
+    try previewKeys(wb, "w");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 22, "┌Window");
+    try expectHelixRow(wb, 23, "Jump to left split");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try expectNoHelixInfo(wb);
+    // Isolate the real chord deadline from earlier pending startup tasks.
+    var deadlines: ui.window_queue.Queue = .{ .io = std.testing.io };
+    const service = try wb.window_keybindings.get();
+    service.service.attachWindowQueue(&deadlines);
+    try previewKeys(wb, "g");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 37, "w  Show Focus Hints");
+    try std.testing.expect(try deadlines.dispatchChecked(service.service.chord_last_interacted_ms + 5001));
+    service.service.attachWindowQueue(&wb.window_events);
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    try expectNoHelixInfo(wb);
+
+    try previewKeys(wb, " ");
+    const row = wb.activePane().?.watermark.?.shortcuts.?.firstChild().?;
+    try std.testing.expect(row.focus());
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    try expectNoHelixInfo(wb);
+    try previewKeys(wb, " ");
+    try std.testing.expect(wb.isQuickAccessOpen());
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try std.testing.expect(group.focus());
+    try previewKeys(wb, " ");
+    modal.helix.disable();
+    try expectNoHelixInfo(wb);
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    try modal.vim.enable();
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ' ' } });
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+}
+
+test "app: Helix empty group split navigation, prompt, close and quit" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 36);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const original = wb.activePane().?;
+    try previewKeys(wb, " wv");
+    try std.testing.expectEqual(2, wb.groupCount());
+    try std.testing.expectEqual(0, wb.tabCount());
+    try std.testing.expect(original != wb.activePane().?);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try previewWindowChord(wb, 'h', false);
+    try std.testing.expectEqual(original, wb.activePane().?);
+    try previewKeys(wb, " ww");
+    try std.testing.expect(original != wb.activePane().?);
+    try previewKeys(wb, ":q!");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expectEqual(original, wb.activePane().?);
+    try std.testing.expectEqual(1, wb.groupCount());
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try previewKeys(wb, ":sp");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expectEqual(2, wb.groupCount());
+    try previewWindowChord(wb, 'q', false);
+    try std.testing.expectEqual(1, wb.groupCount());
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try previewKeys(wb, ":q");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expect(wb.lifecycle.will_shutdown);
+}
+
+test "app: Helix empty group restores bindings after file close and picker dismissal" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "sample.txt", "text");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try previewKeys(wb, ":e ");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .text = path } }));
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expectEqual(1, wb.tabCount());
+    try std.testing.expect(!wb.context_keys.getValue("activeEditorGroupEmpty").boolean);
+    try std.testing.expect(!wb.context_keys.getValue("emptyEditorGroupFocus").boolean);
+    const original = wb.activeTab().?;
+    try wb.commands.execute("workbench.action.newGroupRight");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expect(wb.activeTab() == null);
+    try previewKeys(wb, " b");
+    try std.testing.expect(wb.quick_access.isPickOpen());
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expectEqual(original, wb.activeTab());
+    try wb.commands.execute("workbench.action.joinAllGroups");
+    _ = try wb.closeActive();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expect(wb.context_keys.getValue("activeEditorGroupEmpty").boolean);
+    try std.testing.expect(wb.context_keys.getValue("emptyEditorGroupFocus").boolean);
+    const resolver = &(try wb.window_keybindings.get()).resolver;
+    const context = wb.context_keys.asContext();
+    try std.testing.expectEqualStrings("workbench.action.navigateBack", resolver.resolve(context, &.{}, "ctrl+O").commandId.?);
+    try std.testing.expectEqualStrings("workbench.action.navigateForward", resolver.resolve(context, &.{}, "ctrl+I").commandId.?);
+    for ([_][]const u8{ "shift+E", ".", "D", "S", "K" }) |key|
+        try std.testing.expect(resolver.resolve(context, &.{"Space"}, key).commandId == null);
+    for ("bjg'f") |key| {
+        try previewKeys(wb, &.{ ' ', key });
+        try std.testing.expect(wb.isQuickAccessOpen());
+        try std.testing.expect(!wb.context_keys.getValue("emptyEditorGroupFocus").boolean);
+        try expectNoHelixInfo(wb);
+        _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+        try std.testing.expect(wb.context_keys.getValue("emptyEditorGroupFocus").boolean);
+    }
+
+    const overrides = try preview_fixture.seedFile(allocator, io, &tmp, "keybindings.json",
+        \\[{"key":"space f","command":"workbench.view.explorer","when":"helix.active && emptyEditorGroupFocus"}]
+    );
+    defer allocator.free(overrides);
+    try wb.setKeybindingsPaths(&.{overrides});
+    try previewKeys(wb, " f");
+    try std.testing.expect(!wb.isQuickAccessOpen());
+    try std.testing.expectEqualStrings("explorer", wb.activity_bar_part.active_id.?);
+    try std.testing.expect(!wb.context_keys.getValue("emptyEditorGroupFocus").boolean);
+}
+
 test "app: Helix Space info covers splits and panel without taking focus or pointer hits" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -1911,6 +2096,7 @@ fn expectNoHelixInfo(wb: *Workbench) !void {
         try std.testing.expect(std.mem.indexOf(u8, text, "Open file picker") == null);
         try std.testing.expect(std.mem.indexOf(u8, text, "Jump to left split") == null);
         try std.testing.expect(std.mem.indexOf(u8, text, "Goto definition") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "┌Goto") == null);
         try std.testing.expect(std.mem.indexOf(u8, text, "┌Match") == null);
         try std.testing.expect(std.mem.indexOf(u8, text, "┌View") == null);
         try std.testing.expect(std.mem.indexOf(u8, text, " bracket─") == null);

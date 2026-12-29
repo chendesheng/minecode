@@ -887,8 +887,23 @@ fn forceCloseActive(context: *anyopaque) anyerror!void {
     try self.services.group_actions.forceCloseActive();
 }
 
+// An empty view has no editor-close completion or unsaved input. Remove
+// only this split, or quit when it is the last view.
+fn closeEmptyView(self: *BuiltinExtensionHost) !bool {
+    const part = self.services.group_actions.part;
+    const pane = part.activeView() orelse return false;
+    if (pane.group.model.count() != 0) return false;
+    if (part.count() > 1) {
+        try self.services.group_actions.closeEmptyActiveGroup();
+    } else {
+        quitIfNoEditors(self);
+    }
+    return true;
+}
+
 fn closeActiveGroup(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    if (try closeEmptyView(self)) return;
     const Request = struct {
         allocator: Allocator,
         host: *BuiltinExtensionHost,
@@ -912,6 +927,7 @@ fn closeActiveGroup(context: *anyopaque) anyerror!void {
 
 fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    if (try closeEmptyView(self)) return;
     try self.services.group_actions.forceCloseActiveGroup();
     quitIfNoEditors(self);
 }

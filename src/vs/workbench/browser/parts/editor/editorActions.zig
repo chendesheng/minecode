@@ -539,12 +539,10 @@ pub const GroupActions = struct {
         // editorCommands.ts splitEditor always adds and focuses the group.
         // A singleton (including a dynamic Markdown panel) stays in its group.
         if (source.activeTab()) |tab| {
-            if (tab.input.hasCapability(Capabilities.Singleton)) {
-                _ = try self.newEmptyGroup(direction);
-                return;
-            }
+            if (!tab.input.hasCapability(Capabilities.Singleton))
+                return self.part.splitEditor(source, direction, self.transfer);
         }
-        try self.part.splitEditor(source, direction, self.transfer);
+        _ = try self.newEmptyGroup(direction);
     }
 
     /// AbstractNavigateEditorAction: resolve an editor within the active

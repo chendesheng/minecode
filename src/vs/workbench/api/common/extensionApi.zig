@@ -277,7 +277,10 @@ pub const KeybindingRule = struct {
     args: ?std.json.Value = null,
 };
 
+pub const CurrentChord = @import("../../../platform/keybinding/common/abstractKeybindingService.zig").CurrentChord;
+
 pub const IKeybindingService = struct {
+    on_did_change_chords: ?*@import("../../../base/common/event.zig").Emitter([]const CurrentChord) = null,
     /// Fired after terminal key resolution. Prefixes can discard their
     /// arguments even when the terminating key was unbound or overridden.
     on_did_dispatch: ?*@import("../../../base/common/event.zig").Emitter(void) = null,

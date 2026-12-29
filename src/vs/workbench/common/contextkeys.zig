@@ -44,6 +44,7 @@ pub const ResourceContextKey = struct {
     }
 };
 
+pub const ActiveEditorGroupEmptyContext = "activeEditorGroupEmpty";
 pub const FocusedViewContext = "focusedView";
 
 pub fn getVisbileViewContextKey(allocator: std.mem.Allocator, view_id: []const u8) ![]u8 {

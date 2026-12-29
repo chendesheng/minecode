@@ -16,11 +16,14 @@ const tab_focus = @import("../../editor/browser/config/tabFocus.zig");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 const ui = @import("ui");
+const group_class = @import("workbenchCss.zig").editor_group.Class.editor_group_container;
 const code_editor_service = @import("../../editor/browser/services/codeEditorService.zig");
 
 const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
     editor_text_focus: contextkeys.IContextKey,
+    active_editor_group_empty: contextkeys.IContextKey,
+    empty_editor_group_focus: contextkeys.IContextKey,
     markdown_preview_focus: contextkeys.IContextKey,
     image_preview_focus: contextkeys.IContextKey,
     text_input_focus: contextkeys.IContextKey,
@@ -90,6 +93,8 @@ const WindowContextKeys = struct {
             .quick_diff_decoration_count = try service.createKey("quickDiffDecorationCount", .{ .number = 0 }),
             .dirty_diff_visible = try service.createKey("dirtyDiffVisible", .{ .boolean = false }),
             .editor_lang_id = try service.createKey("editorLangId", .{ .string = "" }),
+            .active_editor_group_empty = try service.createKey(@import("../common/contextkeys.zig").ActiveEditorGroupEmptyContext, .{ .boolean = false }),
+            .empty_editor_group_focus = try service.createKey("emptyEditorGroupFocus", .{ .boolean = false }),
             .markdown_preview_focus = try service.createKey("markdownPreviewFocus", .{ .boolean = false }),
             .image_preview_focus = try service.createKey("imagePreviewFocus", .{ .boolean = false }),
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
@@ -312,6 +317,11 @@ pub const WorkbenchContextKeysHandler = struct {
         else
             null;
         const focused = if (self.document) |doc| doc.focusedElement() else null;
+        // VS Code's activeEditorGroupEmpty describes the active input. The
+        // terminal also distinguishes direct group focus from its action bar.
+        const empty = self.group_keys.editors.activeEditor() == null;
+        self.window_keys.active_editor_group_empty.set(.{ .boolean = empty });
+        self.window_keys.empty_editor_group_focus.set(.{ .boolean = empty and focused != null and focused.?.hasClass(group_class) });
         const markdown = if (tab) |t| t.markdown_preview else null;
         const image = if (tab) |t| if (t.isImage()) t.registered_pane else null else null;
         self.window_keys.markdown_preview_focus.set(.{ .boolean = focused != null and markdown != null and markdown.?.body.element == focused });

@@ -1,5 +1,5 @@
 // Minecode's native Helix and Vim extensions share these non-text bindings.
-// The workbench resolves chords against the focused surface. No preview
+// The workbench resolves chords against the focused surface. No empty group or preview
 // supplies a synthetic ITextEditor or borrows the Markdown source's cursor.
 const std = @import("std");
 const api = @import("../../../vs/workbench/api/common/extensionApi.zig");
@@ -12,6 +12,7 @@ const keymap = @import("../../../vs/editor/contrib/modal/common/keymap.zig");
 const contextkey = @import("../../../vs/platform/contextkey/common/contextkey.zig");
 const Binding = struct { []const u8, []const u8 };
 pub const when_focused = "(markdownPreviewFocus || imagePreviewFocus) && !inputFocus && !webviewFindWidgetFocused";
+pub const helix_workbench_when = "helix.active && (" ++ when_focused ++ " || (activeEditorGroupEmpty && emptyEditorGroupFocus && !inputFocus))";
 const common = [_]Binding{
     .{ "g w", "minecode.action.focusHints" },
     .{ keymap.ctrl(keymap.control.backward), "workbench.action.navigateBack" },
@@ -77,11 +78,12 @@ pub const Preview = struct {
         inline for (.{ .{ "previewCommandLine", begin }, .{ "nextTab", next }, .{ "previousTab", previous }, .{ "closeGroup", close } }) |item| {
             ctx.disposables.add(try ctx.commands.register(prefix ++ item[0], "", .{ .context = self, .run = item[1], .show_in_palette = false }));
         }
-        try bind(ctx, "shift+;", prefix ++ "previewCommandLine", when);
+        const workbench_when = if (engine == .helix) helix_workbench_when else when;
+        try bind(ctx, "shift+;", prefix ++ "previewCommandLine", workbench_when);
         inline for (comptime keymap.tabBindings(engine)) |tab| {
             try bind(ctx, "g " ++ (comptime keymap.key(tab[0])), prefix ++ (if (tab[1] == 1) "nextTab" else "previousTab"), when);
         }
-        for (common) |item| try bind(ctx, item[0], item[1], when);
+        for (common) |item| try bind(ctx, item[0], item[1], workbench_when);
         if (ctx.keybindings) |bindings| {
             ctx.disposables.add(try ctx.commands.register(prefix ++ "previewCount", "", .{ .context = self, .run = clear, .run_with_argument = digit, .show_in_palette = false }));
             inline for ("0123456789") |ch| {
@@ -116,17 +118,19 @@ pub const Preview = struct {
                     .transpose_view => "helix.transpose_view",
                     else => action.command().?,
                 };
-                try bind(ctx, leader ++ (comptime keymap.key(item[0])), command, when);
+                try bind(ctx, leader ++ (comptime keymap.key(item[0])), command, workbench_when);
                 if (engine == .helix and comptime std.ascii.isLower(@intCast(item[0]))) {
-                    try bind(ctx, leader ++ "ctrl+" ++ (comptime keymap.key(item[0])), command, when);
+                    try bind(ctx, leader ++ "ctrl+" ++ (comptime keymap.key(item[0])), command, workbench_when);
                 }
             }
         }
     }
 
     fn focusChanged(event: contextkey.ContextKeyChangeEvent, ctx: *anyopaque) !void {
-        if (!event.affectsSome(&.{ "markdownPreviewFocus", "imagePreviewFocus" })) return;
         const self = from(ctx);
+        const empty_changed = self.engine == .helix and event.affectsSome(&.{"emptyEditorGroupFocus"});
+        if (!empty_changed and !event.affectsSome(&.{ "markdownPreviewFocus", "imagePreviewFocus" })) return;
+        if (empty_changed and self.keys.?.contextMatchesRules(&.{ .Defined = "emptyEditorGroupFocus" })) return;
         if (self.keys.?.contextMatchesRules(&.{ .Defined = "markdownPreviewFocus" }) or
             self.keys.?.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" })) return;
         self.clearCount();
@@ -218,7 +222,10 @@ pub const Preview = struct {
                 const command = std.mem.trim(u8, self.prompt.input.getValue(), " \t");
                 if (command.len == 0) return;
                 const result = try CommandLine.executeWorkbench(command, self.engine, adapter.window(self.window), adapter.commands(self.commands));
-                if (result == .unhandled) self.window.setMessage("Command unavailable in a file preview");
+                if (result == .unhandled) {
+                    const empty = if (self.keys) |keys| keys.contextMatchesRules(&.{ .Defined = "activeEditorGroupEmpty" }) else false;
+                    self.window.setMessage(if (empty) "Helix: command unavailable without an editor" else "Command unavailable in a file preview");
+                }
             },
         }
     }

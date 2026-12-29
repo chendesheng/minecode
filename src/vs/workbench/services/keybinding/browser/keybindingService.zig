@@ -97,6 +97,7 @@ pub const WindowKeybindings = struct {
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
     on_did_dispatch: event_mod.Emitter(void),
+    on_did_change_chords: event_mod.Emitter([]const abstract_mod.CurrentChord),
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
         if (self.is_composing_key == null) {
@@ -114,6 +115,7 @@ pub const WindowKeybindings = struct {
         self.on_did_dispatch.deinit();
         self.on_did_update_keybindings.deinit();
         self.clearResolvers();
+        self.on_did_change_chords.deinit();
     }
 
     fn onDidUpdateKeybindings(_: void, window: *ui.Window) !void {
@@ -236,6 +238,7 @@ pub const WindowKeybindings = struct {
             .notification_service = self.notification_service,
             .window_queue = self.window_queue,
         });
+        service.service.on_did_change_chords = &self.on_did_change_chords;
         self.current = service;
         return service;
     }

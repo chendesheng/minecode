@@ -3,6 +3,8 @@
 // This is the only layer that knows both the Helix engine and the built-in
 // extension API. The workbench core never imports it; the product composition
 // root registers the descriptor.
+// Empty groups use workbench chords and the shared non-text prompt. Only
+// editor-backed input creates an engine and updates its mode and cursor.
 // Helix's doc_selection_highlights paints the block even when a prompt
 // owns the terminal caret. Use the editor's cell cursor for that interval.
 const preview = @import("../../modal/src/preview.zig");
@@ -39,6 +41,7 @@ const HelixExtensionState = struct {
     preview_commands: ?preview.Preview = null,
     pending: ?extension_api.IStatusEntry = null,
     info: ?struct { menu: helix_info.Menu, overlay: extension_api.IDisposable } = null,
+    chord_listener: ?usize = null,
     prompt_engine: ?*HelixEngine = null,
     last_engine: ?*HelixEngine = null,
     engines: std.AutoHashMap(*const anyopaque, *HelixEngine),
@@ -59,6 +62,7 @@ const HelixExtensionState = struct {
     fn deinit(self: *HelixExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.chord_listener) |id| self.context.keybindings.?.on_did_change_chords.?.unlisten(id);
             self.updateInfo(null);
             if (self.preview_commands) |*controller| controller.deinit();
             if (self.mode_key) |key| {
@@ -103,7 +107,19 @@ const HelixExtensionState = struct {
     }
 
     fn updateInfo(self: *HelixExtensionState, engine: ?*HelixEngine) void {
-        const next = if (engine) |owner| helix_info.forEngine(owner) else null;
+        self.showInfo(if (engine) |owner| helix_info.forEngine(owner) else null);
+    }
+
+    fn chordsChanged(chords: []const extension_api.CurrentChord, self: *HelixExtensionState) !void {
+        const keys = self.context.context_keys orelse return;
+        if (keys.contextMatchesRules(&.{ .Defined = "emptyEditorGroupFocus" })) {
+            self.showInfo(helix_info.forEmptyGroup(chords));
+        } else if (self.info) |info| {
+            if (info.menu.isEmptyGroup()) self.showInfo(null);
+        }
+    }
+
+    fn showInfo(self: *HelixExtensionState, next: ?helix_info.Menu) void {
         if (self.info) |info| {
             if (info.menu == next) return;
             info.overlay.dispose();
@@ -300,7 +316,8 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
                     const editor = extension.context.editors.activeTextEditor() orelse {
                         const keys = extension.context.context_keys orelse return;
                         if (!keys.contextMatchesRules(&.{ .Defined = "markdownPreviewFocus" }) and
-                            !keys.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" })) return;
+                            !keys.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" }) and
+                            !keys.contextMatchesRules(&.{ .Defined = "emptyEditorGroupFocus" })) return;
                         if (command == .goto_word) {
                             _ = try extension.context.commands.execute("minecode.action.focusHints");
                             return;
@@ -341,15 +358,16 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.preview_commands = preview.Preview.init(.helix, api, status);
     try state.preview_commands.?.register(.helix, api);
     const preview_when = "helix.active && " ++ preview.when_focused;
-    try preview.bind(api, "ctrl+z", "workbench.action.suspend", preview_when);
+    try preview.bind(api, "ctrl+z", "workbench.action.suspend", preview.helix_workbench_when);
     inline for (helix_engine.goto_workbench_keys) |item| {
         try preview.bind(api, comptime "g " ++ keymap.key(item[0]), "helix." ++ @tagName(item[1]), preview_when);
     }
     inline for (helix_engine.space_bindings) |binding| {
         if (binding.preview) {
             const command = "helix." ++ @tagName(binding.command.?);
-            try preview.bind(api, comptime "space " ++ keymap.key(binding.key), command, preview_when);
-            if (binding.alias) |alias| try preview.bind(api, comptime "space " ++ keymap.key(alias), command, preview_when);
+            const when = if (binding.availableWithoutBuffer()) preview.helix_workbench_when else preview_when;
+            try preview.bind(api, comptime "space " ++ keymap.key(binding.key), command, when);
+            if (binding.alias) |alias| try preview.bind(api, comptime "space " ++ keymap.key(alias), command, when);
         }
     }
     const pending = try api.window.createStatusEntry("helix.pending", "Helix Pending Keys", .{ .priority = 49 });
@@ -357,6 +375,7 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     api.disposables.add(pending.disposable());
     api.disposables.add(try api.editors.registerSelectionFormatter(formatSelection));
     if (api.keybindings) |keybindings| {
+        if (keybindings.on_did_change_chords) |event| state.chord_listener = try event.listen(state, HelixExtensionState.chordsChanged);
         for (helix_keybindings) |spec| {
             api.disposables.add(try keybindings.register(.{
                 .command = "helix.key",

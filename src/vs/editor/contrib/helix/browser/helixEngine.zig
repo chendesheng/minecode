@@ -818,6 +818,10 @@ pub const SpaceBinding = struct {
     preview: bool = false,
     alt: bool = false,
     alias: ?u8 = null,
+
+    pub fn availableWithoutBuffer(self: SpaceBinding) bool {
+        return self.command == null or (self.preview and self.command != .file_explorer_in_current_buffer_directory and self.command != .file_picker_in_current_buffer_directory);
+    }
 };
 
 pub const space_bindings = [_]SpaceBinding{

@@ -151,7 +151,13 @@ pub const ModalActions = struct {
 
     pub fn run(self: *ModalActions, action: Action, repeat: bool) !?[]const u8 {
         const pane = self.actions.part.activeView() orelse return "Helix: no active group";
-        const tab = pane.activeTab() orelse return "Helix: no active buffer";
+        const tab = pane.activeTab();
+        // Workspace pickers and window actions work in an empty group.
+        // Guard buffer-relative actions even when repeating a cached pick.
+        if (tab == null) switch (action) {
+            .file_picker_in_current_buffer_directory, .file_explorer_in_current_buffer_directory, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file => return "Helix: no active buffer",
+            else => {},
+        };
         switch (action) {
             .transpose_view => {
                 self.actions.part.transposeGroup(pane);
@@ -186,7 +192,7 @@ pub const ModalActions = struct {
             else => {},
         }
         const root = if (repeat and self.directory != null) self.directory.? else switch (action) {
-            .file_picker_in_current_buffer_directory, .file_explorer_in_current_buffer_directory => std.fs.path.dirname(bufferPath(tab) orelse return "Helix: current buffer has no path") orelse return "Helix: current buffer has no parent directory",
+            .file_picker_in_current_buffer_directory, .file_explorer_in_current_buffer_directory => std.fs.path.dirname(bufferPath(tab.?) orelse return "Helix: current buffer has no path") orelse return "Helix: current buffer has no parent directory",
             else => self.history.getLastActiveWorkspaceRoot(null, null) orelse ".",
         };
         try self.show(action, root, repeat);
