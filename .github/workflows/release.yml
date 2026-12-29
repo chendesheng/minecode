@@ -2,10 +2,11 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
+  schedule:
+    # 02:17 Asia/Shanghai, away from the top of the hour.
+    - cron: '17 18 * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -23,6 +24,15 @@ concurrency:
 jobs:
   extension-host:
     uses: ./.github/workflows/extension-host.yml
+
+  native:
+    needs: extension-host
+    uses: ./.github/workflows/native.yml
+    with:
+      platforms: >-
+        [{"os":"ubuntu-24.04","name":"Linux"},
+         {"os":"macos-latest","name":"macOS"},
+         {"os":"windows-latest","name":"Windows"}]
 
   build:
     needs: extension-host
@@ -206,8 +216,10 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: build
+    if: >-
+      (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -262,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          for attempt in 1 2; do
+          for _ in 1 2; do
             cat scripts/install.sh | sh -s -- --prerelease
             actual=$(minecode --version | tr -d '\r')
             printf '%s\n' "$actual"

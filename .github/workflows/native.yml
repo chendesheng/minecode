@@ -1,0 +1,383 @@
+name: Native checks
+
+# Callers prepare editor and extension-host artifacts once for the entire run.
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: 'JSON array of runner labels and platform names'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native-build-e2e:
+    name: ${{ matrix.name }} (build & e2e)
+    runs-on: ${{ matrix.os }}
+    strategy: &native-strategy
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.platforms) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/setup-native
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Cache extension host dependencies
+        id: host_deps_cache
+        uses: actions/cache@v5
+        with:
+          path: host/node_modules
+          key: host-bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/bun.lock') }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = & zig build -Dcpu=baseline -Dstrip=false 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Output
+          if ($code -ne 0) {
+            "### Build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
+            exit $code
+          }
+      - name: Install extension host dependencies
+        if: steps.host_deps_cache.outputs.cache-hit != 'true'
+        working-directory: host
+        # esbuild and the pinned node-pty prebuilds do not need native
+        # install scripts; the integration-asset check loads node-pty.
+        run: bun install --frozen-lockfile --ignore-scripts --no-progress
+      - uses: ./.github/actions/setup-host
+      - name: Verify required integration test assets
+        id: integration_assets
+        working-directory: host
+        shell: pwsh
+        run: |
+          $requiredAssets = @(
+            'dist/extensionHost.mjs',
+            'dist/extensions/typescript-language-features/dist/extension.js',
+            'dist/extensions/typescript-language-features/package.json',
+            'dist/extensions/node_modules/typescript/lib/tsserver.js',
+            'dist/extensions/css-language-features/server/dist/node/cssServerMain.js',
+            'dist/extensions/html-language-features/server/dist/node/htmlServerMain.js',
+            'dist/extensions/emmet/dist/node/emmetNodeMain.js',
+            'dist/extensions/configuration-editing/dist/configurationEditingMain.js',
+            'dist/extensions/extension-editing/dist/extensionEditingMain.js',
+            'dist/extensions/merge-conflict/dist/mergeConflictMain.js',
+            'dist/extensions/git/dist/api.js',
+            'dist/extensions/git-base/dist/api.js'
+          )
+          foreach ($asset in $requiredAssets) {
+            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
+          }
+          bun -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
+      - name: Test extension-host and language-server interoperability
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Remove-Item interop.out, interop.err -ErrorAction SilentlyContinue
+          & zig build test-extension-host -Dcpu=baseline -Dstrip=false -Dinterop-progress=true --summary all > interop.out 2> interop.err
+          $code = $LASTEXITCODE
+          if (Test-Path interop.out) { Get-Content interop.out | Write-Output }
+          if (Test-Path interop.err) { Get-Content interop.err | Write-Output }
+          if ($code -ne 0) {
+            $annotated = 0
+            foreach ($file in @('interop.out', 'interop.err')) {
+              if (-not (Test-Path $file)) { continue }
+              foreach ($line in Get-Content $file) {
+                if ($annotated -ge 10) { break }
+                if ($line -match '\.\.\.FAIL|panic:|Segmentation|terminated with signal|failed command:|Build Summary:.*failed|error:') {
+                  $msg = $line -replace "`r", '' -replace '%', '%25'
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
+                  $annotated++
+                }
+              }
+            }
+            if ($annotated -eq 0) {
+              # Some failures (for example a killed or timed-out child process)
+              # print a summary without an `error:` line. Annotate the tail so
+              # the failure is still visible on the check run.
+              foreach ($file in @('interop.err', 'interop.out')) {
+                if (-not (Test-Path $file)) { continue }
+                $lines = @(Get-Content $file | Where-Object { $_.Trim().Length -gt 0 })
+                $take = [Math]::Min(10, $lines.Count)
+                for ($i = $lines.Count - $take; $i -lt $lines.Count; $i++) {
+                  $msg = $lines[$i] -replace "`r", '' -replace '%', '%25'
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
+                }
+              }
+            }
+            exit $code
+          }
+
+      - name: Test installed TUI workflows (POSIX)
+        if: ${{ !cancelled() && runner.os != 'Windows' && steps.integration_assets.outcome == 'success' }}
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Stage each runtime outside the checkout with the executable from Build.
+          stage_debug_package() {
+            local package="$1"
+            zig build builtin-extensions host -Dprebuilt-host=true -Dcpu=baseline -Dstrip=false --prefix "$package" -Dgallery-extensions="$2"
+            mkdir -p "$package/bin"
+            cp zig-out/bin/minecode "$package/bin/"
+          }
+          native="$RUNNER_TEMP/minecode-native"
+          zig build builtin-extensions -Dcpu=baseline -Dstrip=false --prefix "$native"
+          mkdir -p "$native/bin"
+          cp zig-out/bin/minecode "$native/bin/"
+          zig build test-e2e -Dcpu=baseline -Dstrip=false -Dtest-case-timeout-ms=120000 -- --package-dir "$native" --native-only --test 'scm*' --test external-file-changes --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          slim="$RUNNER_TEMP/minecode-e2e"
+          stage_debug_package "$slim" true
+          zig build test-e2e -Dcpu=baseline -Dstrip=false -Dtest-case-timeout-ms=120000 -- --package-dir "$slim" --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          pinned="$RUNNER_TEMP/minecode-pinned-fixture"
+          stage_debug_package "$pinned" false
+          zig build test-e2e -Dcpu=baseline -Dstrip=false -Dtest-case-timeout-ms=120000 -- --package-dir "$pinned" --suite pinned --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+      - name: Test installed TUI workflows (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.integration_assets.outcome == 'success' }}
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $native = (Join-Path $env:RUNNER_TEMP "minecode-native").Replace('\', '/')
+          zig build builtin-extensions -Dcpu=baseline -Dstrip=false --prefix $native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force (Join-Path $native 'bin') | Out-Null
+          Copy-Item zig-out\bin\minecode.exe (Join-Path $native 'bin') -Force
+          # Concurrent cold starts of the native package can stall all three
+          # ConPTY sessions before the first frame on Windows runners.
+          zig build test-e2e -Dcpu=baseline -Dstrip=false -Dtest-case-timeout-ms=120000 -Dtest-workers=1 -- --package-dir $native --native-only --test 'scm*' --retries 1 --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($suite in @('offline', 'pinned')) {
+            $package = (Join-Path $env:RUNNER_TEMP "minecode-$suite").Replace('\', '/')
+            $slim = ($suite -eq 'offline').ToString().ToLowerInvariant()
+            zig build builtin-extensions host -Dprebuilt-host=true -Dcpu=baseline -Dstrip=false --prefix $package "-Dgallery-extensions=$slim"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            New-Item -ItemType Directory -Force (Join-Path $package 'bin') | Out-Null
+            Copy-Item zig-out\bin\minecode.exe (Join-Path $package 'bin') -Force
+            zig build test-e2e -Dcpu=baseline -Dstrip=false -Dtest-case-timeout-ms=120000 -- --package-dir $package --suite $suite --retries 1 --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { break }
+          }
+          if ($code -ne 0 -and (Test-Path "$env:RUNNER_TEMP\minecode-e2e-artifacts")) {
+            Get-ChildItem "$env:RUNNER_TEMP\minecode-e2e-artifacts" -Recurse -Filter failure.txt -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -notlike 'attempt-*' } |
+              ForEach-Object { Write-Output ("::error::" + $_.FullName); Get-Content $_.FullName | Select-Object -First 30 }
+          }
+          exit $code
+      - name: Preserve installed TUI failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: installed-tui-e2e-${{ matrix.name }}
+          path: ${{ runner.temp }}/minecode-e2e-artifacts/
+          if-no-files-found: ignore
+      - name: Preserve extension-host logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: extension-host-logs-${{ matrix.name }}
+          path: .cache-ext/**/logs/extension-host*.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  native-tests:
+    name: ${{ matrix.name }} (tests)
+    runs-on: ${{ matrix.os }}
+    strategy: *native-strategy
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Only the benchmark comparisons need the baseline revisions.
+          fetch-depth: ${{ runner.os == 'Linux' && '0' || '1' }}
+      - uses: ./.github/actions/setup-native
+        id: native
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Test
+        # Includes both unit test shards and the E2E driver's own tests.
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Remove-Item test.out, test.err -ErrorAction SilentlyContinue
+          $workers = [Environment]::ProcessorCount
+          Write-Output "Running test with $workers shared case workers"
+          $testArgs = @('build', 'test', '-Dcpu=baseline', '-Dstrip=false', '--summary', 'all', "-Dtest-workers=$workers")
+          # The workbench boundary check reads platform-independent source files.
+          if ($env:RUNNER_OS -ne 'Linux') { $testArgs += '-Dskip-boundaries=true' }
+          if ($env:RUNNER_OS -eq 'Windows') {
+            # Bound each concurrently executing case as well as Zig's serial runners.
+            $testArgs += @('--test-timeout', '2m', '-Dtest-case-timeout-ms=120000')
+          }
+          & zig @testArgs > test.out 2> test.err
+          $code = $LASTEXITCODE
+          if (Test-Path test.out) { Get-Content test.out | Write-Output }
+          if (Test-Path test.err) { Get-Content test.err | Write-Output }
+          if ($code -ne 0) {
+            "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            if (Test-Path test.out) { Get-Content test.out | Select-Object -Last 300 | Add-Content -Path $env:GITHUB_STEP_SUMMARY }
+            if (Test-Path test.err) { Get-Content test.err | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY }
+            # Publish the failing lines and the crash stderr so the check-run
+            # annotations carry the stack trace (the step log itself is not
+            # downloadable without repository admin rights).
+            $annotated = 0
+            $errLines = @()
+            if (Test-Path test.err) { $errLines = @(Get-Content test.err | ForEach-Object { [string]$_ }) }
+            for ($i = 0; $i -lt $errLines.Count -and $annotated -lt 10; $i++) {
+              if ($errLines[$i] -match 'terminated with signal|Segmentation fault|panic:|reached unreachable|timed out after|: Timeout$|test runner failed to respond') {
+                for ($j = 0; $j -le 9 -and ($i + $j) -lt $errLines.Count -and $annotated -lt 10; $j++) {
+                  $msg = $errLines[$i + $j] -replace "`r", '' -replace '%', '%25' -replace "`n", ' '
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
+                  $annotated++
+                }
+                $i += 9
+              }
+            }
+            $outLines = @()
+            if (Test-Path test.out) { $outLines = @(Get-Content test.out | ForEach-Object { [string]$_ }) }
+            for ($i = 0; $i -lt $outLines.Count -and $annotated -lt 10; $i++) {
+              if ($outLines[$i] -match '\.\.\.FAIL') {
+                $msg = $outLines[$i] -replace "`r", '' -replace '%', '%25'
+                if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                Write-Output ("::error::" + $msg)
+                $annotated++
+              }
+            }
+            exit $code
+          }
+      - name: Preserve native test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-test-logs-${{ matrix.name }}
+          path: |
+            test.out
+            test.err
+          if-no-files-found: ignore
+
+      # Run independent checks even if an earlier test failed.
+      - name: Test optimized WorkerIo fibers on POSIX
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os != 'Windows' }}
+        shell: bash
+        working-directory: ui
+        env:
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+        run: |
+          zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseFast
+          zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseSmall
+
+      - name: Check portable cassette filenames and indexes
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          zig test scripts/oracle/generate_cassette_index.zig
+          zig run scripts/oracle/generate_cassette_index.zig -- --check
+      - name: Strict Helix and Vim cassette suites
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        run: zig build test-oracle -Dcpu=baseline -Dstrip=false --summary all
+
+      - name: UI stress and report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        run: |
+          scripts/ui-stress-report.sh "$RUNNER_TEMP/ui-stress-report"
+          cat "$RUNNER_TEMP/ui-stress-report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        with:
+          name: ui-stress-report
+          path: ${{ runner.temp }}/ui-stress-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: UI benchmark regression
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          # Hosted runners with the same image can use different CPUs and
+          # clouds. A single CPU calibration cannot normalize all workloads.
+          # Compare the recorded code to the candidate on the same machine.
+          test -s ui/bench/baseline.jsonl
+          revision=$(git log -1 --format=%H -- ui/bench/baseline.jsonl)
+          test -n "$revision"
+          reference="$RUNNER_TEMP/ui-bench-reference"
+          out="$RUNNER_TEMP/bench-regression"
+          mkdir -p "$out"
+          # A baseline recorded after the libwcwidth migration needs the
+          # submodule pinned by that revision, which git archive omits.
+          git clone --shared --no-checkout . "$reference"
+          git -C "$reference" checkout --detach "$revision"
+          for path in ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/libwebp ui/third_party/lunasvg; do
+            if git -C "$reference" ls-tree HEAD "$path" | grep -q '^160000 '; then
+              git -C "$reference" submodule update --init --depth 1 "$path"
+            fi
+          done
+          echo "$revision" | tee "$out/reference-revision.txt"
+          "$reference/scripts/bench-baseline.sh" "$out/reference-baseline.jsonl"
+          scripts/bench-regression.sh "$out/reference-baseline.jsonl" "$out"
+      - name: Publish UI benchmark report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-regression/report.md" ]; then
+            cat "$RUNNER_TEMP/bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        with:
+          name: benchmark-regression
+          path: ${{ runner.temp }}/bench-regression/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: TextMate benchmark regression
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libonig-dev
+          # Hosted runners with the same image can use different CPUs and
+          # clouds. Compare the recorded code to the candidate on the same machine.
+          test -s textmate/benchmark/baseline.jsonl
+          revision=$(git log -1 --format=%H -- textmate/benchmark/baseline.jsonl)
+          test -n "$revision"
+          reference="$RUNNER_TEMP/textmate-bench-reference"
+          out="$RUNNER_TEMP/textmate-bench-regression"
+          mkdir -p "$reference" "$out"
+          git archive "$revision" textmate scripts/textmate-bench-baseline.sh | tar -x -C "$reference"
+          echo "$revision" | tee "$out/reference-revision.txt"
+          "$reference/scripts/textmate-bench-baseline.sh" "$out/reference-baseline.jsonl"
+          scripts/textmate-bench-regression.sh "$out/reference-baseline.jsonl" "$out"
+      - name: Publish TextMate benchmark report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        run: |
+          if [ -f "$RUNNER_TEMP/textmate-bench-regression/report.md" ]; then
+            cat "$RUNNER_TEMP/textmate-bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        with:
+          name: textmate-benchmark-regression
+          path: ${{ runner.temp }}/textmate-bench-regression/
+          if-no-files-found: warn
+          retention-days: 14
