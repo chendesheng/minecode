@@ -277,7 +277,6 @@ pub const WindowState = struct {
             .force_close_active_group_fn = forceCloseGroup,
             .open_path_fn = openPath,
             .switch_tab_fn = switchTab,
-            .start_word_hints_fn = startWordHints,
         };
     }
     pub fn setMessage(context: *anyopaque, text: []const u8) void {

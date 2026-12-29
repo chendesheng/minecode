@@ -1,6 +1,5 @@
-// Minecode-only F4 and word hints. The controller binds to the active
-// editor group and workbench layout. The terminal supplies the input queue
-// and reports failures from dispatched actions.
+// Minecode focus hints combine controls and mounted editor words in one
+// workbench action. Helix selection extension stays local to its editor.
 const std = @import("std");
 const ui = @import("ui");
 const hints = @import("focusHints.zig");
@@ -17,9 +16,8 @@ const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").Edito
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 
 const WordView = struct {
+    pane: *Group,
     view: *IEditorView,
-    origin_x: usize,
-    origin_y: usize,
 };
 
 pub const Controller = struct {
@@ -37,7 +35,7 @@ pub const Controller = struct {
     report_error: *const fn (*anyopaque, anyerror) void,
     overlay: ?hints.Overlay = null,
     return_part: layout.Parts = .editor,
-    extend_word: bool = false,
+    word_mode: enum { jump, select, extend } = .jump,
     resize_listener: ?ui.window_queue.WindowEventSubscription = null,
 
     pub fn deinit(self: *Controller) void {
@@ -56,14 +54,30 @@ pub const Controller = struct {
         return self.dialogs.hasDialog() or self.quick_access.isOpen() or self.accessible_view.visible();
     }
 
-    fn activeWordView(self: *const Controller) ?WordView {
-        const pane = self.editors.activeView() orelse return null;
-        const tab = pane.activeTab() orelse return null;
-        return .{
-            .view = tab.view,
-            .origin_x = pane.rect.x.snap(),
-            .origin_y = pane.rect.y.snap() + pane.chromeHeight(),
-        };
+    fn appendView(self: *const Controller, views: *std.ArrayList(WordView), pane: *Group, view: *IEditorView) !void {
+        if (!view.isMounted() or view.surfaceContext().surface != self.window or !view.editor.hasModel()) return;
+        try views.append(self.allocator, .{ .pane = pane, .view = view });
+    }
+
+    fn visibleViews(self: *const Controller) !std.ArrayList(WordView) {
+        var views: std.ArrayList(WordView) = .empty;
+        errdefer views.deinit(self.allocator);
+        for (self.editors.group_views.items) |pane| {
+            if (!pane.visible or pane.rect.isEmpty()) continue;
+            const tab = pane.activeTab() orelse continue;
+            if (tab.multi_diff) |multi| {
+                for (multi.widget.impl.manager.items) |item| if (item.binding()) |binding| if (binding.editor) |widget| {
+                    try self.appendView(&views, pane, widget.original_view);
+                    try self.appendView(&views, pane, widget.modified_view);
+                };
+            } else if (tab.diff) |diff| {
+                try self.appendView(&views, pane, diff.widget.original_view);
+                try self.appendView(&views, pane, diff.widget.modified_view);
+            } else if (tab.codeEditorControl() != null) {
+                try self.appendView(&views, pane, tab.view);
+            }
+        }
+        return views;
     }
 
     fn focusedPart(self: *const Controller) layout.Parts {
@@ -84,9 +98,22 @@ pub const Controller = struct {
                 .statusbar => .statusbar,
             }),
             .word => |word| {
-                const active = self.activeWordView() orelse return;
-                self.layout_service.focusPart(.editor);
-                if (self.extend_word) try word_hints.extendToWord(active.view.editor, word) else try word_hints.selectWord(active.view.editor, word);
+                var views = try self.visibleViews();
+                defer views.deinit(self.allocator);
+                for (views.items) |target| {
+                    if (target.view != word.view) continue;
+                    const editor = target.view.editor;
+                    if (editor.model.getVersionId() != word.version) return;
+                    self.editors.service.activateGroup(target.pane.group);
+                    self.layout_service.focusPart(.editor);
+                    target.view.focusEditor();
+                    switch (self.word_mode) {
+                        .jump => try editor.setCursorPosition(word.range.getStartPosition()),
+                        .select => try word_hints.selectWord(editor, word.range),
+                        .extend => try word_hints.extendToWord(editor, word.range),
+                    }
+                    return;
+                }
             },
             .click => |rect| try self.activate(rect, false),
             .dom => |target| try self.activate(target.rect, true),
@@ -107,11 +134,11 @@ pub const Controller = struct {
         }
     }
 
-    // Minecode-only shortcut. Keep the command out of the palette.
     pub fn focusHintsAction(self: *Controller) actions.Action2 {
         const id = "minecode.action.focusHints";
         return .{
             .command = .{ .id = id, .title = "Show Focus Hints" },
+            .f1 = true,
             .keybindings = &.{.{
                 .id = id,
                 .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
@@ -122,8 +149,10 @@ pub const Controller = struct {
         };
     }
 
-    fn showFocusHints(context: *anyopaque, _: ServicesAccessor) !void {
+    fn showFocusHints(context: *anyopaque, accessor: ServicesAccessor) !void {
         const self: *Controller = @ptrCast(@alignCast(context));
+        const context_keys = try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id);
+        self.word_mode = if (context_keys.contextMatchesRules(&.{ .Defined = "helix.active" })) .select else .jump;
         try self.startFocusHints();
     }
 
@@ -157,31 +186,21 @@ pub const Controller = struct {
         return overlay;
     }
 
-    pub fn startWordHints(self: *Controller) !void {
-        try self.startWordHintsWithSelection(false);
-    }
-
-    pub fn startWordHintsWithSelection(self: *Controller, extend_word: bool) !void {
-        self.extend_word = extend_word;
+    pub fn startExtendWordHints(self: *Controller) !void {
         if (self.isBlocked()) return;
-        const active = self.activeWordView() orelse return;
+        const pane = self.editors.activeView() orelse return;
+        const tab = pane.activeTab() orelse return;
+        if (tab.codeEditorControl() == null or !tab.view.isMounted()) return;
+        self.word_mode = .extend;
         var overlay = try self.beginOverlay();
         errdefer overlay.close();
-        const nodes = try hints.buildWordHintTargets(
-            overlay.allocator(),
-            active.view,
-            active.origin_x,
-            active.origin_y,
-        );
-        if (nodes.len == 0) {
-            overlay.close();
-            return;
-        }
+        const nodes = try hints.buildWordHintTargets(overlay.allocator(), tab.view);
+        if (nodes.len == 0) return overlay.close();
         try overlay.show(nodes);
         self.window.requestPresentation();
     }
 
-    pub fn startFocusHints(self: *Controller) !void {
+    fn startFocusHints(self: *Controller) !void {
         if (self.isBlocked()) return;
         var overlay = try self.beginOverlay();
         errdefer overlay.close();
@@ -192,6 +211,12 @@ pub const Controller = struct {
         defer targets.deinit(overlay.allocator());
         try targets.appendSlice(overlay.allocator(), flat);
         try self.chrome.appendTargets(&targets, overlay.allocator(), viewport);
+        var views = try self.visibleViews();
+        defer views.deinit(self.allocator);
+        for (views.items) |target| {
+            const words = try hints.buildWordHintTargets(overlay.allocator(), target.view);
+            try targets.appendSlice(overlay.allocator(), words);
+        }
         if (targets.items.len == 0) {
             overlay.close();
             return;

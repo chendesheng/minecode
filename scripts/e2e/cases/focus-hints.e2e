@@ -1,0 +1,46 @@
+# The same workbench action labels visible words and controls.
+file("jump.txt").write("QuartzTarget OtherWord\n")
+app.launch("jump.txt")
+expect screen() contains "QuartzTarget"
+app.press("F4")
+expect {
+    screen() contains "aa"
+    screen() matches "[a-z][a-z]artzTarget"
+    screen() matches "[a-z][a-z]herWord"
+}
+app.press("Escape")
+expect screen() contains "QuartzTarget OtherWord"
+app.type(key("Ctrl+P"), ">Show Focus Hints")
+expect screen(.picker) contains "Show Focus Hints"
+app.press("Enter")
+expect screen() matches "[a-z][a-z]artzTarget"
+app.press("Escape")
+expect screen() contains "QuartzTarget OtherWord"
+app.press("Alt+Q")
+expect app.stopped
+
+app.setSettings({"helix.enabled":true})
+app.launch("jump.txt")
+expect screen(.status) contains " NOR "
+app.type("gw")
+expect {
+    screen() contains "aa"
+    screen() matches "[a-z][a-z]artzTarget"
+}
+app.press("Escape")
+expect screen() contains "QuartzTarget OtherWord"
+app.type(":q", key("Enter"))
+expect app.stopped
+
+app.setSettings({"helix.enabled":false,"vim.enabled":true})
+app.launch("jump.txt")
+expect screen(.status) contains "NORMAL"
+app.type("gw")
+expect {
+    screen() contains "aa"
+    screen() matches "[a-z][a-z]artzTarget"
+}
+app.press("Escape")
+expect screen() contains "QuartzTarget OtherWord"
+app.type(":q", key("Enter"))
+expect app.stopped

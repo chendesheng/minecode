@@ -293,7 +293,6 @@ pub const IWindowService = struct {
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
     modal_action_fn: ?*const fn (*anyopaque, WindowAction, bool) anyerror!?[]const u8 = null,
     extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
-    start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);
@@ -309,11 +308,6 @@ pub const IWindowService = struct {
     }
     pub fn switchTab(self: IWindowService, delta: isize) !void {
         return self.switch_tab_fn(self.context, delta);
-    }
-    pub fn startWordHints(self: IWindowService) !bool {
-        const start = self.start_word_hints_fn orelse return false;
-        try start(self.context);
-        return true;
     }
 };
 

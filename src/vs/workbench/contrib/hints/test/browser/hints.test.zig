@@ -15,6 +15,18 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
     );
 
     const Helpers = struct {
+        fn expectMixed(overlay: anytype) !void {
+            var words: usize = 0;
+            var controls: usize = 0;
+            for (overlay.level) |node| switch (node.action) {
+                .word => words += 1,
+                .dom, .click => controls += 1,
+                else => {},
+            };
+            try std.testing.expect(words > 0);
+            try std.testing.expect(controls > 0);
+        }
+
         fn finishSettings(workbench: anytype) !void {
             const service = workbench.configuration orelse return error.ConfigurationUnavailable;
             for (0..5000) |_| {
@@ -73,7 +85,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
 
             const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
-            try std.testing.expect(overlay.level.len >= 2);
+            try Helpers.expectMixed(overlay);
             var tab = ui.KeyEvent{ .key = .tab };
             try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
             try std.testing.expect(!overlay.active);
@@ -83,8 +95,11 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(runtime.host.?.dispatchKey(&g));
             try std.testing.expect(runtime.host.?.dispatchKey(&w));
             try std.testing.expect(overlay.active);
-            var word = overlay.level[0];
-            for (overlay.level[1..]) |candidate| {
+            var word = for (overlay.level) |hint| {
+                if (hint.action == .word) break hint;
+            } else return error.MissingWordHint;
+            for (overlay.level) |candidate| {
+                if (candidate.action != .word) continue;
                 if (candidate.rect.floatY() > word.rect.floatY() or
                     (candidate.rect.floatY() == word.rect.floatY() and candidate.rect.floatX() > word.rect.floatX()))
                 {
@@ -92,7 +107,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 }
             }
             try std.testing.expectEqual(@as(u8, 2), word.label_len);
-            const target_line = word.action.word.getStartPosition().lineNumber;
+            const target_line = word.action.word.range.getStartPosition().lineNumber;
             const before_top = workbench.activeTab().?.editor.topViewLine();
             var first_label_buffer = [1]u8{word.label[0]};
             var first_key = ui.KeyEvent{ .key = .{ .text = first_label_buffer[0..] } };
@@ -180,7 +195,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                     const x = hint.rect.x.snap();
                     const y = hint.rect.y.snap();
                     if ((x >= wb.cols / 2) != modified or hint.rect.w.snap() != 1 or hint.rect.h.snap() != 1) continue;
-                    if (grid.cluster[grid.index(x, y)] == '▾') break hint.label;
+                    if (grid.cluster[grid.index(x, y)] == '▾') break hint.label[0..hint.label_len];
                 } else return error.MissingFoldGlyphHint;
                 for (label) |ch| {
                     var key = ui.KeyEvent{ .key = .{ .char = ch } };
@@ -189,6 +204,62 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 try std.testing.expect(!overlay.active);
                 try std.testing.expect(control.view_model.unchangedRegions()[0].getHiddenModifiedRange().length() > 0);
             }
+        }
+
+        test "Workbench: Vim normal gw opens mixed focus hints" {
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, std.testing.io, &tmp, "vim.txt", "hello world");
+            defer a.free(path);
+            const window = try TestWindow.init(a, std.testing.io, &.{path}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const vim = try @import("../../../../../../extensions/vim/src/vimRuntime.zig").VimRuntime.init(a, wb.builtin_host);
+            defer vim.deinit();
+            try vim.enable();
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+            for ("gw") |ch| try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+            try std.testing.expect(wb.focus_hints.?.isActive());
+            try Helpers.expectMixed(&wb.focus_hints.?.overlay.?);
+        }
+
+        test "Workbench: focus hints activate the split that owns the word" {
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, std.testing.io, &tmp, "split.txt", "hello world");
+            defer a.free(path);
+            const window = try TestWindow.init(a, std.testing.io, &.{path}, 132, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const left = wb.activeTab().?;
+            try wb.commands.execute("workbench.action.splitEditorRight");
+            const right = wb.activeTab().?;
+            try std.testing.expect(right != left);
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .f4 }));
+            const overlay = &wb.focus_hints.?.overlay.?;
+            var left_word: ?*const @import("../../browser/focusHints.zig").HintNode = null;
+            var right_word: ?*const @import("../../browser/focusHints.zig").HintNode = null;
+            for (overlay.level) |hint| {
+                if (hint.action != .word or hint.action.word.range.startColumn != 7) continue;
+                if (hint.action.word.view == left.view) left_word = hint;
+                if (hint.action.word.view == right.view) right_word = hint;
+            }
+            const node = left_word orelse return error.MissingLeftHint;
+            try std.testing.expect(node.rect.floatX() < (right_word orelse return error.MissingRightHint).rect.floatX());
+            for (node.label[0..node.label_len]) |ch| {
+                try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+            }
+            try std.testing.expect(wb.activeTab() == left);
+            try std.testing.expect(left.view.hasWidgetFocus());
+            try std.testing.expectEqual(7, left.editor.modelCursorPosition().column);
+            try std.testing.expectEqual(1, right.editor.modelCursorPosition().column);
         }
 
         test "Workbench: hint overlay starts closed" {
@@ -261,7 +332,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(wb.layout_api.hasFocus(.activitybar));
         }
 
-        test "Workbench: gw word hints select an editor word" {
+        test "Workbench: focus hints jump to a word without a modal extension" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -275,11 +346,13 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             defer out.deinit();
             try terminal.renderFrame(workbench, &out.writer);
 
-            try workbench.focus_hints.?.startWordHints();
+            try workbench.commands.execute("minecode.action.focusHints");
             const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
             try std.testing.expect(overlay.level.len > 0);
-            const node = overlay.level[0];
+            const node = for (overlay.level) |hint| {
+                if (hint.action == .word and hint.action.word.range.startColumn == 7) break hint;
+            } else return error.MissingWordHint;
             try std.testing.expectEqual(@as(u8, 2), node.label_len);
             const hint_pane = workbench.activePane().?;
             const hint_view: *@import("../../../../../editor/standalone/browser/terminalEditorView.zig").View = @ptrCast(@alignCast(hint_pane.activeTab().?.view.context));
@@ -299,9 +372,9 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             const tab = pane.activeTab().?;
             const selection = tab.editor.getSelection();
             try std.testing.expectEqual(@as(usize, 1), selection.startLineNumber);
-            try std.testing.expectEqual(@as(usize, 1), selection.startColumn);
+            try std.testing.expectEqual(@as(usize, 7), selection.startColumn);
             try std.testing.expectEqual(@as(usize, 1), selection.endLineNumber);
-            try std.testing.expectEqual(@as(usize, 5), selection.endColumn);
+            try std.testing.expectEqual(@as(usize, 7), selection.endColumn);
         }
 
         test "Workbench: focus hints respect shortcut removal and reassignment" {
@@ -365,7 +438,10 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             for (items, &labels) |item, *label| {
                 const rect = item.boundingRect();
                 label.* = for (overlay.level) |hint| {
-                    if (std.meta.eql(rect, hint.rect)) break hint.label;
+                    if (std.meta.eql(rect, hint.rect)) {
+                        try std.testing.expectEqual(2, hint.label_len);
+                        break hint.label[0..2].*;
+                    }
                 } else return error.MissingBreadcrumbHint;
             }
             for (labels[1]) |ch| {
@@ -437,7 +513,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             _ = try workbench.commands.execute("minecode.action.focusHints");
             const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
-            try std.testing.expect(overlay.level.len > 1);
+            try Helpers.expectMixed(overlay);
             const doc = workbench.ui_window.document();
             for (overlay.level) |node| try std.testing.expectEqual(@as(u8, 2), node.label_len);
             const target = overlay.level[0];
@@ -466,10 +542,14 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             defer out.deinit();
             try terminal.renderFrame(workbench, &out.writer);
 
-            try workbench.focus_hints.?.startWordHints();
+            try workbench.commands.execute("minecode.action.focusHints");
             const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
-            try std.testing.expectEqual(@as(usize, 2), overlay.level.len);
+            var words: usize = 0;
+            for (overlay.level) |hint| if (hint.action == .word) {
+                words += 1;
+            };
+            try std.testing.expectEqual(@as(usize, 2), words);
             var tab = ui.KeyEvent{ .key = .tab };
             _ = ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null);
             try std.testing.expect(!overlay.active);
@@ -517,7 +597,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try terminal.renderFrame(workbench, &out.writer);
             try std.testing.expect(terminal.cursorCell(workbench) != null);
 
-            try workbench.focus_hints.?.startWordHints();
+            try workbench.commands.execute("minecode.action.focusHints");
             try workbench.resize(80, 20);
             try std.testing.expect(workbench.focus_hints.?.isActive());
             try workbench.resize(82, 21);

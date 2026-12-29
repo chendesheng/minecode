@@ -281,6 +281,10 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
                         const keys = extension.context.context_keys orelse return;
                         if (!keys.contextMatchesRules(&.{ .Defined = "markdownPreviewFocus" }) and
                             !keys.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" })) return;
+                        if (command == .goto_word) {
+                            _ = try extension.context.commands.execute("minecode.action.focusHints");
+                            return;
+                        }
                         const window = extension.context.window;
                         const requested = if (command == .last_picker) extension.registers.last_picker orelse return window.setMessage("Helix: no last picker") else command;
                         if (requested == .symbol_picker or requested == .diagnostics_picker) return window.setMessage("Helix: picker requires a text editor");

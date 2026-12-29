@@ -680,6 +680,11 @@ pub const VimEngine = struct {
                 } else {
                     try self.gotoAbsoluteLine(line);
                 }
+            } else if (char == 'w' and self.mode == .normal and self.visual == null) {
+                // Minecode shortcut. Vim's gw formatting operator is not
+                // implemented here. Keep operator and visual states separate.
+                self.resetPending();
+                _ = try self.commands.execute("minecode.action.focusHints");
             } else if (char == 'n' or char == 'N') {
                 try self.selectSearchMatch(char == 'n', self.takeCount());
             } else if (char == 'f') {

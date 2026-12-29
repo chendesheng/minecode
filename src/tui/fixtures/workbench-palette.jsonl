@@ -812,7 +812,7 @@
 ["workbench.action.output.show.tasks","Tasks","","",false,false,false,false,false]
 ["workbench.action.output.show.extensions","Extensions","","",false,false,false,false,false]
 ["workbench.action.quit","Quit Minecode","","",true,false,false,true,true]
-["minecode.action.focusHints","Show Focus Hints","","",false,false,false,false,false]
+["minecode.action.focusHints","Show Focus Hints","","",true,false,false,true,true]
 ["workbench.action.suspend","Suspend","","",true,false,false,true,true]
 ["remote.tunnel.forwardCommandPalette","Forward a Port","Ports","",true,false,false,true,true]
 ["remote.tunnel.closeCommandPalette","Stop Forwarding Port","Ports","",true,false,false,true,true]

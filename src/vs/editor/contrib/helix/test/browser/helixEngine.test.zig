@@ -1295,7 +1295,7 @@ test "Helix: history, word hints, shell prompts and unavailable host actions" {
     try history.sendChar('.');
     try history.sendChar('g');
     try history.sendChar('w');
-    try std.testing.expectEqual(@as(usize, 1), history.window.word_hint_requests);
+    try std.testing.expectEqualStrings("minecode.action.focusHints", history.commands.last.?);
     try history.sendChar('|');
     try std.testing.expectEqualStrings("pipe:", history.engine.statusText());
     try history.send(.escape);
@@ -1817,10 +1817,10 @@ test "Helix: named editor, window and snippet actions dispatch through the host"
     const h = try Harness.init(std.testing.allocator, "abc");
     defer h.deinit();
     try h.engine.executeCommand(.goto_word);
-    try std.testing.expectEqual(1, h.window.word_hint_requests);
+    try std.testing.expectEqualStrings("minecode.action.focusHints", h.commands.last.?);
     try h.engine.executeCommand(.insert_mode);
     try h.engine.executeCommand(.no_op);
-    try std.testing.expectEqual(0, h.commands.calls);
+    try std.testing.expectEqual(1, h.commands.calls);
     try std.testing.expectEqual(Mode.insert, h.mode());
     try h.engine.executeCommand(.goto_next_tabstop);
     try std.testing.expectEqualStrings("jumpToNextSnippetPlaceholder", h.commands.last.?);

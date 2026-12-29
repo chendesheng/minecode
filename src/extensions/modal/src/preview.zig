@@ -13,6 +13,7 @@ const contextkey = @import("../../../vs/platform/contextkey/common/contextkey.zi
 const Binding = struct { []const u8, []const u8 };
 pub const when_focused = "(markdownPreviewFocus || imagePreviewFocus) && !inputFocus && !webviewFindWidgetFocused";
 const common = [_]Binding{
+    .{ "g w", "minecode.action.focusHints" },
     .{ keymap.ctrl(keymap.control.backward), "workbench.action.navigateBack" },
     .{ keymap.ctrl(keymap.control.forward), "workbench.action.navigateForward" },
 };

@@ -15,7 +15,9 @@ pub const Action = union(enum) {
     area: Area,
     click: ui.Rect,
     dom: struct { rect: ui.Rect, focusable: bool },
-    word: Range,
+    // The overlay can outlive a tab. Resolve the identity against the
+    // mounted views again before touching the chosen editor.
+    word: struct { view: *IEditorView, range: Range, version: u32 },
 };
 
 pub const HintNode = ui.hint_overlay.HintNode(Action);
@@ -75,9 +77,9 @@ pub fn appendClickHint(targets: *std.ArrayList(*HintNode), allocator: std.mem.Al
 pub fn buildWordHintTargets(
     allocator: std.mem.Allocator,
     view: *IEditorView,
-    origin_x: usize,
-    origin_y: usize,
 ) ![]const *HintNode {
+    const surface = view.surfaceContext();
+    const version = view.editor.model.getVersionId();
     const words = try word_hints.visibleWordRects(allocator, view);
     if (words.len == 0) return &.{};
     const nodes = try allocator.alloc(*HintNode, words.len);
@@ -85,12 +87,12 @@ pub fn buildWordHintTargets(
         const node = try allocator.create(HintNode);
         node.* = .{
             .rect = ui.Rect.fromFloats(
-                @as(f64, @floatFromInt(origin_x)) + @as(f64, @floatFromInt(word.cell.col)),
-                @as(f64, @floatFromInt(origin_y)) + @as(f64, @floatFromInt(word.cell.row)),
+                @as(f64, @floatFromInt(surface.x)) + @as(f64, @floatFromInt(word.cell.col)),
+                @as(f64, @floatFromInt(surface.y)) + @as(f64, @floatFromInt(word.cell.row)),
                 1,
                 1,
             ),
-            .action = .{ .word = word.range },
+            .action = .{ .word = .{ .view = view, .range = word.range, .version = version } },
         };
         nodes[index] = node;
     }

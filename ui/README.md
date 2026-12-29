@@ -580,6 +580,10 @@ for placement and activation. They skip hidden elements and descendants of
 hidden elements. A container that delegates clicks can set
 `data-hint-ignore-self` to omit its own hint while keeping its children eligible.
 
+Hint labels use lowercase letters. When more than 676 targets share a
+level, labels grow to three or more letters to keep every placed target
+reachable. A label still needs enough adjacent free cells on its row.
+
 Listeners can handle `mouse_down`, `mouse_move`, `mouse_up`, `click` and
 `wheel`; all run capture → target → bubble and honor `stopPropagation` /
 `preventDefault`. A non-canceled press focuses the nearest focusable ancestor,

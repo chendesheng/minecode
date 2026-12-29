@@ -1,7 +1,7 @@
 //! Vimium-style keyboard hint overlay widget.
 //!
 //! Traverses a `Document` for visible interactive/focusable elements, allocates
-//! shortest-first prefix-free labels (1-2 ASCII letters, up to 676 targets),
+//! prefix-free ASCII labels sized to fit the target count,
 //! places non-overlapping label spans in a `z_index = 1000` overlay root, and
 //! commits the matched target's payload (`Action`) on completion.
 
@@ -30,7 +30,7 @@ pub fn HintNode(comptime Action: type) type {
     return struct {
         rect: Rect,
         action: Action,
-        label: [2]u8 = undefined,
+        label: Label = undefined,
         label_len: u8 = 0,
         label_x: usize = 0,
         label_y: usize = 0,
@@ -76,7 +76,7 @@ fn isCandidate(doc: *Document, node: *Node, extra: ?ExtraCandidateFn) bool {
 }
 
 /// Collects visible focusable/interactive DOM nodes inside `viewport`, sorted
-/// smallest-area-first and deduplicated by snapped top-left cell (up to 676).
+/// smallest-area-first and deduplicated by snapped top-left cell.
 pub fn collectDomTargets(
     allocator: std.mem.Allocator,
     doc: *Document,
@@ -131,15 +131,23 @@ pub fn collectDomTargets(
             .rect = candidate.rect,
             .focusable = candidate.node.isFocusable(),
         });
-        if (result.items.len == 676) break;
     }
     return result.toOwnedSlice(allocator);
 }
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz";
 
-fn encodeLabel(index: usize, len: usize) [2]u8 {
-    var label: [2]u8 = .{ 0, 0 };
+fn labelWidth(count: usize) u8 {
+    var value = count -| 1;
+    var width: u8 = 1;
+    while (value >= alphabet.len) : (value /= alphabet.len) width += 1;
+    return width;
+}
+
+const Label = [labelWidth(std.math.maxInt(usize))]u8;
+
+fn encodeLabel(index: usize, len: usize) Label {
+    var label: Label = @splat(0);
     var value = index;
     var position = len;
     while (position > 0) {
@@ -152,14 +160,16 @@ fn encodeLabel(index: usize, len: usize) [2]u8 {
 
 /// Vimium shortest-first allocation, prefix-free. One-character labels are
 /// used while the level fits; above that the short tier shrinks so no label is
-/// a prefix of a longer one. Levels larger than 676 targets are capped.
+/// a prefix of a longer one. Dense levels use a uniform, wider label so
+/// the final targets remain reachable alongside the controls.
 pub fn assignLabels(comptime Action: type, nodes: []const *HintNode(Action), min_label_len: u8) usize {
-    const count = @min(nodes.len, 676);
+    const count = nodes.len;
     if (count == 0) return 0;
-    if (min_label_len >= 2) {
-        for (nodes[0..count], 0..) |node, index| {
-            node.label = encodeLabel(index, 2);
-            node.label_len = 2;
+    const width = labelWidth(count);
+    if (min_label_len >= 2 or width > 2) {
+        for (nodes, 0..) |node, index| {
+            node.label_len = @max(2, width);
+            node.label = encodeLabel(index, node.label_len);
         }
         return count;
     }
@@ -170,7 +180,7 @@ pub fn assignLabels(comptime Action: type, nodes: []const *HintNode(Action), min
         }
         return count;
     }
-    const short_count = (676 - count) / (alphabet.len - 1);
+    const short_count = (alphabet.len * alphabet.len - count) / (alphabet.len - 1);
     for (nodes[0..short_count], 0..) |node, index| {
         node.label = encodeLabel(index, 1);
         node.label_len = 1;
@@ -194,7 +204,7 @@ pub fn Overlay(comptime Action: type) type {
         root: ?*Node = null,
         roots: []const *NodeType = &.{},
         level: []const *NodeType = &.{},
-        typed: [2]u8 = .{ 0, 0 },
+        typed: Label = @splat(0),
         typed_len: u8 = 0,
         cols: usize = 0,
         rows: usize = 0,
@@ -248,6 +258,8 @@ pub fn Overlay(comptime Action: type) type {
                 .height = .{ .percent = 100 },
                 .z_index = 1000,
             });
+            // A caller may enumerate DOM controls after opening the overlay.
+            try root.setAttribute("data-hint-ignore-self", "");
             root.setFocusable(true);
             try root.setTabIndex(-1);
             root.setPointerEvents(true);
@@ -327,7 +339,7 @@ pub fn Overlay(comptime Action: type) type {
         fn pushCharacter(self: *Self, byte: u8, mods: Modifiers) void {
             if (mods.ctrl or mods.alt or mods.shift) return;
             if (byte < 'a' or byte > 'z') return;
-            if (self.typed_len >= 2) return;
+            if (self.typed_len >= self.typed.len) return;
             self.typed[self.typed_len] = byte;
             self.typed_len += 1;
             self.matchPrefix();
@@ -341,12 +353,10 @@ pub fn Overlay(comptime Action: type) type {
                     return;
                 }
             }
-            if (self.typed_len == 1) {
-                for (self.level) |node| {
-                    if (node.label_len > 1 and node.label[0] == self.typed[0]) {
-                        self.renderLevel() catch self.close();
-                        return;
-                    }
+            for (self.level) |node| {
+                if (node.label_len > self.typed_len and std.mem.startsWith(u8, node.label[0..node.label_len], self.typed[0..self.typed_len])) {
+                    self.renderLevel() catch self.close();
+                    return;
                 }
             }
             self.close();
@@ -371,18 +381,18 @@ pub fn Overlay(comptime Action: type) type {
 
             var placed: std.ArrayList(*NodeType) = .empty;
             defer placed.deinit(self.base_allocator);
+            const width = @max(2, labelWidth(nodes.len));
             for (nodes) |node| {
                 const rect = node.rect;
                 if (rectIsEmpty(rect)) continue;
                 var x: usize = rect.x.snap();
                 const y: usize = rect.y.snap();
                 if (x >= self.cols or y >= self.rows) continue;
-                const width: usize = 2;
                 while (x + width > self.cols and x > 0) x -= 1;
                 var offset: usize = 0;
                 while (offset + width <= self.cols - x) {
                     const at = y * self.cols + x + offset;
-                    if (!occupied[at] and !occupied[at + 1]) break;
+                    if (std.mem.indexOfScalar(bool, occupied[at..][0..width], true) == null) break;
                     offset += 1;
                 }
                 if (offset + width > self.cols - x) continue;
@@ -391,7 +401,6 @@ pub fn Overlay(comptime Action: type) type {
                 node.label_x = x;
                 node.label_y = y;
                 try placed.append(self.base_allocator, node);
-                if (placed.items.len == 676) break;
             }
             const count = assignLabels(Action, placed.items, self.min_label_len);
             placed.shrinkRetainingCapacity(count);

@@ -130,3 +130,31 @@ test "hint overlay can require two-character labels" {
     try std.testing.expectEqual(@as(usize, 3), count);
     for (nodes[0..count]) |node| try std.testing.expectEqual(@as(u8, 2), node.label_len);
 }
+
+test "hint overlay reaches targets beyond two-letter capacity" {
+    const a = std.testing.allocator;
+    var window = try ui.Window.init(a, .{ .cols = 120, .rows = 20 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var overlay = ui.hint_overlay.Overlay(usize).init(a);
+    defer overlay.deinit();
+    try overlay.start(doc, 120, 20, .{ .r = 0, .g = 0, .b = 0 }, .{ .r = 255, .g = 255, .b = 255 });
+    overlay.min_label_len = 2;
+    const Node = ui.hint_overlay.HintNode(usize);
+    const nodes = try overlay.allocator().alloc(*Node, 677);
+    for (nodes, 0..) |*node, i| {
+        node.* = try overlay.allocator().create(Node);
+        node.*.* = .{ .rect = ui.Rect.fromFloats(@floatFromInt(i % 40 * 3), @floatFromInt(i / 40), 1, 1), .action = i };
+    }
+    try overlay.show(nodes);
+    try std.testing.expectEqual(677, overlay.level.len);
+    const last = overlay.level[676];
+    try std.testing.expectEqual(3, last.label_len);
+    for (last.label[0..last.label_len]) |ch| {
+        var key = ui.KeyEvent{ .key = .{ .char = ch } };
+        doc.dispatchEvent(&key);
+    }
+    try std.testing.expect(!overlay.active);
+    try std.testing.expectEqual(676, overlay.takeAction().?);
+}

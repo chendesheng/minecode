@@ -362,7 +362,7 @@ pub const Command = enum {
             .extend_to_line_end_newline => "Extend to line end",
             .goto_next_paragraph => "Goto next paragraph",
             .goto_prev_paragraph => "Goto previous paragraph",
-            .goto_word => "Jump to a two-character label",
+            .goto_word => "Show Focus Hints",
             .half_page_up => "Move half page up",
             .half_page_down => "Move half page down",
             .page_cursor_up => "Move page and cursor up",
@@ -430,7 +430,7 @@ pub const Command = enum {
             .shell_insert_output => "Insert shell command output before selections",
             .shell_append_output => "Append shell command output after selections",
             .shell_keep_pipe => "Filter selections with shell predicate",
-            .extend_to_word => "Extend to a two-character label",
+            .extend_to_word => "Extend to a word hint",
             .expand_selection => "Expand selection to parent syntax node",
             .shrink_selection => "Shrink selection to previously expanded syntax node",
             .workspace_diagnostics_picker => "Open workspace diagnostic picker",
@@ -2360,7 +2360,7 @@ pub const HelixEngine = struct {
             },
             .extend_to_line_end_newline => try self.gotoLineBoundary(.newline, true),
             .goto_next_paragraph, .goto_prev_paragraph => try self.paragraphMotion(command == .goto_next_paragraph, self.takeCount()),
-            .goto_word => if (!try self.window.startWordHints()) {
+            .goto_word => if (!try self.commands.execute("minecode.action.focusHints")) {
                 self.window.setMessage("Helix: goto word unavailable");
             },
             .half_page_up, .half_page_down => try self.scrollView(self.editor.textHeight() / 2, command == .half_page_down, false, self.extendMode()),

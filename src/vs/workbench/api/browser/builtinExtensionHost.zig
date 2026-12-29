@@ -167,7 +167,6 @@ pub const BuiltinExtensionHost = struct {
                 .working_directory_fn = workingDirectory,
                 .modal_action_fn = modalAction,
                 .extend_word_hints_fn = extendWordHints,
-                .start_word_hints_fn = startWordHints,
             },
             .workspace = .{
                 .update_user_configuration_fn = updateUserConfiguration,
@@ -870,13 +869,7 @@ fn modalAction(context: *anyopaque, action: @import("../../../editor/contrib/mod
 fn extendWordHints(context: *anyopaque) !void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     const slot = self.services.focus_hints orelse return;
-    if (slot.*) |*controller| try controller.startWordHintsWithSelection(true);
-}
-
-fn startWordHints(context: *anyopaque) anyerror!void {
-    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const slot = self.services.focus_hints orelse return;
-    if (slot.*) |*controller| try controller.startWordHints();
+    if (slot.*) |*controller| try controller.startExtendWordHints();
 }
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
