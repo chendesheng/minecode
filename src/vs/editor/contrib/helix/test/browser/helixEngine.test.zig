@@ -1557,6 +1557,27 @@ test "Helix: named navigation passes counts, history and file selections to the 
     try std.testing.expect(h.window.closed_group);
 }
 
+test "Helix: Space clipboard bindings use the live system register" {
+    const h = try Harness.init(std.testing.allocator, "a bb");
+    defer h.deinit();
+    try h.engine.setSelections(&.{ Selection.init(1, 1, 1, 2), Selection.init(1, 3, 1, 5) });
+    try h.sendChar(' ');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("a\nbb", h.clipboard.value());
+    try h.sendChar(' ');
+    try h.sendChar('Y');
+    try std.testing.expectEqualStrings("a", h.clipboard.value());
+    for ("pPR", [_][]const u8{ "a!bc", "!abc", "!bc" }) |ch, expected| {
+        const edit = try Harness.init(std.testing.allocator, "abc");
+        defer edit.deinit();
+        try edit.clipboard.set("!");
+        try edit.sendChar(' ');
+        try edit.sendChar(ch);
+        try edit.expectValue(expected);
+        try std.testing.expectEqual(Mode.normal, edit.mode());
+    }
+}
+
 test "Helix: clipboard yanks distinguish primary, separate and joined fragments" {
     const cases = [_]struct { u8, Command, Command, Command }{
         .{ '+', .yank_to_clipboard, .yank_joined_to_clipboard, .yank_main_selection_to_clipboard },
@@ -2158,7 +2179,7 @@ test "Helix: modal actions separate scoped pickers and remember the last picker 
     h.engine.window.modal_action_fn = Mock.run;
     try h.engine.executeCommand(.last_picker);
     try std.testing.expectEqualStrings("Helix: no last picker", h.engine.pendingStatus());
-    for ([_]struct { u21, Action }{ .{ 'd', .diagnostics_picker }, .{ 'b', .buffer_picker }, .{ 'j', .jumplist_picker }, .{ 'g', .changed_file_picker }, .{ 'F', .file_picker_in_current_directory }, .{ 'E', .file_explorer_in_current_buffer_directory } }) |case| {
+    for ([_]struct { u21, Action }{ .{ 'd', .diagnostics_picker }, .{ 'b', .buffer_picker }, .{ 'j', .jumplist_picker }, .{ 'g', .changed_file_picker }, .{ 'F', .file_picker_in_current_directory }, .{ 'E', .file_explorer_in_current_buffer_directory }, .{ '.', .file_explorer_in_current_buffer_directory } }) |case| {
         try h.sendChar(' ');
         try h.sendChar(case[0]);
         try std.testing.expectEqualStrings(@tagName(case[1]), h.window.message.?);

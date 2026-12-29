@@ -74,6 +74,7 @@ const tunnel = @import("../../../platform/tunnel/common/tunnel.zig");
 const TunnelProvider = @import("../../../../extensions/tunnel-forwarding/portForwarding.zig").TunnelProvider;
 const extension_api = @import("../common/extensionApi.zig");
 const builtin_extension = @import("../common/builtinExtension.zig");
+const theme_colors = @import("../../browser/themeColors.zig");
 const IClipboardService = @import("../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
 
 const ITextEditor = extension_api.ITextEditor;
@@ -84,6 +85,9 @@ const IExtensionContext = extension_api.IExtensionContext;
 /// services as the extension-host actors.
 pub const Services = struct {
     io: std.Io,
+    layout: ?*const @import("../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
+    palette: ?*const ?*theme_colors.ThemeColors = null,
+    color_changes: ?*theme_colors.ColorChanges = null,
     window: ?*@import("../../../base/common/windowDispatch.zig").Queue = null,
     editors: EditorService,
     editor_opening: *EditorOpening,
@@ -157,6 +161,7 @@ pub const BuiltinExtensionHost = struct {
                 .terminals = .{ .context = self, .create = createExtensionTerminal, .running = extensionTerminalRunning, .send_text = sendTerminalText },
                 .context = self,
                 .create_status_entry_fn = createStatusEntry,
+                .show_overlay_fn = showOverlay,
                 .set_message_fn = setWindowMessage,
                 .force_close_active_fn = forceCloseActive,
                 .close_active_group_fn = closeActiveGroup,
@@ -669,6 +674,71 @@ fn requestLocationProvider(context: *anyopaque, arena: Allocator, id: []const u8
 fn registerSelectionFormatter(context: *anyopaque, formatter: extension_api.SelectionFormatter) !extension_api.IDisposable {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     return self.services.editor_status.registerSelectionFormatter(formatter);
+}
+
+const OverlayState = struct {
+    host: *BuiltinExtensionHost,
+    root: *ui.Node,
+    overlay: extension_api.WindowOverlay,
+    listener: BuiltinExtensionHost.Subscription,
+    color_listener: ?BuiltinExtensionHost.Subscription = null,
+
+    fn onLayout(size: @import("../../../platform/layout/browser/layoutService.zig").Dimension, self: *OverlayState) !void {
+        const palette = if (self.host.services.palette) |current| current.* else null;
+        try self.layout(size.width, size.height, palette);
+    }
+
+    fn onColors(palette: ?*const theme_colors.ThemeColors, self: *OverlayState) !void {
+        const doc = self.root.ownerDocument();
+        try self.layout(doc.cols, doc.rows, palette);
+    }
+
+    fn layout(self: *OverlayState, width: usize, height: usize, palette: ?*const theme_colors.ThemeColors) !void {
+        const win = self.root.ownerDocument().defaultView() orelse return;
+        try self.overlay.layout(self.root, .{
+            .cols = width,
+            .rows = height -| self.host.services.layout.?.getSize(.statusbar).height,
+            .cell_borders = win.cellBorders(),
+            .quick_input_background = theme_colors.quickInputBackground(palette),
+        });
+        win.requestPresentation();
+    }
+
+    fn dispose(context: *anyopaque) void {
+        const self: *OverlayState = @ptrCast(@alignCast(context));
+        if (self.color_listener) |listener| listener.dispose();
+        self.listener.dispose();
+        const doc = self.root.ownerDocument();
+        self.root.remove();
+        if (doc.defaultView()) |win| win.requestPresentation();
+        self.host.allocator.destroy(self);
+    }
+};
+
+fn showOverlay(context: *anyopaque, overlay: extension_api.WindowOverlay) !extension_api.IDisposable {
+    const host: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const layout = host.services.layout orelse return .none;
+    const container = layout.base.activeContainer() orelse return .none;
+    const doc = container.ownerDocument();
+    const parent = doc.root orelse return .none;
+    const state = try host.allocator.create(OverlayState);
+    errdefer host.allocator.destroy(state);
+    const root = try doc.createElement(.div);
+    errdefer root.remove();
+    state.* = .{
+        .host = host,
+        .root = root,
+        .overlay = overlay,
+        .listener = try layout.base.on_did_layout_main_container.listenDisposable(state, OverlayState.onLayout),
+    };
+    errdefer state.listener.dispose();
+    if (host.services.color_changes) |changes| {
+        state.color_listener = try changes.listenDisposable(state, OverlayState.onColors);
+    }
+    errdefer if (state.color_listener) |listener| listener.dispose();
+    try OverlayState.onLayout(.{ .width = doc.cols, .height = doc.rows }, state);
+    _ = try parent.appendChild(root);
+    return .{ .context = state, .disposeFn = OverlayState.dispose };
 }
 
 const StatusEntryState = struct {

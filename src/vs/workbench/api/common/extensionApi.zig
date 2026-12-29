@@ -109,6 +109,19 @@ pub const TerminalCollection = struct {
     send_text: *const fn (*anyopaque, usize, []const u8) void,
 };
 
+/// Native built-ins can mount a passive overlay above the workbench.
+/// The available area excludes the status bar. The host owns the node and
+/// calls layout on attachment, main container layout and theme changes.
+pub const WindowOverlay = struct {
+    pub const Area = struct {
+        cols: usize,
+        rows: usize,
+        cell_borders: bool,
+        quick_input_background: ui.Color,
+    };
+    layout: *const fn (*ui.Node, Area) anyerror!void,
+};
+
 pub const IWindowService = struct {
     terminals: ?TerminalCollection = null,
     context: *anyopaque,
@@ -123,6 +136,12 @@ pub const IWindowService = struct {
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
     modal_action_fn: ?*const fn (*anyopaque, @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, bool) anyerror!?[]const u8 = null,
     extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
+    show_overlay_fn: ?*const fn (*anyopaque, WindowOverlay) anyerror!IDisposable = null,
+
+    pub fn showOverlay(self: IWindowService, overlay: WindowOverlay) !IDisposable {
+        const show = self.show_overlay_fn orelse return .none;
+        return show(self.context, overlay);
+    }
 
     pub fn createStatusEntry(self: IWindowService, id: []const u8, name: []const u8, options: StatusEntryOptions) !IStatusEntry {
         return self.create_status_entry_fn(self.context, id, name, options);

@@ -631,7 +631,7 @@ pub const Command = enum {
             .extend_line_up => "Extend up",
             .extend_line_down => "Extend down",
             .extend_to_line_end => "Extend to line end",
-            .extend_to_file_start => "Extend to line number<n> else file start",
+            .extend_to_file_start => "Extend to line number <n> else file start",
             .extend_to_last_line => "Extend to last line",
             .extend_to_column => "Extend to column",
         };
@@ -809,30 +809,159 @@ const PendingEdit = struct {
 
 const EditOutcome = enum { cursor_start, cursor_end, inserted_range };
 
-// The extension derives preview chords from the same prefix maps used by
-// text mode. Commands requiring a document or cursor stay in the engine.
-const Prefix = enum { space, g };
-pub const workbench_keys = [_]struct { Prefix, u21, Command }{
-    .{ .space, 'f', .file_picker },
-    .{ .space, 'F', .file_picker_in_current_directory },
-    .{ .space, 'E', .file_explorer_in_current_buffer_directory },
-    .{ .space, 'j', .jumplist_picker },
-    .{ .space, 'g', .changed_file_picker },
-    .{ .space, '\'', .last_picker },
-    .{ .space, 'b', .buffer_picker },
-    .{ .space, 'e', .file_explorer },
-    .{ .space, 'S', .workspace_symbol_picker },
-    .{ .space, '/', .global_search },
-    .{ .space, 'D', .workspace_diagnostics_picker },
-    .{ .space, '?', .command_palette },
-    .{ .g, 'a', .goto_last_accessed_file },
-    .{ .g, 'm', .goto_last_modified_file },
+// Helix keymap/default.rs, Space node in display order. Keep the newer
+// '.' spelling and support the pinned 25.07.1 'E' as a compatibility alias.
+// Only workbench bindings can be registered on non-text previews.
+pub const SpaceBinding = struct {
+    key: u8,
+    command: ?Command = null, // null enters the Window keymap
+    preview: bool = false,
+    alt: bool = false,
+    alias: ?u8 = null,
 };
 
-fn workbenchKey(prefix: Prefix, char: u21) ?Command {
-    for (workbench_keys) |entry| {
-        if (entry[0] == prefix and entry[1] == char) return entry[2];
+pub const space_bindings = [_]SpaceBinding{
+    .{ .key = 'f', .command = .file_picker, .preview = true },
+    .{ .key = 'F', .command = .file_picker_in_current_directory, .preview = true },
+    .{ .key = 'e', .command = .file_explorer, .preview = true },
+    .{ .key = '.', .command = .file_explorer_in_current_buffer_directory, .preview = true, .alias = 'E' },
+    .{ .key = 'b', .command = .buffer_picker, .preview = true },
+    .{ .key = 'j', .command = .jumplist_picker, .preview = true },
+    .{ .key = 's', .command = .symbol_picker },
+    .{ .key = 'S', .command = .workspace_symbol_picker, .preview = true },
+    .{ .key = 'd', .command = .diagnostics_picker },
+    .{ .key = 'D', .command = .workspace_diagnostics_picker, .preview = true },
+    .{ .key = 'g', .command = .changed_file_picker, .preview = true },
+    .{ .key = 'a', .command = .code_action },
+    .{ .key = '\'', .command = .last_picker, .preview = true },
+    .{ .key = 'w' },
+    .{ .key = 'y', .command = .yank_to_clipboard },
+    .{ .key = 'Y', .command = .yank_main_selection_to_clipboard },
+    .{ .key = 'p', .command = .paste_clipboard_after },
+    .{ .key = 'P', .command = .paste_clipboard_before },
+    .{ .key = 'R', .command = .replace_selections_with_clipboard },
+    .{ .key = '/', .command = .global_search, .preview = true },
+    .{ .key = 'k', .command = .hover },
+    .{ .key = 'r', .command = .rename_symbol },
+    .{ .key = 'h', .command = .select_references_to_symbol_under_cursor },
+    .{ .key = 'c', .command = .toggle_comments },
+    .{ .key = 'C', .command = .toggle_block_comments },
+    .{ .key = 'c', .command = .toggle_line_comments, .alt = true },
+    .{ .key = '?', .command = .command_palette, .preview = true },
+};
+
+const KeyCommand = struct { u8, Command };
+// Helix keymap/default.rs in infobox order. View and sticky View share
+// their bindings. Only list the keys handled by this engine.
+pub const match_bindings = [_]KeyCommand{
+    .{ 'm', .match_brackets },
+    .{ 's', .surround_add },
+    .{ 'r', .surround_replace },
+    .{ 'd', .surround_delete },
+    .{ 'a', .select_textobject_around },
+    .{ 'i', .select_textobject_inner },
+};
+
+const BracketBinding = struct { key: u8, left: Command, right: Command };
+pub const bracket_bindings = [_]BracketBinding{
+    .{ .key = 'd', .left = .goto_prev_diag, .right = .goto_next_diag },
+    .{ .key = 'D', .left = .goto_first_diag, .right = .goto_last_diag },
+    .{ .key = 'g', .left = .goto_prev_change, .right = .goto_next_change },
+    .{ .key = 'G', .left = .goto_first_change, .right = .goto_last_change },
+    .{ .key = 'f', .left = .goto_prev_function, .right = .goto_next_function },
+    .{ .key = 't', .left = .goto_prev_class, .right = .goto_next_class },
+    .{ .key = 'a', .left = .goto_prev_parameter, .right = .goto_next_parameter },
+    .{ .key = 'c', .left = .goto_prev_comment, .right = .goto_next_comment },
+    .{ .key = 'e', .left = .goto_prev_entry, .right = .goto_next_entry },
+    .{ .key = 'T', .left = .goto_prev_test, .right = .goto_next_test },
+    .{ .key = 'p', .left = .goto_prev_paragraph, .right = .goto_next_paragraph },
+    .{ .key = ' ', .left = .add_newline_above, .right = .add_newline_below },
+};
+
+pub const ViewKey = union(enum) {
+    char: u8,
+    ctrl: u8,
+    backspace,
+
+    fn matches(self: ViewKey, event: *const KeyInputEvent) bool {
+        return switch (self) {
+            .char => |ch| event.key == .char and !event.mods.ctrl and event.key.char == ch,
+            .ctrl => |ch| event.key == .char and event.mods.ctrl and event.key.char == ch,
+            .backspace => event.key == .backspace,
+        };
     }
+};
+const ViewBinding = struct { key: ViewKey, alias: ?ViewKey = null, command: Command };
+pub const view_bindings = [_]ViewBinding{
+    .{ .key = .{ .char = 'z' }, .alias = .{ .char = 'c' }, .command = .align_view_center },
+    .{ .key = .{ .char = 't' }, .command = .align_view_top },
+    .{ .key = .{ .char = 'b' }, .command = .align_view_bottom },
+    .{ .key = .{ .char = 'm' }, .command = .align_view_middle },
+    .{ .key = .{ .char = 'k' }, .command = .scroll_up },
+    .{ .key = .{ .char = 'j' }, .command = .scroll_down },
+    .{ .key = .{ .ctrl = 'b' }, .command = .page_up },
+    .{ .key = .{ .ctrl = 'f' }, .command = .page_down },
+    .{ .key = .{ .ctrl = 'u' }, .alias = .backspace, .command = .page_cursor_half_up },
+    .{ .key = .{ .ctrl = 'd' }, .alias = .{ .char = ' ' }, .command = .page_cursor_half_down },
+};
+
+pub const window_files = [_]KeyCommand{
+    .{ 'f', .goto_file_hsplit },
+    .{ 'F', .goto_file_vsplit },
+};
+
+pub const goto_workbench_keys = [_]KeyCommand{
+    .{ 'a', .goto_last_accessed_file },
+    .{ 'm', .goto_last_modified_file },
+};
+
+// Helix keymap/default.rs merges Select's six overrides into Normal's
+// Goto node. Keep the preview bindings shared and Minecode's gv at the end.
+const GotoBinding = struct {
+    key: u8,
+    normal: ?Command,
+    select: ?Command = null,
+
+    pub fn command(self: GotoBinding, extend: bool) ?Command {
+        return if (extend) self.select orelse self.normal else self.normal;
+    }
+};
+
+pub const goto_bindings = blk: {
+    const tabs = keymap.tabBindings(.helix);
+    var shared: [goto_workbench_keys.len + tabs.len]GotoBinding = undefined;
+    for (goto_workbench_keys, 0..) |entry, i| shared[i] = .{ .key = entry[0], .normal = entry[1] };
+    for (tabs, goto_workbench_keys.len..) |entry, i| shared[i] = .{
+        .key = @intCast(entry[0]),
+        .normal = if (entry[1] == 1) .goto_next_buffer else .goto_previous_buffer,
+    };
+    break :blk [_]GotoBinding{
+        .{ .key = 'g', .normal = .goto_file_start, .select = .extend_to_file_start },
+        .{ .key = '|', .normal = .goto_column, .select = .extend_to_column },
+        .{ .key = keymap.helix_end, .normal = .goto_last_line, .select = .extend_to_last_line },
+        .{ .key = 'f', .normal = .goto_file },
+        .{ .key = 'h', .normal = .goto_line_start },
+        .{ .key = 'l', .normal = .goto_line_end },
+        .{ .key = 's', .normal = .goto_first_nonwhitespace },
+        .{ .key = 'd', .normal = .goto_definition },
+        .{ .key = 'D', .normal = .goto_declaration },
+        .{ .key = 'y', .normal = .goto_type_definition },
+        .{ .key = 'r', .normal = .goto_reference },
+        .{ .key = 'i', .normal = .goto_implementation },
+        .{ .key = 't', .normal = .goto_window_top },
+        .{ .key = 'c', .normal = .goto_window_center },
+        .{ .key = 'b', .normal = .goto_window_bottom },
+    } ++ shared ++ [_]GotoBinding{
+        .{ .key = 'k', .normal = .move_line_up, .select = .extend_line_up },
+        .{ .key = 'j', .normal = .move_line_down, .select = .extend_line_down },
+        .{ .key = '.', .normal = .goto_last_modification },
+        .{ .key = 'w', .normal = .goto_word, .select = .extend_to_word },
+        .{ .key = 'v', .normal = null },
+    };
+};
+
+fn commandForKey(keys: []const KeyCommand, char: u21) ?Command {
+    for (keys) |entry| if (entry[0] == char) return entry[1];
     return null;
 }
 
@@ -5364,6 +5493,17 @@ pub const HelixEngine = struct {
     // Minor modes
     // ------------------------------------------------------------------
 
+    pub fn cancelKeymap(self: *HelixEngine) void {
+        switch (self.mode) {
+            .space_mode, .window_mode, .goto_mode, .match_mode, .view_mode, .left_bracket_mode, .right_bracket_mode => self.finishMinor(),
+            .surround_add, .surround_delete, .surround_replace => {
+                self.surround = null;
+                self.finishMinor();
+            },
+            else => {},
+        }
+    }
+
     fn finishMinor(self: *HelixEngine) void {
         self.mode = if (self.minor_select) .select else .normal;
         self.minor_select = false;
@@ -5459,37 +5599,16 @@ pub const HelixEngine = struct {
     }
 
     fn handleGotoChar(self: *HelixEngine, char: u21) !void {
-        const extend = self.extendMode();
-        if (keymap.tabDirection(.helix, char)) |direction| {
-            try self.dispatchCommand(if (direction == 1) .goto_next_buffer else .goto_previous_buffer);
-        } else if (workbenchKey(.g, char)) |command| {
-            try self.dispatchCommand(command);
-        } else switch (char) {
-            'g' => try self.dispatchCommand(if (extend) .extend_to_file_start else .goto_file_start),
-            keymap.helix_end => try self.dispatchCommand(if (extend) .extend_to_last_line else .goto_last_line),
-            'h' => try self.dispatchCommand(.goto_line_start),
-            'l' => try self.dispatchCommand(.goto_line_end),
-            's' => try self.dispatchCommand(.goto_first_nonwhitespace),
-            't' => try self.dispatchCommand(.goto_window_top),
-            'c' => try self.dispatchCommand(.goto_window_center),
-            'b' => try self.dispatchCommand(.goto_window_bottom),
-            'j' => try self.dispatchCommand(if (extend) .extend_line_down else .move_line_down),
-            'k' => try self.dispatchCommand(if (extend) .extend_line_up else .move_line_up),
-            'd' => try self.dispatchCommand(.goto_definition),
-            'D' => try self.dispatchCommand(.goto_declaration),
-            'y' => try self.dispatchCommand(.goto_type_definition),
-            'r' => try self.dispatchCommand(.goto_reference),
-            'i' => try self.dispatchCommand(.goto_implementation),
-            'f' => try self.dispatchCommand(.goto_file),
-            'v' => {
-                if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
-            },
-            '.' => try self.dispatchCommand(.goto_last_modification),
-            'w' => try self.dispatchCommand(if (extend) .extend_to_word else .goto_word),
-            '|' => try self.dispatchCommand(if (extend) .extend_to_column else .goto_column),
-            else => {},
+        defer if (self.mode == .goto_mode) self.finishMinor();
+        for (goto_bindings) |binding| {
+            if (binding.key != char) continue;
+            if (binding.command(self.extendMode())) |command| {
+                try self.dispatchCommand(command);
+            } else if (self.last_selections.items.len > 0) {
+                try self.setNormalizedSelections(self.last_selections.items);
+            }
+            break;
         }
-        self.finishMinor();
     }
 
     fn handleMatchKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -5522,18 +5641,12 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                switch (char) {
-                    'm' => {
-                        try self.dispatchCommand(.match_brackets);
-                        self.finishMinor();
-                    },
-                    's' => try self.dispatchCommand(.surround_add),
-                    'd' => try self.dispatchCommand(.surround_delete),
-                    'r' => try self.dispatchCommand(.surround_replace),
-                    'a' => try self.dispatchCommand(.select_textobject_around),
-                    'i' => try self.dispatchCommand(.select_textobject_inner),
-                    else => self.finishMinor(),
-                }
+                const command = commandForKey(&match_bindings, char) orelse {
+                    self.finishMinor();
+                    return true;
+                };
+                try self.dispatchCommand(command);
+                if (command == .match_brackets) self.finishMinor();
             },
             .text => |text| {
                 var view = std.unicode.Utf8View.init(text) catch return true;
@@ -5847,26 +5960,11 @@ pub const HelixEngine = struct {
 
     fn handleViewKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         switch (event.key) {
-            .escape => self.finishMinor(),
-            .char => |char| {
-                if (event.mods.ctrl) {
-                    switch (char) {
-                        'd' => try self.dispatchCommand(.page_cursor_half_down),
-                        'u' => try self.dispatchCommand(.page_cursor_half_up),
-                        'f' => try self.dispatchCommand(.page_down),
-                        'b' => try self.dispatchCommand(.page_up),
-                        else => {},
-                    }
-                } else {
-                    switch (char) {
-                        'z', 'c' => try self.dispatchCommand(.align_view_center),
-                        't' => try self.dispatchCommand(.align_view_top),
-                        'b' => try self.dispatchCommand(.align_view_bottom),
-                        'j' => try self.dispatchCommand(.scroll_down),
-                        'k' => try self.dispatchCommand(.scroll_up),
-                        ' ' => try self.dispatchCommand(.page_cursor_half_down),
-                        'm' => try self.dispatchCommand(.align_view_middle),
-                        else => {},
+            .char, .backspace => {
+                for (view_bindings) |binding| {
+                    if (binding.key.matches(event) or (binding.alias != null and binding.alias.?.matches(event))) {
+                        try self.dispatchCommand(binding.command);
+                        break;
                     }
                 }
                 if (!self.sticky_view) self.finishMinor();
@@ -5877,10 +5975,6 @@ pub const HelixEngine = struct {
                     _ = try self.handleViewKey(&char_event);
                 }
             },
-            .backspace => {
-                try self.dispatchCommand(.page_cursor_half_up);
-                if (!self.sticky_view) self.finishMinor();
-            },
             else => self.finishMinor(),
         }
         return true;
@@ -5890,15 +5984,13 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
+                defer self.cancelKeymap();
                 if (keymap.windowAction(.helix, char)) |action| {
                     try action.execute(self.window, self.commands);
                     if (action == .wclose) self.editor_closed = true;
-                } else switch (char) {
-                    'f' => try self.dispatchCommand(.goto_file_hsplit),
-                    'F' => try self.dispatchCommand(.goto_file_vsplit),
-                    else => self.window.setMessage("Helix: window command unavailable"),
-                }
-                self.finishMinor();
+                } else if (commandForKey(&window_files, char)) |command| {
+                    try self.dispatchCommand(command);
+                } else self.window.setMessage("Helix: window command unavailable");
             },
             .text => |text| {
                 if (text.len > 0) {
@@ -5915,25 +6007,17 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                if (workbenchKey(.space, char)) |command| {
-                    try self.dispatchCommand(command);
-                } else switch (char) {
-                    's' => try self.dispatchCommand(.symbol_picker),
-                    'd' => try self.dispatchCommand(.diagnostics_picker),
-                    'a' => try self.dispatchCommand(.code_action),
-                    'r' => try self.dispatchCommand(.rename_symbol),
-                    'k' => try self.dispatchCommand(.hover),
-                    'h' => try self.dispatchCommand(.select_references_to_symbol_under_cursor),
-                    'c' => try self.dispatchCommand(if (event.mods.alt) .toggle_line_comments else .toggle_comments),
-                    'C' => try self.dispatchCommand(.toggle_block_comments),
-                    'w' => {
-                        self.minor_select = self.extendMode();
+                defer if (self.mode == .space_mode) self.finishMinor();
+                for (space_bindings) |binding| {
+                    if (binding.key != char and (binding.alias orelse binding.key) != char) continue;
+                    if (event.mods.ctrl or binding.alt != event.mods.alt) continue;
+                    const command = binding.command orelse {
                         self.mode = .window_mode;
                         return true;
-                    },
-                    else => self.window.setMessage("Helix: command unavailable"),
-                }
-                self.finishMinor();
+                    };
+                    try self.dispatchCommand(command);
+                    break;
+                } else self.window.setMessage("Helix: command unavailable");
             },
             .text => |text| {
                 if (text.len > 0) {
@@ -6021,23 +6105,11 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                if (structure.Kind.fromKey(char)) |kind| {
-                    try self.structural(.{ .action = if (forward) .next else .prev, .kind = kind, .extend = self.extendMode(), .count = self.takeCount() });
-                } else if (char == 'd') {
-                    try self.dispatchCommand(if (forward) .goto_next_diag else .goto_prev_diag);
-                } else if (char == 'D') {
-                    try self.dispatchCommand(if (forward) .goto_last_diag else .goto_first_diag);
-                } else if (char == 'p') {
-                    try self.dispatchCommand(if (forward) .goto_next_paragraph else .goto_prev_paragraph);
-                } else if (char == 'g') {
-                    try self.dispatchCommand(if (forward) .goto_next_change else .goto_prev_change);
-                } else if (char == 'G') {
-                    try self.dispatchCommand(if (forward) .goto_last_change else .goto_first_change);
-                } else if (char == ' ') {
-                    try self.dispatchCommand(if (forward) .add_newline_below else .add_newline_above);
-                } else {
-                    self.window.setMessage("Helix: unimpaired motion unavailable");
-                }
+                for (bracket_bindings) |binding| {
+                    if (binding.key != char) continue;
+                    try self.dispatchCommand(if (forward) binding.right else binding.left);
+                    break;
+                } else self.window.setMessage("Helix: unimpaired motion unavailable");
                 self.finishMinor();
             },
             .text => |text| {

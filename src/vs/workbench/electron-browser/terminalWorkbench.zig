@@ -1702,6 +1702,9 @@ pub const TerminalWorkbench = struct {
 
     pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
         return .{
+            .layout = &self.layout_api,
+            .palette = &self.theme_controller.theme_palette,
+            .color_changes = &self.theme_controller.on_did_change_colors,
             .io = self.io,
             .window = &self.window_events,
             .editors = .{ .part = self.part },

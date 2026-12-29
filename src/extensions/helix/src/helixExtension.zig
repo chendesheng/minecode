@@ -12,6 +12,7 @@ const extension_api = @import("../../../vs/workbench/api/common/extensionApi.zig
 const modal_adapter = @import("../../../vs/workbench/api/browser/modalHostAdapter.zig");
 const keymap = @import("../../../vs/editor/contrib/modal/common/keymap.zig");
 const helix_engine = @import("../../../vs/editor/contrib/helix/browser/helixEngine.zig");
+const helix_info = @import("helixInfo.zig");
 const HelixEngine = helix_engine.HelixEngine;
 const Registers = helix_engine.Registers;
 const IExtensionContext = extension_api.IExtensionContext;
@@ -37,6 +38,7 @@ const HelixExtensionState = struct {
     status: ?extension_api.IStatusEntry = null,
     preview_commands: ?preview.Preview = null,
     pending: ?extension_api.IStatusEntry = null,
+    info: ?struct { menu: helix_info.Menu, overlay: extension_api.IDisposable } = null,
     prompt_engine: ?*HelixEngine = null,
     last_engine: ?*HelixEngine = null,
     engines: std.AutoHashMap(*const anyopaque, *HelixEngine),
@@ -57,6 +59,7 @@ const HelixExtensionState = struct {
     fn deinit(self: *HelixExtensionState) void {
         if (self.active) {
             self.active = false;
+            self.updateInfo(null);
             if (self.preview_commands) |*controller| controller.deinit();
             if (self.mode_key) |key| {
                 key.reset();
@@ -99,6 +102,21 @@ const HelixExtensionState = struct {
         if (self.active) if (self.pending) |entry| entry.setText(message);
     }
 
+    fn updateInfo(self: *HelixExtensionState, engine: ?*HelixEngine) void {
+        const next = if (engine) |owner| helix_info.forEngine(owner) else null;
+        if (self.info) |info| {
+            if (info.menu == next) return;
+            info.overlay.dispose();
+            self.info = null;
+        }
+        const menu = next orelse return;
+        const handle = self.context.window.showOverlay(menu.widget()) catch |err| {
+            std.log.warn("Helix key information: {s}", .{@errorName(err)});
+            return;
+        };
+        self.info = .{ .menu = menu, .overlay = handle };
+    }
+
     fn updateStatus(self: *HelixExtensionState) void {
         if (!self.active) return;
         const status = self.status orelse return;
@@ -109,6 +127,7 @@ const HelixExtensionState = struct {
             self.prompt_engine = null;
         }
         const editor = active_editor orelse {
+            self.updateInfo(null);
             if (self.mode_key) |key| key.reset();
             if (self.capture_key) |key| key.set(.{ .boolean = false });
             status.setText("");
@@ -120,6 +139,7 @@ const HelixExtensionState = struct {
         // Active-editor events can arrive while an engine is executing a
         // command that switches panes. Read its mode without rebinding it.
         const engine = self.engines.get(@ptrCast(editor.model));
+        self.updateInfo(engine);
         const mode = if (engine) |value| value.mode else .normal;
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| value.keymapMode() else "normal" });
         if (self.capture_key) |key| key.set(.{ .boolean = if (engine) |value| value.isCommandPrefix() else false });
@@ -322,9 +342,15 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     try state.preview_commands.?.register(.helix, api);
     const preview_when = "helix.active && " ++ preview.when_focused;
     try preview.bind(api, "ctrl+z", "workbench.action.suspend", preview_when);
-    inline for (helix_engine.workbench_keys) |item| {
-        const chord = comptime @tagName(item[0]) ++ " " ++ keymap.key(item[1]);
-        try preview.bind(api, chord, "helix." ++ @tagName(item[2]), preview_when);
+    inline for (helix_engine.goto_workbench_keys) |item| {
+        try preview.bind(api, comptime "g " ++ keymap.key(item[0]), "helix." ++ @tagName(item[1]), preview_when);
+    }
+    inline for (helix_engine.space_bindings) |binding| {
+        if (binding.preview) {
+            const command = "helix." ++ @tagName(binding.command.?);
+            try preview.bind(api, comptime "space " ++ keymap.key(binding.key), command, preview_when);
+            if (binding.alias) |alias| try preview.bind(api, comptime "space " ++ keymap.key(alias), command, preview_when);
+        }
     }
     const pending = try api.window.createStatusEntry("helix.pending", "Helix Pending Keys", .{ .priority = 49 });
     state.pending = pending;
@@ -359,7 +385,10 @@ fn activeEditorChanged(context: *anyopaque, editor: ?ITextEditor) void {
     const state = stateFrom(context);
     if (state.preview_commands) |*controller| controller.cancel();
     if (state.last_engine) |engine| {
-        if (editor == null or engine.editor.context != editor.?.context) engine.cancelStructure();
+        if (editor == null or engine.editor.context != editor.?.context) {
+            engine.cancelStructure();
+            engine.cancelKeymap();
+        }
     }
     state.updateStatus();
 }

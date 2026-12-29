@@ -1820,6 +1820,315 @@ fn previewKeys(wb: *Workbench, keys: []const u8) !void {
     }
 }
 
+fn expectHelixRow(wb: *Workbench, row: usize, expected: []const u8) !void {
+    const text = try wb.ui_window.grid().rowText(std.testing.allocator, row);
+    defer std.testing.allocator.free(text);
+    if (std.mem.indexOf(u8, text, expected) == null) {
+        std.debug.print("row {d}: expected '{s}' in '{s}'\n", .{ row, expected, text });
+        return error.MissingHelixInfo;
+    }
+}
+
+test "app: Helix Space info covers splits and panel without taking focus or pointer hits" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "info.txt", "hello world\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    try wb.commands.execute("workbench.action.navigateLeft");
+    _ = try wb.openPanelContainer(@import("../vs/workbench/contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID);
+    wb.focusEditor();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const focus = wb.ui_window.document().focusedElement();
+    const points = [_][2]usize{ .{ 47, 10 }, .{ 70, 11 }, .{ 99, 12 }, .{ 90, 38 } };
+    var targets: [points.len]?*ui.Node = undefined;
+    for (points, &targets) |p, *target| target.* = try wb.ui_window.elementFromPoint(p[0], p[1]);
+    try previewKeys(wb, " ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 10, "┌Space");
+    try expectHelixRow(wb, 11, "│ f    Open file picker");
+    try expectHelixRow(wb, 14, "│ .    Open file explorer at current buffer's directory │");
+    try expectHelixRow(wb, 36, "│ A-c  Line comment/uncomment selections");
+    try expectHelixRow(wb, 37, "│ ?    Open command palette");
+    try expectHelixRow(wb, 38, "─┘");
+    const grid = wb.ui_window.grid();
+    try std.testing.expectEqual(@as(u32, '┘'), grid.cluster[grid.index(99, 38)]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0xeb, .g = 0xdb, .b = 0xb2 }), grid.fg[grid.index(70, 14)]);
+    try std.testing.expectEqual(ui.cell.packColor(wb.quick_access.widget.styles.background), grid.bg[grid.index(98, 12)]);
+    try std.testing.expectEqual(focus, wb.ui_window.document().focusedElement());
+    for (points, targets) |p, target| try std.testing.expectEqual(target, try wb.ui_window.elementFromPoint(p[0], p[1]));
+    try previewKeys(wb, "w");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 20, "┌Window");
+    try expectHelixRow(wb, 21, "h     Jump to left split");
+    try expectHelixRow(wb, 25, "w, W  Goto next window");
+    try expectHelixRow(wb, 38, "─┘");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try expectNoHelixInfo(wb);
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 20, "┌Window");
+    try previewKeys(wb, "l");
+    try expectNoHelixInfo(wb);
+    try wb.resize(36, 10);
+    try previewKeys(wb, "v ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 0, "┌Space");
+    try expectHelixRow(wb, 8, "─┘");
+    const small = wb.ui_window.grid();
+    try std.testing.expectEqual(@as(u32, '│'), small.cluster[small.index(35, 4)]);
+    try wb.resize(100, 40);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 10, "┌Space");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
+    try previewKeys(wb, " x");
+    try expectNoHelixInfo(wb);
+    try previewKeys(wb, " ");
+    try wb.commands.execute("workbench.action.navigateLeft");
+    try expectNoHelixInfo(wb);
+    try wb.commands.execute("workbench.action.navigateRight");
+    try expectNoHelixInfo(wb);
+}
+
+fn expectNoHelixInfo(wb: *Workbench) !void {
+    var out: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    for (0..wb.rows) |row| {
+        const text = try wb.ui_window.grid().rowText(std.testing.allocator, row);
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.indexOf(u8, text, "Open file picker") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "Jump to left split") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "Goto definition") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "┌Match") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "┌View") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, " bracket─") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "Parentheses") == null);
+    }
+}
+
+test "app: Helix info follows Quick Access background while open and across menus" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var registry = @import("../vs/platform/theme/common/colorUtils.zig").ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try @import("../vs/workbench/services/themes/common/colorThemeData.zig").ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
+        .{ "quickInput.background", "#123456" },
+        .{ "input.background", "#222222" },
+    });
+    defer theme.deinit();
+    var palette = @import("../vs/workbench/browser/themeColors.zig").ThemeColors.init(theme);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "theme.txt", "text");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try previewKeys(wb, " ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const changes = &wb.theme_controller.on_did_change_colors;
+    const original = wb.theme_controller.theme_palette;
+    wb.theme_controller.theme_palette = &palette;
+    defer wb.theme_controller.theme_palette = original;
+    try changes.fire(&palette);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const themed = ui.cell.packColor(wb.quick_access.widget.styles.background);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x12, .g = 0x34, .b = 0x56 }), themed);
+    const grid = wb.ui_window.grid();
+    try std.testing.expectEqual(themed, grid.bg[grid.index(47, 10)]);
+    try std.testing.expectEqual(themed, grid.bg[grid.index(98, 12)]);
+    try previewKeys(wb, "w");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(themed, wb.ui_window.grid().bg[wb.ui_window.grid().index(98, 22)]);
+    wb.theme_controller.theme_palette = original;
+    try changes.fire(original);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(ui.cell.packColor(wb.quick_access.widget.styles.background), wb.ui_window.grid().bg[wb.ui_window.grid().index(98, 22)]);
+}
+
+test "app: Helix Match, View and bracket info follows pending keys" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "prefix.txt", "(one)\ntwo\n\nthree\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const focus = wb.ui_window.document().focusedElement();
+    try previewKeys(wb, "m");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 31, "┌Match─");
+    try expectHelixRow(wb, 32, "m  Goto matching bracket");
+    try expectHelixRow(wb, 37, "i  Select inside object");
+    try previewKeys(wb, "i");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 26, "┌Match inside");
+    try expectHelixRow(wb, 27, "w  Word");
+    try previewKeys(wb, "w");
+    try expectNoHelixInfo(wb);
+    for ([_]struct { []const u8, usize, []const u8 }{
+        .{ "ma", 26, "┌Match around" },
+        .{ "ms", 32, "┌Surround selections with" },
+        .{ "md", 31, "┌Delete surrounding pair of" },
+        .{ "mr", 31, "┌Replace surrounding pair of" },
+        .{ "mr(", 32, "┌Replace with a pair of" },
+    }) |case| {
+        try previewKeys(wb, case[0]);
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        try expectHelixRow(wb, case[1], case[2]);
+        try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+        try expectNoHelixInfo(wb);
+    }
+    try previewKeys(wb, "z");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 27, "┌View─");
+    try expectHelixRow(wb, 28, "z, c");
+    try expectHelixRow(wb, 36, "C-u, backspace");
+    try expectHelixRow(wb, 37, "C-d, space");
+    try previewKeys(wb, "t");
+    try expectNoHelixInfo(wb);
+    for ("Ztj") |ch| {
+        try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        try expectHelixRow(wb, 27, "┌View─");
+    }
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try expectNoHelixInfo(wb);
+    for ("[]", 0..) |ch, index| {
+        try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        try expectHelixRow(wb, 25, if (index == 0) "┌Left bracket" else "┌Right bracket");
+        try expectHelixRow(wb, 26, if (index == 0) "Goto previous diagnostic" else "Goto next diagnostic");
+        try expectHelixRow(wb, 30, if (index == 0) "Goto previous function" else "Goto next function");
+        try expectHelixRow(wb, 37, if (index == 0) "space  Add newline above" else "space  Add newline below");
+        try std.testing.expectEqual(focus, wb.ui_window.document().focusedElement());
+        try previewKeys(wb, "p");
+        try expectNoHelixInfo(wb);
+    }
+}
+
+test "app: Helix Goto info follows normal and select bindings and closes with its prefix" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "goto.txt", "one\ntwo\nthree\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const focus = wb.ui_window.document().focusedElement();
+    try previewKeys(wb, "2g");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 13, "┌Goto");
+    try expectHelixRow(wb, 14, "│ g  Goto line number");
+    try expectHelixRow(wb, 21, "│ d  Goto definition");
+    try expectHelixRow(wb, 31, "│ n  Goto next buffer");
+    try expectHelixRow(wb, 36, "│ w  Show Focus Hints");
+    try expectHelixRow(wb, 37, "│ v  Restore previous selections");
+    try std.testing.expectEqual(focus, wb.ui_window.document().focusedElement());
+    try previewKeys(wb, "g");
+    try expectNoHelixInfo(wb);
+    try std.testing.expectEqual(2, wb.activeTab().?.editor.modelCursorPosition().lineNumber);
+    try previewKeys(wb, "vg");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 14, "│ g  Extend to line number");
+    try expectHelixRow(wb, 16, "│ e  Extend to last line");
+    try expectHelixRow(wb, 21, "│ d  Goto definition");
+    try expectHelixRow(wb, 36, "│ w  Extend to a word hint");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try expectNoHelixInfo(wb);
+    try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
+    try previewKeys(wb, "gx");
+    try expectNoHelixInfo(wb);
+    try previewKeys(wb, "g");
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    try expectNoHelixInfo(wb);
+}
+
+test "app: Helix info allows scrolling and dragging through its text and is disposed on disable" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "scroll.txt", comptime blk: {
+        var body: []const u8 = "";
+        for (0..80) |_| body = body ++ "select this text with the mouse\n";
+        break :blk body;
+    });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 60, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    wb.setCellBorders(true);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try previewKeys(wb, " ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 0, "Space");
+    try expectHelixRow(wb, 1, "f    Open file picker");
+    const editor = wb.activeTab().?.editor;
+    const before = editor.scrollTop();
+    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .wheel, .x = 17, .y = 10, .delta_y = 3 });
+    try std.testing.expect(editor.scrollTop() > before);
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 1, "Open file picker");
+    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = 17, .y = 10 });
+    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .move, .button = .left, .x = 22, .y = 10 });
+    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = 22, .y = 10 });
+    const selection = editor.modelSelection();
+    try std.testing.expectEqual(5, selection.endColumn - selection.startColumn);
+    try expectNoHelixInfo(wb);
+    try previewKeys(wb, "i ");
+    try expectNoHelixInfo(wb);
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+    try previewKeys(wb, " ");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    try expectHelixRow(wb, 1, "Open file picker");
+    modal.helix.disable();
+    try wb.resize(80, 24);
+    try expectNoHelixInfo(wb);
+    try modal.vim.enable();
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ' ' } });
+    try expectNoHelixInfo(wb);
+}
+
 test "app: modal preview Markdown navigation, picker and command line" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2033,6 +2342,7 @@ fn expectPreviewBindings(wb: *Workbench, helix: bool) !void {
         .{ &.{"Space"}, "B", "helix.buffer_picker" },
         .{ &.{"Space"}, "shift+F", "helix.file_picker_in_current_directory" },
         .{ &.{"Space"}, "shift+E", "helix.file_explorer_in_current_buffer_directory" },
+        .{ &.{"Space"}, ".", "helix.file_explorer_in_current_buffer_directory" },
         .{ &.{"Space"}, "E", "helix.file_explorer" },
         .{ &.{"Space"}, "J", "helix.jumplist_picker" },
         .{ &.{"Space"}, "G", "helix.changed_file_picker" },

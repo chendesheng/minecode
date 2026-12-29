@@ -56,7 +56,7 @@ const QuickPickWidget = widget_mod.QuickPickWidget;
 fn resolveStyles(palette: ?*const theme_colors_mod.ThemeColors) widget_mod.Styles {
     var styles = widget_mod.Styles{};
     const colors = palette orelse return styles;
-    styles.background = colors.colorOr("quickInput.background", styles.background);
+    styles.background = theme_colors_mod.quickInputBackground(colors);
     styles.foreground = colors.colorOr("quickInput.foreground", styles.foreground);
     styles.dim_foreground = colors.colorOr("descriptionForeground", styles.dim_foreground);
     styles.active_background = colors.colorOr("quickInputList.focusBackground", styles.active_background);

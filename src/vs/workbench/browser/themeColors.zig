@@ -22,6 +22,14 @@ const codicons = @import("../../base/common/codicons.zig").Codicon;
 /// replace borrowed colors synchronously before the previous palette is freed.
 pub const ColorChanges = @import("../../base/common/event.zig").Emitter(?*const ThemeColors);
 
+/// Quick Access and window overlays use the picker surface, including its
+/// default when the active theme has no quickInput.background.
+pub fn quickInputBackground(palette: ?*const ThemeColors) ui.Color {
+    const Styles = @import("../../platform/quickinput/browser/quickInputList.zig").Styles;
+    const fallback = (Styles{}).background;
+    return if (palette) |colors| colors.colorOr("quickInput.background", fallback) else fallback;
+}
+
 /// The embedded window surrounds the editor card with a single surface.
 /// Match the sidebar even before a workspace or editor is open.
 pub fn windowBackground(palette: ?*const ThemeColors) ui.Color {
