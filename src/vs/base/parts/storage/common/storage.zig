@@ -35,10 +35,12 @@ pub const IUpdateRequest = struct {
 };
 
 pub const IStorageItemsChangeEvent = struct {
-    /// Borrowed for the duration of the event.
-    changed: ?*const StringMap = null,
-    /// Borrowed for the duration of the event.
-    deleted: ?*const KeySet = null,
+    // Preserve JS Map/Set order, including target metadata before values.
+    // Keys and values are borrowed during delivery.
+    pub const Changed = std.StringArrayHashMapUnmanaged([]const u8);
+    pub const Deleted = std.StringArrayHashMapUnmanaged(void);
+    changed: ?*const Changed = null,
+    deleted: ?*const Deleted = null,
 };
 
 pub const IStorageDatabase = struct {
@@ -131,9 +133,9 @@ pub const Storage = struct {
         self.on_did_change_storage.deinit();
     }
 
-    fn registerListeners(self: *Self) void {
+    fn registerListeners(self: *Self) !void {
         const emitter = self.database.on_did_change_items_external orelse return;
-        self.external_subscription = emitter.listen(self, onDidChangeItemsExternal) catch null;
+        self.external_subscription = try emitter.listen(self, onDidChangeItemsExternal);
     }
 
     fn onDidChangeItemsExternal(event: IStorageItemsChangeEvent, self: *Self) !void {
@@ -206,7 +208,7 @@ pub const Storage = struct {
         if (self.state != .none) return;
         // Listeners must be registered once the storage lives at its final
         // address; `create` returns by value, so this cannot happen there.
-        self.registerListeners();
+        try self.registerListeners();
         self.state = .initialized;
         if (self.options.hint == .storage_does_not_exist) return;
         self.cache = try self.database.get_items(self.database.context, self.allocator);

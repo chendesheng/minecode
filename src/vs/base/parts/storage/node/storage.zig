@@ -108,10 +108,31 @@ pub const SQLiteStorageDatabase = struct {
     }
 
     pub fn getItems(self: *SQLiteStorageDatabase, allocator: Allocator) !common.StringMap {
+        return self.selectItems(allocator, null);
+    }
+
+    /// The native storage channel resolves a batch of changed keys from one
+    /// committed SQLite snapshot, in place of the Electron main process cache.
+    pub fn getItemsByKeys(self: *SQLiteStorageDatabase, allocator: Allocator, keys: []const []const u8) !common.StringMap {
+        const json = try std.json.Stringify.valueAlloc(allocator, keys, .{});
+        defer allocator.free(json);
+        return self.selectItems(allocator, json);
+    }
+
+    pub fn isInMemory(self: *const SQLiteStorageDatabase) bool {
+        return self.connection.is_in_memory;
+    }
+
+    fn selectItems(self: *SQLiteStorageDatabase, allocator: Allocator, keys: ?[]const u8) !common.StringMap {
         // Raw statements keep runtime-corruption failures out of the binding's
         // finalize logging, matching node-sqlite3's error reporting.
-        const stmt = self.prepareRaw(&self.connection, "SELECT * FROM ItemTable") catch |err| return err;
+        const sql = if (keys != null) "SELECT key, value FROM ItemTable WHERE key IN (SELECT value FROM json_each(?))" else "SELECT * FROM ItemTable";
+        const stmt = try self.prepareRaw(&self.connection, sql);
         defer stmt.finalize();
+        if (keys) |json| {
+            const result = sqlite.c.sqlite3_bind_text(stmt.stmt, 1, json.ptr, @intCast(json.len), null);
+            if (result != sqlite.c.SQLITE_OK) return sqlite.errorFromResultCode(result);
+        }
 
         var items = common.StringMap.init(allocator);
         errdefer common.freeStringMap(allocator, &items);

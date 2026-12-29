@@ -572,6 +572,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.disk_resource_provider.deinit();
         self.disk_resource_registration = try self.file_service_api.registerProvider("file", self.disk_resource_provider.interface());
         errdefer self.disk_resource_registration.dispose();
+        storage.listenForStorageChanges(&self.window_events, self.file_service_api);
+        errdefer storage.stopListening();
         self.pager_resource_provider = .{};
         self.pager_resource_registration = try self.file_service_api.registerProvider("minecode-pager", self.pager_resource_provider.interface());
         errdefer self.pager_resource_registration.dispose();
@@ -1891,6 +1893,7 @@ pub const TerminalWorkbench = struct {
         if (self.editor_opening.diff_worker) |worker| worker.beginShutdown();
         if (self.text_model_resolver.worker) |worker| worker.beginShutdown();
         self.language_extensions.beginShutdown();
+        self.storage_service.stopListening();
         self.disk_resource_provider.beginStopWatcher();
         self.terminal_controller.beginShutdownPtyHost();
     }

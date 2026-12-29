@@ -391,3 +391,89 @@ test "Storage imports legacy JSON state into SQLite once" {
     // The legacy file is renamed after the one-time import.
     try std.testing.expect(std.Io.Dir.cwd().access(io, legacy_path, .{}) == error.FileNotFound);
 }
+
+test "Storage channel: coalesces live shared scopes, isolates workspaces and detaches on close" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const now = @import("../../../../base/common/timeCompat.zig").milliTimestamp;
+    var window: @import("../../../../base/common/windowDispatch.zig").Queue = .{ .io = io };
+    var service = @import("../../../files/common/fileService.zig").ProviderFileService.init(a);
+    defer service.deinit();
+    var disk = @import("../../../files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(a, io);
+    disk.attachWindow(&window);
+    defer disk.deinit();
+    const files = service.interface();
+    const registration = try files.registerProvider("file", disk.interface());
+    defer registration.dispose();
+
+    const source = try StorageService.init(a);
+    defer source.deinit();
+    const other = try StorageService.init(a);
+    defer other.deinit();
+    const shared = [_]StorageScope{ .application, .application_shared, .profile };
+    for ([_]*StorageService{ source, other }) |storage| {
+        storage.channel_factory = @import("../../electron-main/storageIpc.zig").StorageDatabaseChannel.create;
+        for ([_]StorageScope{ .application, .application_shared, .profile, .workspace }) |scope| {
+            const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/{s}.vscdb", .{ tmp.sub_path, @tagName(scope) });
+            defer a.free(path);
+            switch (scope) {
+                .profile => try storage.attachProfileStorage(io, path),
+                .application => try storage.attachApplicationStorage(io, path),
+                .application_shared => try storage.attachApplicationSharedStorage(io, path),
+                .workspace => try storage.attachWorkspaceStorage(io, path),
+            }
+        }
+        storage.initialize();
+    }
+
+    var events = Events.init(a);
+    defer events.deinit();
+    _ = try other.onDidChangeValue.listen(&events, Events.onValue);
+    const key = "storage\nkey";
+    for (shared) |scope| {
+        // Prime the target cache and publish before the native watches start.
+        const keys = try other.keys(a, scope, .user);
+        a.free(keys);
+        try source.store(key, .{ .string = "first" }, scope, .machine);
+        try source.store(key, .{ .string = "last" }, scope, .user);
+        try source.store("transient", .{ .boolean = true }, scope, .user);
+        source.remove("transient", scope);
+    }
+    try source.store(key, .{ .string = "private" }, .workspace, .user);
+    other.listenForStorageChanges(&window, files);
+    const deadline = now(io) + 5000;
+    while (events.values.items.len < shared.len and now(io) < deadline) {
+        _ = window.dispatch(now(io));
+        try std.Io.sleep(io, .fromMilliseconds(2), .awake);
+    }
+    try std.testing.expectEqual(shared.len, events.values.items.len);
+    for (events.values.items) |event| {
+        try std.testing.expect(event.external);
+        try std.testing.expectEqualStrings(key, event.key);
+        try std.testing.expectEqual(StorageTarget.user, event.target.?);
+    }
+    for (shared) |scope| {
+        try std.testing.expectEqualStrings("last", other.get(key, scope, null) orelse "");
+        try std.testing.expect(other.get("transient", scope, null) == null);
+        source.remove(key, scope);
+    }
+    try std.testing.expect(other.get(key, .workspace, null) == null);
+    events.reset();
+    const removed_deadline = now(io) + 5000;
+    while (events.values.items.len < shared.len and now(io) < removed_deadline) {
+        _ = window.dispatch(now(io));
+        try std.Io.sleep(io, .fromMilliseconds(2), .awake);
+    }
+    try std.testing.expectEqual(shared.len, events.values.items.len);
+    for (events.values.items) |event| {
+        try std.testing.expect(event.external and event.target == null);
+        try std.testing.expect(other.get(key, event.scope, null) == null);
+    }
+    try source.store(key, .{ .string = "after" }, .profile, .user);
+    try other.close();
+    try std.testing.expectEqual(0, disk.watches.items.len);
+    _ = window.dispatch(now(io) + 1000);
+    try std.testing.expect(other.get(key, .profile, null) == null);
+}

@@ -89,6 +89,7 @@ pub const DesktopMain = struct {
     /// scope retains its in-memory store and reports the initialization error.
     fn createStorageService(self: *DesktopMain, options: IWorkbenchOptions) !*storage_mod.StorageService {
         const storage = try storage_mod.StorageService.init(self.services.allocator);
+        storage.channel_factory = @import("../../platform/storage/electron-main/storageIpc.zig").StorageDatabaseChannel.create;
         if (options.application_storage_path) |path| storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
         if (options.shared_storage_path) |path| storage.attachApplicationSharedStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Shared storage unavailable: {s}", .{@errorName(err)});
         if (options.profile_storage_path) |path| storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});

@@ -6,14 +6,15 @@
 // `application.state.vscdb` in the profile's global storage and import the
 // terminal's former JSON files once. APPLICATION_SHARED uses a separate
 // sharedStorage/state.vscdb under the terminal's user data directory.
-// Profile/workspace switching, cross-window propagation and the periodic
-// flush-when-idle scheduler are not ported: the terminal flushes on window
-// focus loss and during shutdown.
+// Desktop windows subscribe to application, shared and profile changes via
+// storageIpc. Workspace storage stays local. The native database commits
+// synchronously. Profile switching and the idle flush scheduler are omitted.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const base_storage = @import("../../../base/parts/storage/common/storage.zig");
 const sqlite_storage = @import("../../../base/parts/storage/node/storage.zig");
+const ipc = @import("storageIpc.zig");
 
 /// The native profile uses the ordered folder resources to identify a workspace.
 pub fn workspaceFolderStatePath(allocator: Allocator, root: []const u8, folders: []const @import("../../workspace/common/workspace.zig").WorkspaceFolder, filename: []const u8) ![]u8 {
@@ -171,6 +172,7 @@ pub const StorageService = struct {
     /// does not change the emitter or the identity of the service.
     api: IStorageService = undefined,
     scopes: [4]ScopeStorage,
+    channel_factory: ?ipc.Channel.Factory = null,
     key_targets: [4]?std.StringHashMap(StorageTarget) = .{ null, null, null, null },
     onDidChangeValue: Emitter(IStorageValueChangeEvent),
     onDidChangeTarget: Emitter(IStorageTargetChangeEvent),
@@ -195,6 +197,7 @@ pub const StorageService = struct {
     const ScopeStorage = struct {
         storage: *base_storage.Storage,
         database: Database,
+        client: ?*ipc.BaseProfileAwareStorageDatabaseClient,
         listener: *ScopeListener,
 
         const Database = union(enum) {
@@ -206,6 +209,7 @@ pub const StorageService = struct {
             self.storage.close() catch {};
             self.storage.deinit();
             allocator.destroy(self.storage);
+            if (self.client) |client| client.deinit();
             switch (self.database) {
                 .in_memory => |database| {
                     database.deinit();
@@ -327,11 +331,34 @@ pub const StorageService = struct {
 
         const storage = try self.allocator.create(base_storage.Storage);
         errdefer self.allocator.destroy(storage);
-        storage.* = try base_storage.Storage.create(self.allocator, databaseInterface(database), .{}, null);
+        var client: ?*ipc.BaseProfileAwareStorageDatabaseClient = null;
+        if (self.channel_factory) |factory| {
+            if (scope != .workspace and database == .sqlite and !database.sqlite.isInMemory()) {
+                client = ipc.BaseProfileAwareStorageDatabaseClient.create(self.allocator, database.sqlite, factory) catch |err| blk: {
+                    std.log.scoped(.storage).warn("Storage notifications unavailable: {s}", .{@errorName(err)});
+                    break :blk null;
+                };
+            }
+        }
+        errdefer if (client) |value| value.deinit();
+        storage.* = try base_storage.Storage.create(self.allocator, if (client) |value| value.interface() else databaseInterface(database), .{}, null);
         errdefer storage.deinit();
         try storage.init();
-        _ = storage.on_did_change_storage.listen(listener, onStorageChange) catch {};
-        return .{ .storage = storage, .database = database, .listener = listener };
+        _ = try storage.on_did_change_storage.listen(listener, onStorageChange);
+        return .{ .storage = storage, .database = database, .listener = listener, .client = client };
+    }
+
+    pub fn listenForStorageChanges(self: *Self, window: *@import("../../../base/common/windowDispatch.zig").Queue, files: @import("../../files/common/files.zig").IFileService) void {
+        for (&self.scopes) |*scope| {
+            if (scope.client) |client| client.listen(window, files) catch |err|
+                std.log.scoped(.storage).warn("Cannot subscribe to storage changes: {s}", .{@errorName(err)});
+        }
+    }
+
+    pub fn stopListening(self: *Self) void {
+        for (&self.scopes) |*scope| {
+            if (scope.client) |client| client.stop();
+        }
     }
 
     fn onStorageChange(event: base_storage.IStorageChangeEvent, listener: *ScopeListener) anyerror!void {
@@ -367,7 +394,7 @@ pub const StorageService = struct {
         if (std.fs.path.dirname(path)) |directory| try std.Io.Dir.cwd().createDirPath(io, directory);
         const database = try self.allocator.create(sqlite_storage.SQLiteStorageDatabase);
         errdefer self.allocator.destroy(database);
-        database.* = try sqlite_storage.SQLiteStorageDatabase.open(self.allocator, io, path, .{});
+        database.* = try sqlite_storage.SQLiteStorageDatabase.open(self.allocator, io, path, .{ .busy_timeout_ms = 2000 });
         return database;
     }
 
@@ -376,7 +403,10 @@ pub const StorageService = struct {
         const index = scopeIndex(.profile);
         if (self.attached[index]) return error.ProfileStorageAlreadyAttached;
         const database = try self.openScopeDatabase(io, path);
-        errdefer database.deinit();
+        errdefer {
+            database.deinit();
+            self.allocator.destroy(database);
+        }
         try self.replaceScope(.profile, .{ .sqlite = database });
         self.attached[index] = true;
         // One-time import of the terminal's former JSON state file.
@@ -389,7 +419,10 @@ pub const StorageService = struct {
         const index = scopeIndex(.application);
         if (self.attached[index]) return error.ApplicationStorageAlreadyAttached;
         const database = try self.openScopeDatabase(io, path);
-        errdefer database.deinit();
+        errdefer {
+            database.deinit();
+            self.allocator.destroy(database);
+        }
         try self.replaceScope(.application, .{ .sqlite = database });
         self.attached[index] = true;
         self.importLegacyStorageJson(io, .application, path, "application.state.json") catch {};

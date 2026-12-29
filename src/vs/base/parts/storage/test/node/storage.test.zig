@@ -330,25 +330,25 @@ test "Storage Library: external changes" {
     changes.clear(allocator);
 
     // Nothing happens if changing to the same value.
-    var same = StringMap.init(allocator);
-    defer freeItems(allocator, &same);
-    try insertItem(&same, allocator, "foo", "bar");
+    var same: common.IStorageItemsChangeEvent.Changed = .empty;
+    defer same.deinit(allocator);
+    try same.put(allocator, "foo", "bar");
     try test_database.on_did_change_items_external.fire(.{ .changed = &same });
     try std.testing.expectEqual(@as(usize, 0), changes.keys.items.len);
 
     // Change is accepted if valid.
-    var changed = StringMap.init(allocator);
-    defer freeItems(allocator, &changed);
-    try insertItem(&changed, allocator, "foo", "bar1");
+    var changed: common.IStorageItemsChangeEvent.Changed = .empty;
+    defer changed.deinit(allocator);
+    try changed.put(allocator, "foo", "bar1");
     try test_database.on_did_change_items_external.fire(.{ .changed = &changed });
     try std.testing.expectEqualStrings("bar1", storage.get("foo").?);
     try std.testing.expect(changes.has("foo"));
     changes.clear(allocator);
 
     // Delete is accepted.
-    var deleted = common.KeySet.init(allocator);
-    defer common.freeKeySet(allocator, &deleted);
-    try deleted.put(try allocator.dupe(u8, "foo"), {});
+    var deleted: common.IStorageItemsChangeEvent.Deleted = .empty;
+    defer deleted.deinit(allocator);
+    try deleted.put(allocator, "foo", {});
     try test_database.on_did_change_items_external.fire(.{ .deleted = &deleted });
     try std.testing.expect(storage.get("foo") == null);
     try std.testing.expect(changes.has("foo"));
