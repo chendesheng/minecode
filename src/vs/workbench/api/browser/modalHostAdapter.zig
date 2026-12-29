@@ -141,6 +141,15 @@ pub const ModalActions = struct {
         self.allocator.free(self.filter);
     }
 
+    // A dynamic Markdown panel follows the current source. Registered image
+    // panes have an input resource but no text control.
+    fn bufferPath(tab: *Tab) ?[]const u8 {
+        if (tab.markdown_panel) |panel| return panel.source.document.path;
+        if (tab.imagePath()) |path| return path;
+        if (tab.hasCustomControl() or tab.terminal_control != null) return null;
+        return tab.editor.path;
+    }
+
     pub fn run(self: *ModalActions, action: Action, repeat: bool) !?[]const u8 {
         const pane = self.actions.part.activeView() orelse return "Helix: no active group";
         const tab = pane.activeTab() orelse return "Helix: no active buffer";
@@ -154,7 +163,7 @@ pub const ModalActions = struct {
                 defer self.allocator.free(inputs);
                 for (inputs) |input| {
                     const previous = pane.tabForInput(input) orelse continue;
-                    if (previous == tab or previous.hasCustomControl()) continue;
+                    if (previous == tab or bufferPath(previous) == null) continue;
                     try pane.activateTab(previous);
                     return null;
                 }
@@ -167,8 +176,8 @@ pub const ModalActions = struct {
                     i -= 1;
                     const entry = entries[i];
                     for (pane.tabs.items) |candidate| {
-                        if (candidate == tab or candidate.hasCustomControl()) continue;
-                        if (!std.mem.eql(u8, candidate.editor.path, entry.path)) continue;
+                        if (candidate == tab) continue;
+                        if (!std.mem.eql(u8, bufferPath(candidate) orelse continue, entry.path)) continue;
                         try pane.activateTab(candidate);
                         return null;
                     }
@@ -178,7 +187,7 @@ pub const ModalActions = struct {
             else => {},
         }
         const root = if (repeat and self.directory != null) self.directory.? else switch (action) {
-            .file_picker_in_current_buffer_directory, .file_explorer_in_current_buffer_directory => std.fs.path.dirname(tab.editor.path) orelse return "Helix: current buffer has no parent directory",
+            .file_picker_in_current_buffer_directory, .file_explorer_in_current_buffer_directory => std.fs.path.dirname(bufferPath(tab) orelse return "Helix: current buffer has no path") orelse return "Helix: current buffer has no parent directory",
             else => self.history.getLastActiveWorkspaceRoot(null, null) orelse ".",
         };
         try self.show(action, root, repeat);
@@ -203,8 +212,8 @@ pub const ModalActions = struct {
             .buffer_picker => blk: {
                 for (self.actions.part.group_views.items) |pane| {
                     for (pane.tabs.items) |tab| {
-                        if (tab.hasCustomControl() or tab.terminal_control != null) continue;
-                        try pick.add(tab.editorInput().getName(), tab.editor.path, .{ .buffer = tab });
+                        const path = bufferPath(tab) orelse continue;
+                        try pick.add(tab.editorInput().getName(), path, .{ .buffer = tab });
                     }
                 }
                 break :blk "Buffers";

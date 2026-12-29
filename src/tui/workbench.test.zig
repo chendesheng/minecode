@@ -1156,6 +1156,23 @@ test "Workbench: Vim list keys navigate the focused Explorer" {
     const after_page_up = wb.explorer.view.?.selectedNode().?.name;
     try std.testing.expect(std.mem.order(u8, after_page_up, after_page_down) == .lt);
 
+    // The list actions are shared, but only Helix binds ge instead of G.
+    const modal = try @import("../vs/workbench/workbench.desktop.main.zig").ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    try std.testing.expect(dispatchWindowKey(wb, &g));
+    try std.testing.expect(dispatchWindowKey(wb, &g));
+    try std.testing.expect((wb.window_keybindings.softDispatch(shift_g) orelse return error.NoResolver).kind == .NoMatchingKb);
+    try std.testing.expect(dispatchWindowKey(wb, &g));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'e' } }));
+    try std.testing.expectEqualStrings("f11.txt", wb.explorer.view.?.selectedNode().?.name);
+    modal.helix.disable();
+    try modal.vim.enable();
+    try std.testing.expect(dispatchWindowKey(wb, &g));
+    try std.testing.expect(dispatchWindowKey(wb, &g));
+    try std.testing.expect(dispatchWindowKey(wb, &shift_g));
+    try std.testing.expectEqualStrings("f11.txt", wb.explorer.view.?.selectedNode().?.name);
+
     // l is list.select: on a file it opens the editor.
     try std.testing.expect(dispatchWindowKey(wb, &g));
     try std.testing.expect(dispatchWindowKey(wb, &g));

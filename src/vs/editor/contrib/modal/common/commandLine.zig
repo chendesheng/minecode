@@ -4,6 +4,11 @@
 const std = @import("std");
 const ui = @import("ui");
 
+const host = @import("modalHost.zig");
+const WindowAction = @import("keymap.zig").WindowAction;
+
+pub const Engine = enum { helix, vim };
+
 pub const CommandLine = struct {
     input: ui.InputBox,
 
@@ -21,7 +26,30 @@ pub const CommandLine = struct {
         self.input.focused = true;
     }
 
-    pub fn handleKey(self: *CommandLine, event: *const ui.KeyEvent, engine: enum { helix, vim }) enum { editing, accept, cancel } {
+    /// These commands operate on the active group or input without borrowing a
+    /// text model. A close can synchronously release the invoking editor.
+    pub fn executeWorkbench(command: []const u8, engine: Engine, window: host.IWindowService, commands: host.ICommandService) !enum { handled, closed, unhandled } {
+        const eql = std.mem.eql;
+        if (eql(u8, command, "q") or eql(u8, command, "q!")) {
+            if (command.len == 1) try window.closeActiveGroup() else try window.forceCloseActiveGroup();
+            return .closed;
+        }
+        if (eql(u8, command, "bd") or (engine == .helix and (eql(u8, command, "bc") or eql(u8, command, "bclose")))) {
+            return if (try commands.execute("workbench.action.closeActiveEditor")) .closed else .handled;
+        }
+        if (eql(u8, command, "bn") or eql(u8, command, "bp")) {
+            try window.switchTab(if (command[1] == 'n') 1 else -1);
+        } else if (eql(u8, command, "sp")) {
+            try WindowAction.hsplit.execute(window, commands);
+        } else if (eql(u8, command, "vsp")) {
+            try WindowAction.vsplit.execute(window, commands);
+        } else if (std.mem.startsWith(u8, command, "e ")) {
+            try window.openPath(std.mem.trim(u8, command[2..], " "));
+        } else return .unhandled;
+        return .handled;
+    }
+
+    pub fn handleKey(self: *CommandLine, event: *const ui.KeyEvent, engine: Engine) enum { editing, accept, cancel } {
         var key = event.*;
         const input = &self.input;
         switch (key.key) {

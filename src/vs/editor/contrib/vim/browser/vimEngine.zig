@@ -14,6 +14,7 @@ const Selection = @import("../../../common/core/selection.zig").Selection;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const keymap = @import("../../modal/common/keymap.zig");
 const CommandLine = @import("../../modal/common/commandLine.zig").CommandLine;
 const modal_host = @import("../../modal/common/modalHost.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
@@ -691,10 +692,8 @@ pub const VimEngine = struct {
                 _ = try self.commands.execute("editor.action.showHover");
             } else if (char == 'O') {
                 _ = try self.commands.execute("outline.focus");
-            } else if (char == 't') {
-                try self.window.switchTab(1);
-            } else if (char == 'T') {
-                try self.window.switchTab(-1);
+            } else if (keymap.tabDirection(.vim, char)) |direction| {
+                try self.window.switchTab(direction);
             } else if (char == 'v') {
                 try self.reselectVisual();
             } else if (char == 'i') {
@@ -847,7 +846,7 @@ pub const VimEngine = struct {
             },
             'g' => self.pending_g = true,
             'z' => self.pending_z = true,
-            'G' => {
+            keymap.vim_end => {
                 self.recordJump();
                 const line = if (self.count_active) self.takeCount() else self.editor.model.getLineCount();
                 try self.gotoAbsoluteLine(line);
@@ -985,21 +984,21 @@ pub const VimEngine = struct {
         }
         switch (char) {
             'r' => try self.redoChanges(self.takeCount()),
-            'w' => self.pending_window = true,
-            'd' => try self.scrollHalfPage(true, self.takeOptionalCount()),
-            'u' => try self.scrollHalfPage(false, self.takeOptionalCount()),
-            'f' => try self.scrollPage(true, self.takeOptionalCount()),
-            'b' => try self.scrollPage(false, self.takeOptionalCount()),
-            'e' => try self.scrollLines(true, self.takeCount()),
-            'y' => try self.scrollLines(false, self.takeCount()),
+            keymap.control.window => self.pending_window = true,
+            keymap.control.half_down => try self.scrollHalfPage(true, self.takeOptionalCount()),
+            keymap.control.half_up => try self.scrollHalfPage(false, self.takeOptionalCount()),
+            keymap.control.page_down => try self.scrollPage(true, self.takeOptionalCount()),
+            keymap.control.page_up => try self.scrollPage(false, self.takeOptionalCount()),
+            keymap.control.vim_down => try self.scrollLines(true, self.takeCount()),
+            keymap.control.vim_up => try self.scrollLines(false, self.takeCount()),
             ']' => {
                 self.recordJump();
                 _ = try self.commands.execute("editor.action.revealDefinition");
             },
-            'o' => {
+            keymap.control.backward => {
                 if (!try self.historySteps(false, self.takeCount())) return false;
             },
-            'i' => {
+            keymap.control.forward => {
                 if (!try self.historySteps(true, self.takeCount())) return false;
             },
             'v' => try self.startVisual(.visual_block),
@@ -2046,25 +2045,16 @@ pub const VimEngine = struct {
     fn executeCommandLine(self: *VimEngine) !void {
         const command = std.mem.trim(u8, self.command_line.input.getValue(), " \t");
         if (command.len == 0) return;
+        switch (try CommandLine.executeWorkbench(command, .vim, self.window, self.commands)) {
+            .closed => return,
+            .handled => return,
+            .unhandled => {},
+        }
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
-        } else if (std.mem.eql(u8, command, "q")) {
-            try self.window.closeActiveGroup();
-        } else if (std.mem.eql(u8, command, "q!")) {
-            try self.window.forceCloseActiveGroup();
         } else if (std.mem.eql(u8, command, "wq")) {
             _ = try self.commands.execute("workbench.action.files.save");
             try self.window.closeActiveGroup();
-        } else if (std.mem.eql(u8, command, "bn")) {
-            try self.window.switchTab(1);
-        } else if (std.mem.eql(u8, command, "bp")) {
-            try self.window.switchTab(-1);
-        } else if (std.mem.eql(u8, command, "bd")) {
-            _ = try self.commands.execute("workbench.action.closeActiveEditor");
-        } else if (std.mem.eql(u8, command, "sp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorDown");
-        } else if (std.mem.eql(u8, command, "vsp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorRight");
         } else if (isNohlsearchCommand(command)) {
             // `:noh` is only the shortest abbreviation of `:nohlsearch`; Vim
             // keeps the pattern and clears the painted highlight until the
@@ -2081,8 +2071,6 @@ pub const VimEngine = struct {
             self.search_is_regex = true;
         } else if (std.mem.eql(u8, command, "set noregex")) {
             self.search_is_regex = false;
-        } else if (std.mem.startsWith(u8, command, "e ")) {
-            try self.window.openPath(std.mem.trim(u8, command[2..], " "));
         } else if (std.fmt.parseInt(usize, command, 10)) |line| {
             try self.editor.setCursor(self.firstNonBlank(@min(line, self.editor.model.getLineCount())));
         } else |_| {
@@ -2325,17 +2313,8 @@ pub const VimEngine = struct {
     }
 
     fn handleWindowCommand(self: *VimEngine, char: u21) !bool {
-        switch (char) {
-            'h' => _ = try self.commands.execute("workbench.action.navigateLeft"),
-            'l' => _ = try self.commands.execute("workbench.action.navigateRight"),
-            'j' => _ = try self.commands.execute("workbench.action.navigateDown"),
-            'k' => _ = try self.commands.execute("workbench.action.navigateUp"),
-            'w' => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
-            's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
-            'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
-            'c', 'q' => try self.window.closeActiveGroup(),
-            else => return false,
-        }
+        const action = keymap.windowAction(.vim, char) orelse return false;
+        try action.execute(self.window, self.commands);
         return true;
     }
 

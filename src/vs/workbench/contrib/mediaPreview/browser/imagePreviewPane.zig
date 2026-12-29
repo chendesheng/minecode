@@ -5,7 +5,8 @@
 //! `ui.Window`, and by kitty Unicode placeholder cells for the image itself.
 //! The portable state and load/reload controller live in
 //! `src/vs/workbench/contrib/mediaPreview/browser/`; this file owns painting,
-//! hit testing, scroll/zoom input and the terminal image handle.
+//! hit testing, scroll/zoom input and the terminal image handle. Viewer
+//! keyboard defaults run after workbench shortcuts, including chord suffixes.
 //! For a non-button surface the terminal reports down/up separately.
 //! The viewer captures focus and modifiers on down and zooms on release.
 //!
@@ -130,6 +131,7 @@ pub const ImagePreviewPane = struct {
     pub fn deinit(self: *ImagePreviewPane) void {
         self.cancelLoad();
         self.editor.deinit();
+        if (self.body.element) |body| body.clearKeyDefaultAction();
         self.body.deinit();
         self.allocator.destroy(self);
     }
@@ -423,28 +425,41 @@ pub const ImagePreviewPane = struct {
                 },
                 else => return .none,
             },
-            .up => return self.scrollKey(0, -1),
-            .down => return self.scrollKey(0, 1),
-            .left => return self.scrollKey(-1, 0),
-            .right => return self.scrollKey(1, 0),
-            .page_up => return self.scrollKey(0, -@as(i64, @intCast(@max(self.height, 1)))),
-            .page_down => return self.scrollKey(0, @as(i64, @intCast(@max(self.height, 1)))),
-            .home => {
-                if (!self.editor.hasImage() or self.editor.viewer.scale == .fit) return .none;
-                self.editor.viewer.scroll_top = 0;
-                self.dirty = true;
-                return .changed;
-            },
-            .end => {
-                if (!self.editor.hasImage() or self.editor.viewer.scale == .fit) return .none;
-                self.editor.viewer.scroll_top = std.math.maxInt(usize);
-                self.editor.viewer.clampScroll(viewport, cell);
-                self.dirty = true;
-                return .changed;
-            },
-            .escape => return .none,
+            .up => return self.navigate(.scrollUp, 1),
+            .down => return self.navigate(.scrollDown, 1),
+            .left => return self.navigate(.scrollLeft, 1),
+            .right => return self.navigate(.scrollRight, 1),
+            .page_up => return self.navigate(.pageUp, 1),
+            .page_down => return self.navigate(.pageDown, 1),
+            .home => return self.navigate(.scrollToTop, 1),
+            .end => return self.navigate(.scrollToBottom, 1),
             else => return .none,
         }
+    }
+
+    pub const Movement = enum { scrollUp, scrollDown, scrollLeft, scrollRight, halfPageUp, halfPageDown, pageUp, pageDown, scrollToTop, scrollToBottom };
+
+    pub fn navigate(self: *ImagePreviewPane, movement: Movement, count: usize) Action {
+        const steps: i64 = @intCast(count);
+        const page = @as(i64, @intCast(@max(self.height, 1))) *| steps;
+        const half = @as(i64, @intCast(@max(self.height / 2, 1))) *| steps;
+        return switch (movement) {
+            .scrollUp => self.scrollKey(0, -steps),
+            .scrollDown => self.scrollKey(0, steps),
+            .scrollLeft => self.scrollKey(-steps, 0),
+            .scrollRight => self.scrollKey(steps, 0),
+            .pageUp => self.scrollKey(0, -page),
+            .pageDown => self.scrollKey(0, page),
+            .halfPageUp => self.scrollKey(0, -half),
+            .halfPageDown => self.scrollKey(0, half),
+            .scrollToTop, .scrollToBottom => {
+                if (!self.editor.hasImage() or self.editor.viewer.scale == .fit) return .none;
+                self.editor.viewer.scroll_top = if (movement == .scrollToTop) 0 else std.math.maxInt(usize);
+                self.editor.viewer.clampScroll(.{ .cols = self.width, .rows = self.height }, self.cellSize());
+                self.dirty = true;
+                return .changed;
+            },
+        };
     }
 
     fn scrollKey(self: *ImagePreviewPane, dx: i64, dy: i64) Action {
@@ -870,13 +885,20 @@ fn releaseInput(base: *BaseInput) void {
     disposeInput(base.impl.?);
 }
 
+// The message button owns Enter, including synthetic activation on an
+// inactive pane. Its action can dispose the pane during keydown.
 fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
-    if (event.default_prevented) return;
+    if (event.default_prevented or event.key != .enter) return;
     const pane = control(context.?);
     if (applyAction(pane, pane.handleKey(event)) catch false) {
         event.preventDefault();
         event.stopPropagation();
     }
+}
+
+fn onKeyDefault(context: *anyopaque, event: *ui.KeyEvent) bool {
+    if (event.key == .enter) return false;
+    return control(context).handleKey(event) == .changed;
 }
 
 fn applyAction(pane: *ImagePreviewPane, action: Action) !bool {
@@ -897,7 +919,8 @@ fn paintControl(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !vo
     try control(context).paint(x, y, w, h);
 }
 fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
-    try control(context).body.mountWithListener(parent, .{
+    const body = &control(context).body;
+    try body.mountWithListener(parent, .{
         .context = context,
         .key_down = onKeyDown,
         .mouse_down = ImagePreviewPane.onMouse,
@@ -906,6 +929,7 @@ fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
         .click = ImagePreviewPane.onMouse,
         .wheel = ImagePreviewPane.onMouse,
     });
+    try body.element.?.setKeyDefaultAction(.{ .context = context, .run = onKeyDefault });
 }
 
 fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {

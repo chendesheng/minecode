@@ -764,7 +764,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 };
                 tab_owned = copied;
                 input_owned = false;
-                try self.finishCopiedEditor(copied, host);
+                try self.finishCopiedEditor(copied, host, tab.markdown_preview);
                 return copied;
             }
 
@@ -791,7 +791,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 const copied = try self.createPaneAt(copied_input.base, .{ .width = dims.width, .height = dims.height, .window = host.window });
                 tab_owned = copied;
                 input_owned = false;
-                try self.finishCopiedEditor(copied, host);
+                try self.finishCopiedEditor(copied, host, null);
                 return copied;
             }
 
@@ -802,7 +802,7 @@ pub fn EditorGroupView(comptime View: type) type {
             return error.SplitUnsupported;
         }
 
-        pub fn finishCopiedEditor(self: *Self, tab: View, host: CopyEditorHost) !void {
+        pub fn finishCopiedEditor(self: *Self, tab: View, host: CopyEditorHost, preview: ?@import("editorPane.zig").PreviewSurface) !void {
             tab.setAsyncIo(host.async_io);
             tab.setImageRuntime(host.images);
             try tab.view.setStatusBarVisible(false);
@@ -812,6 +812,9 @@ pub fn EditorGroupView(comptime View: type) type {
             const registration = host.lifecycle.registration;
             registration.configure(registration.context, tab);
             errdefer host.lifecycle.detach(tab);
+            if (preview) |surface| {
+                if (surface.resolve_copy) |resolve| try resolve(surface.delegate, self.group.id, tab.input, true);
+            }
             try tab.ensureControllers();
             try self.activateTab(tab);
             try tab.refresh();

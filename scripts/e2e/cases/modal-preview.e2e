@@ -1,0 +1,90 @@
+# Modal keys on a real preview body, including terminal chord decoding.
+app.setSettings({"helix.enabled":true,"workbench.editorAssociations":{"*.md":"vscode.markdown.preview.editor"}})
+file("guide.md").write(```md
+# Top of Guide
+
+First section.
+
+Second section.
+
+Third section.
+
+Fourth section.
+
+Fifth section.
+
+Sixth section.
+
+Seventh section.
+
+Eighth section.
+
+Ninth section.
+
+Tenth section.
+
+## End of Guide
+```)
+file("neighbor.txt").write("Other buffer\n")
+app.launch("guide.md")
+app.resize(90, 14)
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type("10j")
+expect screen(.markdown.preview) not contains "Top of Guide"
+app.type("10k")
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type("ge")
+expect screen(.markdown.preview) contains "End of Guide"
+app.type("gg")
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type(key("Space"), "fneighbor.txt")
+expect screen(.picker) contains "neighbor.txt"
+app.press("Escape")
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type(":e neighbor.txt")
+expect screen(.status) contains "NOR :e neighbor.txt"
+app.press("Enter")
+expect screen(.editor.content) contains "Other buffer"
+app.type("gp")
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type(":vsp", key("Enter"))
+expect screen(.markdown.preview).count("Top of Guide") == 2
+app.type(":bd", key("Enter"))
+expect screen(.markdown.preview).count("Top of Guide") == 1
+app.type(":q", key("Enter"))
+expect app.stopped
+
+app.setSettings({"vim.enabled":true,"helix.enabled":false,"workbench.editorAssociations":{"*.md":"vscode.markdown.preview.editor"}})
+app.launch("guide.md")
+app.resize(90, 14)
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type("G")
+expect screen(.markdown.preview) contains "End of Guide"
+app.type("gg")
+expect screen(.markdown.preview) contains "Top of Guide"
+app.type(key("Ctrl+W"), "v")
+expect screen(.markdown.preview).count("Top of Guide") == 2
+app.type(key("Ctrl+W"), "hG")
+expect screen(.markdown.preview) contains "End of Guide"
+app.type(key("Ctrl+W"), "c")
+expect screen(.markdown.preview).count("Top of Guide") == 1
+app.type(":q")
+expect screen(.status) contains "-- NORMAL -- :q"
+app.press("Enter")
+expect app.stopped
+
+# Exercise image-pane input even on terminals without graphics support.
+app.setSettings({"helix.enabled":true,"vim.enabled":false,"workbench.editorAssociations":{"*.svg":"imagePreview.previewEditor"}})
+file("picture.svg").write("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><rect width='20' height='20'/></svg>")
+app.launch("picture.svg")
+expect screen(.editor) contains "picture.svg"
+app.type(key("Space"), "fneighbor.txt")
+expect screen(.picker) contains "neighbor.txt"
+app.press("Escape")
+expect screen(.picker) not contains "neighbor.txt"
+app.type(key("Ctrl+W"), "v")
+expect screen(.editor).count("Open in Text Editor") == 2
+app.type(key("Ctrl+W"), "q")
+expect screen(.editor).count("Open in Text Editor") == 1
+app.type(":q", key("Enter"))
+expect app.stopped

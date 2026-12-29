@@ -5,10 +5,12 @@
 // root registers the descriptor.
 // Helix's doc_selection_highlights paints the block even when a prompt
 // owns the terminal caret. Use the editor's cell cursor for that interval.
+const preview = @import("../../modal/src/preview.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const extension_api = @import("../../../vs/workbench/api/common/extensionApi.zig");
 const modal_adapter = @import("../../../vs/workbench/api/browser/modalHostAdapter.zig");
+const keymap = @import("../../../vs/editor/contrib/modal/common/keymap.zig");
 const helix_engine = @import("../../../vs/editor/contrib/helix/browser/helixEngine.zig");
 const HelixEngine = helix_engine.HelixEngine;
 const Registers = helix_engine.Registers;
@@ -33,6 +35,7 @@ const HelixExtensionState = struct {
     allocator: Allocator,
     context: IExtensionContext,
     status: ?extension_api.IStatusEntry = null,
+    preview_commands: ?preview.Preview = null,
     pending: ?extension_api.IStatusEntry = null,
     prompt_engine: ?*HelixEngine = null,
     last_engine: ?*HelixEngine = null,
@@ -54,6 +57,7 @@ const HelixExtensionState = struct {
     fn deinit(self: *HelixExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.preview_commands) |*controller| controller.deinit();
             if (self.mode_key) |key| {
                 key.reset();
                 key.dispose();
@@ -273,7 +277,19 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
             .run = struct {
                 fn run(ctx: *anyopaque) !void {
                     const extension = stateFrom(ctx);
-                    const editor = extension.context.editors.activeTextEditor() orelse return;
+                    const editor = extension.context.editors.activeTextEditor() orelse {
+                        const keys = extension.context.context_keys orelse return;
+                        if (!keys.contextMatchesRules(&.{ .Defined = "markdownPreviewFocus" }) and
+                            !keys.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" })) return;
+                        const window = extension.context.window;
+                        const requested = if (command == .last_picker) extension.registers.last_picker orelse return window.setMessage("Helix: no last picker") else command;
+                        if (requested == .symbol_picker or requested == .diagnostics_picker) return window.setMessage("Helix: picker requires a text editor");
+                        if (comptime std.meta.stringToEnum(keymap.WindowAction, @tagName(command))) |action| {
+                            return action.execute(modal_adapter.window(window), modal_adapter.commands(extension.context.commands));
+                        }
+                        if (try HelixEngine.runWorkbench(&extension.registers, modal_adapter.window(window), modal_adapter.commands(extension.context.commands), requested, command == .last_picker)) |message| window.setMessage(message);
+                        return;
+                    };
                     const engine = try extension.engineFor(editor);
                     defer extension.updateStatus();
                     try engine.executeCommand(command);
@@ -298,6 +314,14 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     });
     state.status = status;
     api.disposables.add(status.disposable());
+    state.preview_commands = preview.Preview.init(.helix, api, status);
+    try state.preview_commands.?.register(.helix, api);
+    const preview_when = "helix.active && " ++ preview.when_focused;
+    try preview.bind(api, "ctrl+z", "workbench.action.suspend", preview_when);
+    inline for (helix_engine.workbench_keys) |item| {
+        const chord = comptime @tagName(item[0]) ++ " " ++ keymap.key(item[1]);
+        try preview.bind(api, chord, "helix." ++ @tagName(item[2]), preview_when);
+    }
     const pending = try api.window.createStatusEntry("helix.pending", "Helix Pending Keys", .{ .priority = 49 });
     state.pending = pending;
     api.disposables.add(pending.disposable());
@@ -329,6 +353,7 @@ fn formatSelection(buffer: []u8, status: extension_api.SelectionStatus) []const 
 
 fn activeEditorChanged(context: *anyopaque, editor: ?ITextEditor) void {
     const state = stateFrom(context);
+    if (state.preview_commands) |*controller| controller.cancel();
     if (state.last_engine) |engine| {
         if (editor == null or engine.editor.context != editor.?.context) engine.cancelStructure();
     }
@@ -343,6 +368,7 @@ fn deactivate(context: *anyopaque) void {
 
 fn resetInteraction(context: *anyopaque) void {
     const state = stateFrom(context);
+    if (state.preview_commands) |*controller| controller.cancel();
     const editor = state.context.editors.activeTextEditor() orelse return;
     const engine = state.engineFor(editor) catch return;
     engine.resetInteractionState();
@@ -382,6 +408,12 @@ fn handleKeyCommand(context: *anyopaque, argument: extension_api.CommandArgument
 
 fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) anyerror!bool {
     const state = stateFrom(context);
+    if (state.preview_commands) |*controller| {
+        if (controller.editing) {
+            try controller.handleKey(event);
+            return true;
+        }
+    }
     const editor = state.context.editors.activeTextEditor() orelse return false;
     const engine = try state.engineFor(editor);
     const consumed = engine.handleKey(event) catch |err| {

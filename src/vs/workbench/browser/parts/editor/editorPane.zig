@@ -162,12 +162,26 @@ pub const PreviewFind = struct {
     run: *const fn (*anyopaque, bool) void,
 };
 
+/// Terminal preview actions use one scroll distance for the current key
+/// dispatch. Direct commands and native scrolling default to a single step.
+pub fn previewScrollCount(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !usize {
+    const context = try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id);
+    return switch (context.getContextKeyValue("previewScrollCount")) {
+        .number => |value| if (value >= 1 and value <= std.math.maxInt(u32)) @intFromFloat(value) else 1,
+        else => 1,
+    };
+}
+
 pub const PreviewSurface = struct {
     custom_editor_view_type: ?[]const u8 = null,
+    /// CustomEditorInput.copy retains the view type. The terminal reuses
+    /// a file input, so the provider resolves a new control on the copy.
+    resolve_copy: ?*const fn (?*anyopaque, editor_common.GroupIdentifier, *EditorInput, bool) anyerror!void = null,
     /// The webview's input delegate stays bound when a panel changes source.
     delegate: *anyopaque,
     body: *@import("../../../../base/browser/ui/viewBody.zig").ViewBody,
     listener: ui.Listener,
+    key_default: *const fn (*anyopaque, *const ui.KeyEvent) bool,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     cancel_images: *const fn (*anyopaque) void,
     context: *anyopaque,
@@ -820,6 +834,10 @@ pub const Tab = struct {
         const self: *Tab = @ptrCast(@alignCast(context));
         // The enclosing editor container owns sequential focus traversal.
         if (event.key == .tab or event.key == .backtab) return false;
+        if (self.markdown_preview) |surface| {
+            if (event.target != surface.body.element) return false;
+            return surface.key_default(surface.context, event);
+        }
         if (!self.hasNativeKeyFocus(event.target orelse return false)) return false;
         return self.applyEditorInput(event);
     }

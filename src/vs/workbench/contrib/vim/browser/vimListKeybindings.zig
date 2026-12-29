@@ -3,15 +3,15 @@
 // VS Code core has no h/j/k/l list bindings. VSCodeVim contributes these from
 // its package.json `contributes.keybindings` with
 // `when: "listFocus && !inputFocus"`. The terminal ships the same defaults,
-// always on and independent of the native Vim built-in.
+// including when neither modal extension is enabled. Helix replaces G with
+// its own ge chord while active.
 //
 // The extra view-focus disjunction keeps the bindings off lists that do not
 // register with IListService: `listFocus` is currently derived from side bar
 // focus, so without it an unregistered view (Extensions, Timeline) could move
 // a stale last-focused list. The anchored breadcrumb pickers register with
 // IListService like the Explorer tree, but they are not in the side bar, so
-// they name their own focus key. `/` is omitted because it maps to list type
-// navigation (`list.triggerTypeNavigation`), which is not ported.
+// they name their own focus key. Explorer owns / for list type navigation.
 //
 // The Explorer file operation keys (`a`, `r`, `d`) mirror the common
 // VSCodeVim Explorer mappings to VS Code core commands (`explorer.newFile`,
@@ -40,6 +40,8 @@ const when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
     &no_input_focus,
     &list_view_focus,
 }) };
+const vim_last = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &when, &.{ .Not = "helix.active" } }) };
+const helix_last = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &when, &.{ .Defined = "helix.active" } }) };
 const slash_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
     &when,
     &explorer_focus,
@@ -72,7 +74,8 @@ pub const rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "list.select", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyL) } },
     .{ .id = "list.toggleExpand", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyO) } },
     .{ .id = "list.focusFirst", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyG), @backingInt(key_codes.KeyCode.KeyG)) } },
-    .{ .id = "list.focusLast", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyG) } },
+    .{ .id = "list.focusLast", .weight = weight, .when = &helix_last, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyG), @backingInt(key_codes.KeyCode.KeyE)) } },
+    .{ .id = "list.focusLast", .weight = weight, .when = &vim_last, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyG) } },
     .{ .id = "list.focusPageDown", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
     .{ .id = "list.focusPageUp", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyU) } },
     .{ .id = "list.triggerTypeNavigation", .weight = weight, .when = &slash_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Slash) } },

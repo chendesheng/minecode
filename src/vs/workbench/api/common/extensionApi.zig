@@ -265,6 +265,10 @@ pub const KeybindingRule = struct {
 };
 
 pub const IKeybindingService = struct {
+    /// Fired after terminal key resolution. Prefixes can discard their
+    /// arguments even when the terminating key was unbound or overridden.
+    on_did_dispatch: ?*@import("../../../base/common/event.zig").Emitter(void) = null,
+    cancel_chord_fn: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
     register_fn: *const fn (context: *anyopaque, rule: KeybindingRule) anyerror!IDisposable,
 

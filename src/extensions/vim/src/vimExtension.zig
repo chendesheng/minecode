@@ -3,6 +3,7 @@
 // This is the only layer that knows both the Vim engine and the built-in
 // extension API. The workbench core never imports it; the product composition
 // root registers the descriptor.
+const preview = @import("../../modal/src/preview.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const extension_api = @import("../../../vs/workbench/api/common/extensionApi.zig");
@@ -17,6 +18,7 @@ const VimExtensionState = struct {
     allocator: Allocator,
     context: IExtensionContext,
     status: ?extension_api.IStatusEntry = null,
+    preview_commands: ?preview.Preview = null,
     pending: ?extension_api.IStatusEntry = null,
     prompt_engine: ?*VimEngine = null,
     engines: std.AutoHashMap(*const anyopaque, *VimEngine),
@@ -37,6 +39,7 @@ const VimExtensionState = struct {
     fn deinit(self: *VimExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.preview_commands) |*controller| controller.deinit();
             if (self.mode_key) |key| {
                 key.reset();
                 key.dispose();
@@ -204,6 +207,8 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     });
     state.status = status;
     api.disposables.add(status.disposable());
+    state.preview_commands = preview.Preview.init(.vim, api, status);
+    try state.preview_commands.?.register(.vim, api);
     const pending = try api.window.createStatusEntry("vim.pending", "Vim Pending Keys", .{ .priority = 49 });
     state.pending = pending;
     api.disposables.add(pending.disposable());
@@ -225,7 +230,9 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
 }
 
 fn activeEditorChanged(context: *anyopaque, _: ?ITextEditor) void {
-    stateFrom(context).updateStatus();
+    const state = stateFrom(context);
+    if (state.preview_commands) |*controller| controller.cancel();
+    state.updateStatus();
 }
 
 fn deactivate(context: *anyopaque) void {
@@ -236,6 +243,7 @@ fn deactivate(context: *anyopaque) void {
 
 fn resetInteraction(context: *anyopaque) void {
     const state = stateFrom(context);
+    if (state.preview_commands) |*controller| controller.cancel();
     const editor = state.context.editors.activeTextEditor() orelse return;
     const engine = state.engineFor(editor) catch return;
     engine.resetInteractionState();
@@ -275,6 +283,12 @@ fn handleKeyCommand(context: *anyopaque, argument: extension_api.CommandArgument
 
 fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) anyerror!bool {
     const state = stateFrom(context);
+    if (state.preview_commands) |*controller| {
+        if (controller.editing) {
+            try controller.handleKey(event);
+            return true;
+        }
+    }
     const editor = state.context.editors.activeTextEditor() orelse return false;
     const engine = try state.engineFor(editor);
     const consumed = engine.handleKey(event) catch |err| {

@@ -34,6 +34,7 @@ const helixSelection = @import("./helixSelection.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
+const keymap = @import("../../modal/common/keymap.zig");
 const CommandLine = @import("../../modal/common/commandLine.zig").CommandLine;
 const modal_host = @import("../../modal/common/modalHost.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
@@ -807,6 +808,33 @@ const PendingEdit = struct {
 };
 
 const EditOutcome = enum { cursor_start, cursor_end, inserted_range };
+
+// The extension derives preview chords from the same prefix maps used by
+// text mode. Commands requiring a document or cursor stay in the engine.
+const Prefix = enum { space, g };
+pub const workbench_keys = [_]struct { Prefix, u21, Command }{
+    .{ .space, 'f', .file_picker },
+    .{ .space, 'F', .file_picker_in_current_directory },
+    .{ .space, 'E', .file_explorer_in_current_buffer_directory },
+    .{ .space, 'j', .jumplist_picker },
+    .{ .space, 'g', .changed_file_picker },
+    .{ .space, '\'', .last_picker },
+    .{ .space, 'b', .buffer_picker },
+    .{ .space, 'e', .file_explorer },
+    .{ .space, 'S', .workspace_symbol_picker },
+    .{ .space, '/', .global_search },
+    .{ .space, 'D', .workspace_diagnostics_picker },
+    .{ .space, '?', .command_palette },
+    .{ .g, 'a', .goto_last_accessed_file },
+    .{ .g, 'm', .goto_last_modified_file },
+};
+
+fn workbenchKey(prefix: Prefix, char: u21) ?Command {
+    for (workbench_keys) |entry| {
+        if (entry[0] == prefix and entry[1] == char) return entry[2];
+    }
+    return null;
+}
 
 pub const HelixEngine = struct {
     allocator: Allocator,
@@ -2280,17 +2308,41 @@ pub const HelixEngine = struct {
         self.ensureCursorInView();
     }
 
+    /// Picker history belongs to the extension registers, across text editors
+    /// and previews. Only document pickers need a text control.
+    pub fn runWorkbench(registers: *Registers, window: IWindowService, commands: ICommandService, command: Command, repeat: bool) !?[]const u8 {
+        switch (command) {
+            .file_picker, .file_explorer, .symbol_picker, .workspace_symbol_picker, .command_palette, .workspace_diagnostics_picker, .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker => registers.last_picker = command,
+            else => {},
+        }
+        switch (command) {
+            .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file => {
+                const run = window.modal_action_fn orelse return "Helix: command unavailable";
+                const action = std.meta.stringToEnum(modal_host.WindowAction, @tagName(command)) orelse unreachable;
+                return run(window.context, action, repeat);
+            },
+            .global_search => _ = try commands.execute("workbench.action.findInFiles"),
+            .workspace_diagnostics_picker => _ = try commands.execute("workbench.actions.view.problems"),
+            .symbol_picker => _ = try commands.execute("workbench.action.gotoSymbol"),
+            .workspace_symbol_picker => _ = try commands.execute("workbench.action.showAllSymbols"),
+            .file_picker => _ = try commands.execute("workbench.action.quickOpen"),
+            .file_explorer => _ = try commands.execute("workbench.view.explorer"),
+            .command_palette => _ = try commands.execute("workbench.action.showCommands"),
+            else => return "Helix: command unavailable",
+        }
+        return null;
+    }
+
     fn dispatchCommand(self: *HelixEngine, requested: Command) !void {
         const command = if (requested == .last_picker)
             self.registers.last_picker orelse return self.structureMessage("Helix: no last picker")
         else
             requested;
         switch (command) {
-            .file_picker, .file_explorer, .symbol_picker, .workspace_symbol_picker, .command_palette, .workspace_diagnostics_picker, .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker => self.registers.last_picker = command,
-            else => {},
-        }
-        switch (command) {
             .last_picker => unreachable,
+            .global_search, .file_picker, .file_explorer, .symbol_picker, .workspace_symbol_picker, .command_palette, .workspace_diagnostics_picker, .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file => {
+                if (try runWorkbench(self.registers, self.window, self.commands, command, requested == .last_picker)) |message| self.structureMessage(message);
+            },
             .shell_pipe, .shell_pipe_to, .shell_insert_output, .shell_append_output, .shell_keep_pipe => {
                 try self.beginPrompt(.command_line);
                 self.shell_prompt = command;
@@ -2299,11 +2351,6 @@ pub const HelixEngine = struct {
             .extend_to_word => {
                 const run = self.window.extend_word_hints_fn orelse return self.structureMessage("Helix: word hints unavailable");
                 try run(self.window.context);
-            },
-            .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file, .transpose_view => {
-                const run = self.window.modal_action_fn orelse return self.structureMessage("Helix: command unavailable");
-                const action = std.meta.stringToEnum(modal_host.WindowAction, @tagName(command)) orelse unreachable;
-                if (try run(self.window.context, action, requested == .last_picker)) |message| self.structureMessage(message);
             },
             .no_op => {},
             .@"suspend" => _ = try self.commands.execute("workbench.action.suspend"),
@@ -2343,7 +2390,6 @@ pub const HelixEngine = struct {
             .goto_prev_entry => try self.structural(.{ .action = .prev, .kind = .entry, .extend = self.extendMode(), .count = self.takeCount() }),
             .expand_selection => try self.structural(.{ .action = .expand }),
             .shrink_selection => try self.structural(.{ .action = .shrink }),
-            .workspace_diagnostics_picker => _ = try self.commands.execute("workbench.actions.view.problems"),
             .goto_first_diag, .goto_last_diag => try self.diagnosticBoundary(command == .goto_last_diag),
             .goto_first_change, .goto_last_change, .goto_next_change, .goto_prev_change => try self.gotoChange(command, self.takeCount()),
             .make_search_word_bounded => try self.boundSearch(),
@@ -2351,37 +2397,23 @@ pub const HelixEngine = struct {
                 self.cancelRegisterCopy();
                 self.register_copy = .source;
             },
-            .swap_view_left => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupLeft"),
-            .swap_view_right => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupRight"),
-            .swap_view_up => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupUp"),
-            .swap_view_down => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupDown"),
+            inline .jump_view_left, .jump_view_down, .jump_view_up, .jump_view_right, .hsplit, .vsplit, .rotate_view, .swap_view_left, .swap_view_right, .swap_view_up, .swap_view_down, .wonly, .transpose_view => |action| {
+                const mapped = @field(keymap.WindowAction, @tagName(action));
+                try mapped.execute(self.window, self.commands);
+            },
             .rotate_view_reverse => _ = try self.commands.execute("workbench.action.focusPreviousGroup"),
-            .wonly => _ = try self.commands.execute("workbench.action.joinAllGroups"),
             .hsplit_new, .vsplit_new, .goto_file_hsplit, .goto_file_vsplit => try self.openSplit(command),
             .hover => _ = try self.commands.execute("editor.action.showHover"),
             .completion => _ = try self.commands.execute("editor.action.triggerSuggest"),
             .signature_help => _ = try self.commands.execute("editor.action.triggerParameterHints"),
             .rename_symbol => _ = try self.commands.execute("editor.action.rename"),
             .code_action => _ = try self.commands.execute("editor.action.codeAction"),
-            .symbol_picker => _ = try self.commands.execute("workbench.action.gotoSymbol"),
-            .workspace_symbol_picker => _ = try self.commands.execute("workbench.action.showAllSymbols"),
-            .global_search => _ = try self.commands.execute("workbench.action.findInFiles"),
-            .file_picker => _ = try self.commands.execute("workbench.action.quickOpen"),
-            .file_explorer => _ = try self.commands.execute("workbench.view.explorer"),
-            .command_palette => _ = try self.commands.execute("workbench.action.showCommands"),
             .goto_next_buffer => try self.window.switchTab(@intCast(self.takeCount())),
             .goto_previous_buffer => try self.window.switchTab(-@as(isize, @intCast(self.takeCount()))),
             .goto_file => try self.gotoFileUnderCursor(),
             .jump_forward => try self.jumpHistory(true, self.takeCount()),
             .jump_backward => try self.jumpHistory(false, self.takeCount()),
             .save_selection => self.recordJump(),
-            .jump_view_left => _ = try self.commands.execute("workbench.action.navigateLeft"),
-            .jump_view_right => _ = try self.commands.execute("workbench.action.navigateRight"),
-            .jump_view_up => _ = try self.commands.execute("workbench.action.navigateUp"),
-            .jump_view_down => _ = try self.commands.execute("workbench.action.navigateDown"),
-            .hsplit => _ = try self.commands.execute("workbench.action.splitEditorDown"),
-            .vsplit => _ = try self.commands.execute("workbench.action.splitEditorRight"),
-            .rotate_view => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
             .wclose => try self.closeActiveGroup(),
             .insert_tab => try self.insertTab(),
             .commit_undo_checkpoint => try self.commitUndoCheckpoint(),
@@ -2671,7 +2703,7 @@ pub const HelixEngine = struct {
 
     fn handleCtrl(self: *HelixEngine, char: u21) !bool {
         switch (char) {
-            'w' => {
+            keymap.control.window => {
                 self.minor_select = self.extendMode();
                 self.mode = .window_mode;
             },
@@ -2683,14 +2715,14 @@ pub const HelixEngine = struct {
             's' => try self.dispatchCommand(.save_selection),
             'c' => try self.dispatchCommand(.toggle_comments),
             'r' => try self.dispatchCommand(.redo),
-            'o' => try self.dispatchCommand(.jump_backward),
-            'i' => try self.dispatchCommand(.jump_forward),
+            keymap.control.backward => try self.dispatchCommand(.jump_backward),
+            keymap.control.forward => try self.dispatchCommand(.jump_forward),
             'a' => try self.dispatchCommand(.increment),
             'x' => try self.dispatchCommand(.decrement),
-            'd' => try self.dispatchCommand(.page_cursor_half_down),
-            'u' => try self.dispatchCommand(.page_cursor_half_up),
-            'f' => try self.dispatchCommand(.page_down),
-            'b' => try self.dispatchCommand(.page_up),
+            keymap.control.half_down => try self.dispatchCommand(.page_cursor_half_down),
+            keymap.control.half_up => try self.dispatchCommand(.page_cursor_half_up),
+            keymap.control.page_down => try self.dispatchCommand(.page_down),
+            keymap.control.page_up => try self.dispatchCommand(.page_up),
             else => {},
         }
         return true;
@@ -5279,16 +5311,6 @@ pub const HelixEngine = struct {
         }
     }
 
-    /// Closes the active buffer/tab (`:bd`, `:bc`, `:bclose`) and records that
-    /// this engine's editor is gone. The workbench runs the close
-    /// synchronously and frees the tab's editor before returning, so `editor`
-    /// must not be used again for this key.
-    fn closeActiveEditor(self: *HelixEngine) !void {
-        if (try self.commands.execute("workbench.action.closeActiveEditor")) {
-            self.editor_closed = true;
-        }
-    }
-
     /// Closes the active view/split, matching Helix's `:q`/`:wq`/`:x`. The
     /// host closes every editor in the active group and exits when that closes
     /// the last file.
@@ -5297,22 +5319,19 @@ pub const HelixEngine = struct {
         self.editor_closed = true;
     }
 
-    /// The `:q!` force-close path. The host also exits when that closes the
-    /// last file.
-    fn forceCloseActiveGroup(self: *HelixEngine) !void {
-        try self.window.forceCloseActiveGroup();
-        self.editor_closed = true;
-    }
-
     fn executeCommandLine(self: *HelixEngine) !void {
         const command = std.mem.trim(u8, self.command_line.input.getValue(), " \t");
         if (command.len == 0) return;
+        switch (try CommandLine.executeWorkbench(command, .helix, self.window, self.commands)) {
+            .closed => {
+                self.editor_closed = true;
+                return;
+            },
+            .handled => return,
+            .unhandled => {},
+        }
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
-        } else if (std.mem.eql(u8, command, "q")) {
-            try self.closeActiveGroup();
-        } else if (std.mem.eql(u8, command, "q!")) {
-            try self.forceCloseActiveGroup();
         } else if (std.mem.eql(u8, command, "wq") or std.mem.eql(u8, command, "x")) {
             _ = try self.commands.execute("workbench.action.files.save");
             try self.closeActiveGroup();
@@ -5320,16 +5339,6 @@ pub const HelixEngine = struct {
             _ = try self.commands.execute("workbench.action.files.revert");
         } else if (std.mem.eql(u8, command, "format")) {
             _ = try self.commands.execute("editor.action.formatDocument");
-        } else if (std.mem.eql(u8, command, "bn")) {
-            try self.window.switchTab(1);
-        } else if (std.mem.eql(u8, command, "bp")) {
-            try self.window.switchTab(-1);
-        } else if (std.mem.eql(u8, command, "bd") or std.mem.eql(u8, command, "bc") or std.mem.eql(u8, command, "bclose")) {
-            try self.closeActiveEditor();
-        } else if (std.mem.eql(u8, command, "sp")) {
-            try self.dispatchCommand(.hsplit);
-        } else if (std.mem.eql(u8, command, "vsp")) {
-            try self.dispatchCommand(.vsplit);
         } else if (std.mem.eql(u8, command, "noh")) {
             self.last_search.clearRetainingCapacity();
         } else if (std.mem.eql(u8, command, "$")) {
@@ -5344,8 +5353,6 @@ pub const HelixEngine = struct {
             self.search_is_regex = true;
         } else if (std.mem.eql(u8, command, "set noregex")) {
             self.search_is_regex = false;
-        } else if (std.mem.startsWith(u8, command, "e ")) {
-            try self.window.openPath(std.mem.trim(u8, command[2..], " "));
         } else if (std.fmt.parseInt(usize, command, 10)) |line| {
             try self.gotoPosition(self.firstNonBlank(@min(line, self.editor.model.getLineCount())), self.extendMode());
         } else |_| {
@@ -5453,9 +5460,13 @@ pub const HelixEngine = struct {
 
     fn handleGotoChar(self: *HelixEngine, char: u21) !void {
         const extend = self.extendMode();
-        switch (char) {
+        if (keymap.tabDirection(.helix, char)) |direction| {
+            try self.dispatchCommand(if (direction == 1) .goto_next_buffer else .goto_previous_buffer);
+        } else if (workbenchKey(.g, char)) |command| {
+            try self.dispatchCommand(command);
+        } else switch (char) {
             'g' => try self.dispatchCommand(if (extend) .extend_to_file_start else .goto_file_start),
-            'e' => try self.dispatchCommand(if (extend) .extend_to_last_line else .goto_last_line),
+            keymap.helix_end => try self.dispatchCommand(if (extend) .extend_to_last_line else .goto_last_line),
             'h' => try self.dispatchCommand(.goto_line_start),
             'l' => try self.dispatchCommand(.goto_line_end),
             's' => try self.dispatchCommand(.goto_first_nonwhitespace),
@@ -5470,15 +5481,11 @@ pub const HelixEngine = struct {
             'r' => try self.dispatchCommand(.goto_reference),
             'i' => try self.dispatchCommand(.goto_implementation),
             'f' => try self.dispatchCommand(.goto_file),
-            'n' => try self.dispatchCommand(.goto_next_buffer),
-            'p' => try self.dispatchCommand(.goto_previous_buffer),
             'v' => {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
             '.' => try self.dispatchCommand(.goto_last_modification),
             'w' => try self.dispatchCommand(if (extend) .extend_to_word else .goto_word),
-            'a' => try self.dispatchCommand(.goto_last_accessed_file),
-            'm' => try self.dispatchCommand(.goto_last_modified_file),
             '|' => try self.dispatchCommand(if (extend) .extend_to_column else .goto_column),
             else => {},
         }
@@ -5883,24 +5890,12 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                switch (char) {
-                    't' => try self.dispatchCommand(.transpose_view),
-                    'w', 'W' => try self.dispatchCommand(.rotate_view),
-                    'v' => try self.dispatchCommand(.vsplit),
-                    's' => try self.dispatchCommand(.hsplit),
-                    'h' => try self.dispatchCommand(.jump_view_left),
-                    'l' => try self.dispatchCommand(.jump_view_right),
-                    'j' => try self.dispatchCommand(.jump_view_down),
-                    'k' => try self.dispatchCommand(.jump_view_up),
-                    'q', 'c' => try self.dispatchCommand(.wclose),
-                    'o' => try self.dispatchCommand(.wonly),
-                    'H' => try self.dispatchCommand(.swap_view_left),
-                    'L' => try self.dispatchCommand(.swap_view_right),
-                    'K' => try self.dispatchCommand(.swap_view_up),
-                    'J' => try self.dispatchCommand(.swap_view_down),
+                if (keymap.windowAction(.helix, char)) |action| {
+                    try action.execute(self.window, self.commands);
+                    if (action == .wclose) self.editor_closed = true;
+                } else switch (char) {
                     'f' => try self.dispatchCommand(.goto_file_hsplit),
                     'F' => try self.dispatchCommand(.goto_file_vsplit),
-                    '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
                     else => self.window.setMessage("Helix: window command unavailable"),
                 }
                 self.finishMinor();
@@ -5920,27 +5915,17 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                switch (char) {
-                    'f' => try self.dispatchCommand(.file_picker),
-                    'F' => try self.dispatchCommand(.file_picker_in_current_directory),
-                    'E' => try self.dispatchCommand(.file_explorer_in_current_buffer_directory),
-                    'j' => try self.dispatchCommand(.jumplist_picker),
-                    'g' => try self.dispatchCommand(.changed_file_picker),
-                    '\'' => try self.dispatchCommand(.last_picker),
-                    'b' => try self.dispatchCommand(.buffer_picker),
-                    'e' => try self.dispatchCommand(.file_explorer),
+                if (workbenchKey(.space, char)) |command| {
+                    try self.dispatchCommand(command);
+                } else switch (char) {
                     's' => try self.dispatchCommand(.symbol_picker),
-                    'S' => try self.dispatchCommand(.workspace_symbol_picker),
-                    '/' => try self.dispatchCommand(.global_search),
                     'd' => try self.dispatchCommand(.diagnostics_picker),
-                    'D' => try self.dispatchCommand(.workspace_diagnostics_picker),
                     'a' => try self.dispatchCommand(.code_action),
                     'r' => try self.dispatchCommand(.rename_symbol),
                     'k' => try self.dispatchCommand(.hover),
                     'h' => try self.dispatchCommand(.select_references_to_symbol_under_cursor),
                     'c' => try self.dispatchCommand(if (event.mods.alt) .toggle_line_comments else .toggle_comments),
                     'C' => try self.dispatchCommand(.toggle_block_comments),
-                    '?' => try self.dispatchCommand(.command_palette),
                     'w' => {
                         self.minor_select = self.extendMode();
                         self.mode = .window_mode;

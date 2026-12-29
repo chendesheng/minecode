@@ -199,7 +199,22 @@ pub const MarkdownPreviewManager = struct {
         };
     }
 
-    pub fn actionDescriptors(self: *MarkdownPreviewManager) [13]actions_mod.Action2 {
+    fn scrollAction(self: *MarkdownPreviewManager, comptime movement: terminal_markdown_preview.MarkdownPreview.Movement, title: []const u8) actions_mod.Action2 {
+        return .{
+            .command = .{ .id = "markdown.preview." ++ @tagName(movement), .title = title, .category = "Markdown" },
+            .context = self,
+            .run_fn = struct {
+                fn run(context: *anyopaque, accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+                    const manager: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
+                    const group = manager.part.activeView() orelse return;
+                    const preview = terminal_markdown_preview.fromTab(group.activeTab() orelse return) orelse return;
+                    preview.navigate(movement, try editor_pane.previewScrollCount(accessor));
+                }
+            }.run,
+        };
+    }
+
+    pub fn actionDescriptors(self: *MarkdownPreviewManager) [21]actions_mod.Action2 {
         const menu_ids = @import("../../../../vs/platform/actions/common/actions.zig").menu_ids;
         var source = self.action("markdown.showSource", "Show Source", commandShowMarkdownSource);
         source.command.icon = "file-code";
@@ -222,6 +237,14 @@ pub const MarkdownPreviewManager = struct {
             editor_actions[0],
             editor_actions[1],
             editor_actions[2],
+            self.scrollAction(.scrollUp, "Scroll Up"),
+            self.scrollAction(.scrollDown, "Scroll Down"),
+            self.scrollAction(.halfPageUp, "Scroll Half Page Up"),
+            self.scrollAction(.halfPageDown, "Scroll Half Page Down"),
+            self.scrollAction(.pageUp, "Page Up"),
+            self.scrollAction(.pageDown, "Page Down"),
+            self.scrollAction(.scrollToTop, "Scroll to Top"),
+            self.scrollAction(.scrollToBottom, "Scroll to Bottom"),
             self.action("markdown.preview.refresh", "Refresh Preview", commandRefreshMarkdownPreview),
             self.webviewAction("_markdown.copyImage", "Copy Image", "Markdown", &copy_image_menus, commandCopyImage),
             self.webviewAction("_markdown.openImage", "Open Image", "Markdown", &open_image_menus, commandOpenImage),
@@ -269,7 +292,7 @@ pub const MarkdownPreviewManager = struct {
         }, .{ .context = self, .resolve_custom_text_editor = resolveCustomTextEditor }, false);
     }
 
-    fn resolveCustomTextEditor(context: ?*anyopaque, group_id: @import("../../../../vs/workbench/common/editor.zig").GroupIdentifier, input: *EditorInput, preview: bool) !void {
+    pub fn resolveCustomTextEditor(context: ?*anyopaque, group_id: @import("../../../../vs/workbench/common/editor.zig").GroupIdentifier, input: *EditorInput, preview: bool) !void {
         const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context orelse return));
         const group = self.part.service.getGroup(group_id) orelse return;
         const pane = self.part.viewForGroup(group) orelse return;
@@ -403,7 +426,7 @@ pub const MarkdownPreviewManager = struct {
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);
             _ = try target.group.model.openEditor(&input.base, .{ .active = true, .pinned = true });
             errdefer _ = target.group.model.closeEditor(&input.base, .UNKNOWN, true) catch {};
-            try target.finishCopiedEditor(source, self.copy_host);
+            try target.finishCopiedEditor(source, self.copy_host, null);
         }
         try focusPane(target);
     }

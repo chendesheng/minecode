@@ -311,6 +311,12 @@ pub const BuiltinExtensionHost = struct {
         self.cursor_colors_value = null;
     }
 
+    fn activeControlIdentity(self: *BuiltinExtensionHost, editor: ?ITextEditor) ?*anyopaque {
+        if (editor) |value| return value.context;
+        const tab = self.services.editors.activeEditorPane() orelse return null;
+        return tab.interface().getControl();
+    }
+
     fn activeEditorInterface(self: *BuiltinExtensionHost) ?ITextEditor {
         const tab = self.services.editors.activeEditorPane() orelse return null;
         var editor = editorInterface(textControl(tab) orelse return null);
@@ -400,7 +406,9 @@ const ActiveEditorRegistration = struct {
     }
     fn notify(self: *ActiveEditorRegistration) void {
         const editor = self.host.activeEditorInterface();
-        const context = if (editor) |value| value.context else null;
+        // Non-text inputs also own modal prompts. Switching between two
+        // previews must notify the owner even though both lack a code editor.
+        const context = self.host.activeControlIdentity(editor);
         if (self.last_editor == context) return;
         self.last_editor = context;
         self.listener.callback(self.listener.context, editor);
@@ -414,7 +422,7 @@ fn onDidChangeActiveEditor(context: *anyopaque, listener: extension_api.EditorCh
     registration.* = .{
         .host = self,
         .listener = listener,
-        .last_editor = if (self.activeEditorInterface()) |editor| editor.context else null,
+        .last_editor = self.activeControlIdentity(self.activeEditorInterface()),
     };
     const service = self.services.editors;
     registration.active_id = try service.onDidActiveEditorChange().listen(registration, ActiveEditorRegistration.onActive);

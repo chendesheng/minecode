@@ -86,6 +86,20 @@ const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     } },
 };
 
-/// VSCodeVim-compatible list navigation defaults combined with the base rules.
-pub const global_keybinding_rules = tab_keybinding_rules ++ base_global_keybinding_rules ++
+// Preserve the original Markdown reading keys outside modal navigation.
+// Space must reach the resolver so it can begin a Helix picker/window chord.
+const markdown_body = Expr{ .Defined = "markdownPreviewFocus" };
+const markdown_default = Expr{ .And = @constCast(&[_]*const Expr{
+    &markdown_body, &.{ .Not = "helix.active" }, &.{ .Not = "vim.active" },
+}) };
+const markdown_reading_rules = [_]keybinding_registry.IKeybindingRule{
+    .{ .id = "markdown.preview.scrollDown", .weight = 200, .when = &markdown_default, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyJ) } },
+    .{ .id = "markdown.preview.scrollUp", .weight = 200, .when = &markdown_default, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyK) } },
+    .{ .id = "markdown.preview.halfPageDown", .weight = 200, .when = &markdown_default, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
+    .{ .id = "markdown.preview.halfPageUp", .weight = 200, .when = &markdown_default, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyU) } },
+    .{ .id = "editor.action.webvieweditor.showFind", .weight = 200, .when = &markdown_body, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Slash) } },
+    .{ .id = "markdown.preview.pageDown", .weight = 200, .when = &.{ .And = @constCast(&[_]*const Expr{ &markdown_body, &.{ .Not = "helix.active" } }) }, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Space) } },
+    .{ .id = "markdown.preview.pageUp", .weight = 200, .when = &markdown_body, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Space) } },
+};
+pub const global_keybinding_rules = tab_keybinding_rules ++ base_global_keybinding_rules ++ markdown_reading_rules ++
     @import("../contrib/vim/browser/vimListKeybindings.zig").rules;

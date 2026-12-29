@@ -21,6 +21,8 @@ const code_editor_service = @import("../../editor/browser/services/codeEditorSer
 const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
     editor_text_focus: contextkeys.IContextKey,
+    markdown_preview_focus: contextkeys.IContextKey,
+    image_preview_focus: contextkeys.IContextKey,
     text_input_focus: contextkeys.IContextKey,
     editor_tab_moves_focus: contextkeys.IContextKey,
     in_inline_edits_preview_editor: contextkeys.IContextKey,
@@ -88,6 +90,8 @@ const WindowContextKeys = struct {
             .quick_diff_decoration_count = try service.createKey("quickDiffDecorationCount", .{ .number = 0 }),
             .dirty_diff_visible = try service.createKey("dirtyDiffVisible", .{ .boolean = false }),
             .editor_lang_id = try service.createKey("editorLangId", .{ .string = "" }),
+            .markdown_preview_focus = try service.createKey("markdownPreviewFocus", .{ .boolean = false }),
+            .image_preview_focus = try service.createKey("imagePreviewFocus", .{ .boolean = false }),
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
@@ -301,6 +305,18 @@ pub const WorkbenchContextKeysHandler = struct {
     }
 
     fn updateEditor(self: *@This()) !void {
+        // The terminal substitutes a focusable body for each webview/viewer.
+        // Child inputs and toolbar buttons own their own keybindings.
+        const tab = if (self.group_keys.editors.activeEditorPane()) |pane|
+            @import("parts/editor/editorPane.zig").Tab.fromInterface(pane)
+        else
+            null;
+        const focused = if (self.document) |doc| doc.focusedElement() else null;
+        const markdown = if (tab) |t| t.markdown_preview else null;
+        const image = if (tab) |t| if (t.isImage()) t.registered_pane else null else null;
+        self.window_keys.markdown_preview_focus.set(.{ .boolean = focused != null and markdown != null and markdown.?.body.element == focused });
+        self.window_keys.image_preview_focus.set(.{ .boolean = focused != null and image != null and image.?.body.* == focused });
+
         // EditorAction2.run uses the focused code editor before the active one.
         const target = self.code_editors.getFocusedCodeEditor() orelse self.code_editors.getActiveCodeEditor();
         try self.bindEditor(Editor.fromInterface(target));

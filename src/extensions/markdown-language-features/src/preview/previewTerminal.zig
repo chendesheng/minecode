@@ -9,7 +9,9 @@
 //! The portable behavior is ported from
 //! `vscode/extensions/markdown-language-features/src/preview/preview.ts`,
 //! `preview-src/index.ts` and `preview-src/scroll-sync.ts`. The webview/DOM
-//! layer delegates pointer input on the mounted body. Virtual rows use
+//! layer delegates pointer input on the mounted body. Keybindings resolve
+//! before native scrolling. Both paths use the same preview scroll monitor.
+//! Virtual rows use
 //! cells relative to that body for selection, scrolling and links. The body
 //! scrolls through a retained `ui.ScrollView` (the terminal counterpart of the
 //! browser webview's native document scrollbar). The
@@ -372,7 +374,8 @@ pub const MarkdownPreview = struct {
                         })) return;
                     }
                 }
-                if (get(surface.context).handleKey(event, manager.clipboard) catch false) {
+                const preview = get(surface.context);
+                if (preview.selectionKey(event, manager.clipboard) catch false) {
                     event.preventDefault();
                     event.stopPropagation();
                 }
@@ -475,6 +478,9 @@ pub const MarkdownPreview = struct {
                 const preview = get(ctx);
                 if (preview.usesImagePath(path)) preview.refresh(false);
             }
+            fn keyDefault(ctx: *anyopaque, event: *const ui.KeyEvent) bool {
+                return get(ctx).handleKey(event);
+            }
             fn showFind(ctx: *anyopaque) void {
                 get(ctx).showFind();
             }
@@ -488,6 +494,7 @@ pub const MarkdownPreview = struct {
         return .{
             .delegate = delegate,
             .custom_editor_view_type = if (owner.file_input != null) Manager.custom_editor_view_type else null,
+            .resolve_copy = if (owner.file_input != null) Manager.resolveCustomTextEditor else null,
             .body = &self.body,
             .listener = .{
                 .context = owner,
@@ -498,6 +505,7 @@ pub const MarkdownPreview = struct {
                 .click = Surface.onMouse,
                 .wheel = Surface.onMouse,
             },
+            .key_default = Surface.keyDefault,
             .theme = Surface.theme,
             .cancel_images = Surface.cancel,
             .context = self,
@@ -1385,47 +1393,44 @@ pub const MarkdownPreview = struct {
     /// Native webviews scroll the focused document with navigation keys.
     /// Vim-style preview navigation (`j`/`k`, `Ctrl-D`/`Ctrl-U`, `/`) is a
     /// terminal product addition, always on like Vim list navigation.
-    fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: IClipboardService) !bool {
+    fn selectionKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: IClipboardService) !bool {
         if (self.document) |*document| {
             if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
         }
-        const character: ?u21 = switch (event.key) {
-            .char => |ch| ch,
-            .text => |text| if (text.len == 1) text[0] else null,
-            else => null,
-        };
-        if (event.mods.alt) return false;
-        if (event.mods.ctrl) {
-            const half_page = @max(self.height / 2, 1);
-            const target = if (character) |ch| switch (ch) {
-                'd' => self.scroll +| half_page,
-                'u' => self.scroll -| half_page,
-                else => return false,
-            } else return false;
-            self.setScroll(target, .preview);
-            return true;
-        }
-        const target = switch (event.key) {
-            .up => self.scroll -| 1,
-            .down => self.scroll + 1,
-            .page_up => self.scroll -| self.height,
-            .page_down => self.scroll + self.height,
-            .home => 0,
-            .end => self.maxScroll(),
-            .char, .text => if (character) |ch| switch (ch) {
-                'j' => self.scroll + 1,
-                'k' => self.scroll -| 1,
-                '/' => {
-                    self.showFind();
-                    return true;
-                },
-                ' ' => if (event.mods.shift) self.scroll -| self.height else self.scroll + self.height,
-                else => return false,
-            } else return false,
+        return false;
+    }
+
+    fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent) bool {
+        if (event.mods.alt or event.mods.ctrl) return false;
+        const movement: Movement = switch (event.key) {
+            .up => .scrollUp,
+            .down => .scrollDown,
+            .page_up => .pageUp,
+            .page_down => .pageDown,
+            .home => .scrollToTop,
+            .end => .scrollToBottom,
             else => return false,
         };
-        self.setScroll(target, .preview);
+        self.navigate(movement, 1);
         return true;
+    }
+
+    // The terminal webview exposes browser scroll operations to Action2.
+    pub const Movement = enum { scrollUp, scrollDown, halfPageUp, halfPageDown, pageUp, pageDown, scrollToTop, scrollToBottom };
+
+    pub fn navigate(self: *MarkdownPreview, movement: Movement, count: usize) void {
+        const half_page = @max(self.height / 2, 1) *| count;
+        const page = self.height *| count;
+        self.setScroll(switch (movement) {
+            .scrollUp => self.scroll -| count,
+            .scrollDown => self.scroll +| count,
+            .halfPageUp => self.scroll -| half_page,
+            .halfPageDown => self.scroll +| half_page,
+            .pageUp => self.scroll -| page,
+            .pageDown => self.scroll +| page,
+            .scrollToTop => 0,
+            .scrollToBottom => self.maxScroll(),
+        }, .preview);
     }
 
     fn clearMermaidZooms(self: *MarkdownPreview) void {

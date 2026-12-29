@@ -183,6 +183,13 @@ const BuiltinKeybindingRegistration = struct {
     }
 };
 
+fn cancelBuiltinChord(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.window_keybindings.current) |current| {
+        if (current.inChordMode()) current.service.leaveChordMode();
+    }
+}
+
 fn registerBuiltinKeybinding(context: *anyopaque, rule: extension_api.KeybindingRule) anyerror!extension_api.IDisposable {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.registerBuiltinKeybindingRule(rule);
@@ -618,6 +625,7 @@ pub const TerminalWorkbench = struct {
             .context_keys = &self.context_keys,
             .window_queue = &self.window_events,
             .on_did_update_keybindings = .init(allocator),
+            .on_did_dispatch = .init(allocator),
         };
         errdefer self.window_keybindings.deinit();
         try self.window_keybindings.registerKeyListeners();
@@ -1708,7 +1716,12 @@ pub const TerminalWorkbench = struct {
             .configuration = self.configuration_api,
             .group_actions = &self.group_actions,
             .clipboard = self.clipboard_api,
-            .keybindings = .{ .context = self, .register_fn = registerBuiltinKeybinding },
+            .keybindings = .{
+                .context = self,
+                .register_fn = registerBuiltinKeybinding,
+                .on_did_dispatch = &self.window_keybindings.on_did_dispatch,
+                .cancel_chord_fn = cancelBuiltinChord,
+            },
         };
     }
 

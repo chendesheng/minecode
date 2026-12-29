@@ -1809,3 +1809,298 @@ test "app: pager prefetch opens git diff directly without raw stdin tab and keep
     const plain_source = stdin.Input{ .keyboard = .stdin(), .buffer = &plain, .first = plain.len };
     try std.testing.expect((try pager.Prefetch.start(a, io, &plain_source, .stdin())) == null);
 }
+
+const preview_fixture = @import("../vs/workbench/test/browser/workbenchTestServices.zig");
+fn previewKeys(wb: *Workbench, keys: []const u8) !void {
+    for (keys) |ch| {
+        if (!TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } })) {
+            std.debug.print("unhandled preview key {c} in {s}\n", .{ ch, keys });
+            return error.UnhandledPreviewKey;
+        }
+    }
+}
+
+test "app: modal preview Markdown navigation, picker and command line" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "preview.md", comptime blk: {
+        var body: []const u8 = "";
+        for (0..40) |_| body = body ++ "# Heading\n\nParagraph.\n\n";
+        break :blk body;
+    });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 82, 18);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try wb.commands.execute("markdown.reopenAsPreview");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+    try previewKeys(wb, "10j3k");
+    try std.testing.expectEqual(7, preview.scroll);
+    try previewKeys(wb, "5");
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try previewKeys(wb, "j");
+    try std.testing.expectEqual(8, preview.scroll);
+    try previewKeys(wb, "ge");
+    const bottom = preview.scroll;
+    try std.testing.expect(bottom > preview.height);
+    try previewKeys(wb, "gg");
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'G' } });
+    try std.testing.expectEqual(0, preview.scroll);
+    try previewKeys(wb, " f");
+    try std.testing.expect(wb.isQuickAccessOpen());
+    try std.testing.expectEqual(0, preview.scroll);
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try previewKeys(wb, " '");
+    try std.testing.expect(wb.isQuickAccessOpen());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try previewKeys(wb, ":e test");
+    try std.testing.expectEqualStrings("e test", wb.statusbar.main_part.activeInput().?.getValue());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try std.testing.expect(wb.statusbar.main_part.activeInput() == null);
+    try previewKeys(wb, "j");
+    try std.testing.expectEqual(1, preview.scroll);
+    try previewKeys(wb, "g");
+    try std.testing.expect(wb.window_keybindings.inChordMode());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    try previewKeys(wb, "gg");
+    for ("dufb", [_]usize{ preview.height / 2, 0, preview.height, 0 }) |key, expected| {
+        try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = key }, .mods = .{ .ctrl = true } }));
+        try std.testing.expectEqual(expected, preview.scroll);
+    }
+    try previewKeys(wb, "g");
+    try wb.commands.execute("editor.action.webvieweditor.showFind");
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try previewKeys(wb, "8/");
+    try std.testing.expect(preview.findWidgetFocused());
+    for ("gej:") |ch| _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } });
+    try std.testing.expectEqualStrings("gej:", preview.find_widget.?.inputValue());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try std.testing.expect(!preview.findWidgetVisible());
+    try previewKeys(wb, "j");
+    try std.testing.expectEqual(1, preview.scroll);
+
+    const keymap = try preview_fixture.seedFile(allocator, io, &tmp, "keybindings.json",
+        \\[{"key":"j","command":"markdown.preview.scrollToBottom","when":"helix.active && markdownPreviewFocus"}]
+    );
+    defer allocator.free(keymap);
+    try wb.setKeybindingsPaths(&.{keymap});
+    try previewKeys(wb, "j");
+    try std.testing.expectEqual(bottom, preview.scroll);
+    try previewKeys(wb, "gg");
+    modal.helix.disable();
+    try previewKeys(wb, "j");
+    try std.testing.expectEqual(1, preview.scroll);
+    try modal.vim.enable();
+    try previewKeys(wb, "G");
+    try std.testing.expectEqual(bottom, preview.scroll);
+    try previewKeys(wb, "gg");
+    try std.testing.expectEqual(0, preview.scroll);
+    try wb.commands.execute("markdown.reopenAsSource");
+    try wb.commands.execute("markdown.showPreviewToSide");
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const side = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+    try previewKeys(wb, "G");
+    try std.testing.expect(side.scroll > 0);
+    try previewKeys(wb, ":bd");
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expect(wb.activeTab().?.markdown_preview == null);
+}
+
+test "app: modal preview image uses viewer scrolling and group commands" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedBinary(allocator, io, &tmp, "preview.png", &preview_fixture.test_png_1x1);
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 16, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try TestWindow.restoreContributions(wb);
+    terminal_workbench.setImageProtocol(wb, .unicode_placeholders);
+    terminal_workbench.setCellPixelSize(wb, 1, 1);
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.vim.enable();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const image = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(wb.activeTab().?).?;
+    const viewer = &image.editor.viewer;
+    try previewKeys(wb, "Gjl");
+    try std.testing.expectEqual(0, viewer.scroll_top);
+    try std.testing.expectEqual(0, viewer.scroll_left);
+    image.setScale(.{ .number = 20 });
+    const left = viewer.scroll_left;
+    try previewKeys(wb, "h");
+    try std.testing.expectEqual(left - 1, viewer.scroll_left);
+    try previewKeys(wb, "l");
+    try std.testing.expectEqual(left, viewer.scroll_left);
+    try previewKeys(wb, "gg");
+    try std.testing.expectEqual(0, viewer.scroll_top);
+    try previewKeys(wb, "5j3k");
+    try std.testing.expectEqual(2, viewer.scroll_top);
+    try previewKeys(wb, "99999999999999999999999j");
+    const limit = viewer.scroll_top;
+    try previewKeys(wb, "10h3l");
+    try std.testing.expectEqual(3, viewer.scroll_left);
+    try previewKeys(wb, "G");
+    const bottom = viewer.scroll_top;
+    try std.testing.expect(bottom > 1);
+    try std.testing.expectEqual(limit, bottom);
+    try previewKeys(wb, "0");
+    try std.testing.expect(viewer.scale == .fit);
+    image.setScale(.{ .number = 20 });
+    modal.vim.disable();
+    try modal.helix.enable();
+    try previewKeys(wb, "ggge");
+    try std.testing.expectEqual(bottom, viewer.scroll_top);
+    try previewKeys(wb, " f");
+    try std.testing.expect(wb.isQuickAccessOpen());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
+    try std.testing.expect(wb.window_keybindings.inChordMode());
+    _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+    try previewKeys(wb, ":");
+    try std.testing.expect(wb.statusbar.main_part.activeInput() != null);
+    modal.helix.disable();
+    try std.testing.expect(wb.statusbar.main_part.activeInput() == null);
+}
+
+test "app: modal preview split respects singleton Markdown panels" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try preview_fixture.seedFile(allocator, io, &tmp, "side.md", "# Side");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 120, 25);
+    defer window.deinit();
+    const wb = window.workbench;
+    const modal = try ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    try modal.helix.enable();
+    try wb.commands.execute("markdown.showPreviewToSide");
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const panel = wb.activeTab().?;
+    try std.testing.expect(panel.markdown_panel != null);
+    try previewKeys(wb, " wv");
+    try std.testing.expectEqual(3, wb.groupCount());
+    try std.testing.expect(wb.activeTab() == null);
+    try std.testing.expect(panel.markdown_panel != null);
+}
+
+fn previewWindowChord(wb: *Workbench, suffix: u21, ctrl: bool) !void {
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
+    try std.testing.expect(wb.window_keybindings.inChordMode());
+    try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = suffix }, .mods = .{ .ctrl = ctrl } }));
+    try std.testing.expect(!wb.window_keybindings.inChordMode());
+}
+
+fn expectPreviewBindings(wb: *Workbench, helix: bool) !void {
+    const service = try wb.window_keybindings.get();
+    const ctx = wb.context_keys.asContext();
+    const Binding = struct { []const []const u8, []const u8, []const u8 };
+    const windows = [_]Binding{
+        .{ &.{"ctrl+W"}, "H", "workbench.action.navigateLeft" },
+        .{ &.{"ctrl+W"}, "L", "workbench.action.navigateRight" },
+        .{ &.{"ctrl+W"}, "J", "workbench.action.navigateDown" },
+        .{ &.{"ctrl+W"}, "K", "workbench.action.navigateUp" },
+        .{ &.{"ctrl+W"}, "W", "workbench.action.navigateEditorGroups" },
+        .{ &.{"ctrl+W"}, "S", "workbench.action.splitEditorDown" },
+        .{ &.{"ctrl+W"}, "V", "workbench.action.splitEditorRight" },
+        .{ &.{"ctrl+W"}, "Q", if (helix) "helix.closeGroup" else "vim.closeGroup" },
+        .{ &.{"ctrl+W"}, "C", if (helix) "helix.closeGroup" else "vim.closeGroup" },
+        .{ &.{"G"}, if (helix) "N" else "T", if (helix) "helix.nextTab" else "vim.nextTab" },
+        .{ &.{"G"}, if (helix) "P" else "shift+T", if (helix) "helix.previousTab" else "vim.previousTab" },
+        .{ &.{}, "ctrl+O", "workbench.action.navigateBack" },
+        .{ &.{}, "ctrl+I", "workbench.action.navigateForward" },
+    };
+    const extras = [_]Binding{
+        .{ &.{"Space"}, "F", "helix.file_picker" },
+        .{ &.{"Space"}, "B", "helix.buffer_picker" },
+        .{ &.{"Space"}, "shift+F", "helix.file_picker_in_current_directory" },
+        .{ &.{"Space"}, "shift+E", "helix.file_explorer_in_current_buffer_directory" },
+        .{ &.{"Space"}, "E", "helix.file_explorer" },
+        .{ &.{"Space"}, "J", "helix.jumplist_picker" },
+        .{ &.{"Space"}, "G", "helix.changed_file_picker" },
+        .{ &.{"Space"}, "shift+S", "helix.workspace_symbol_picker" },
+        .{ &.{"Space"}, "shift+D", "helix.workspace_diagnostics_picker" },
+        .{ &.{"Space"}, "shift+/", "helix.command_palette" },
+        .{ &.{"Space"}, "/", "helix.global_search" },
+        .{ &.{"Space"}, "'", "helix.last_picker" },
+        .{ &.{"G"}, "A", "helix.goto_last_accessed_file" },
+        .{ &.{"G"}, "M", "helix.goto_last_modified_file" },
+        .{ &.{ "Space", "W" }, "T", "helix.transpose_view" },
+        .{ &.{ "Space", "W" }, "O", "workbench.action.joinAllGroups" },
+        .{ &.{"ctrl+W"}, "shift+H", "workbench.action.moveActiveEditorGroupLeft" },
+        .{ &.{"ctrl+W"}, "shift+J", "workbench.action.moveActiveEditorGroupDown" },
+        .{ &.{"ctrl+W"}, "shift+K", "workbench.action.moveActiveEditorGroupUp" },
+        .{ &.{"ctrl+W"}, "shift+L", "workbench.action.moveActiveEditorGroupRight" },
+        .{ &.{"ctrl+W"}, "=", "workbench.action.evenEditorWidths" },
+    };
+    for (windows) |binding| {
+        const result = service.service.resolver.resolve(ctx, binding[0], binding[1]);
+        try std.testing.expectEqualStrings(binding[2], result.commandId orelse "");
+    }
+    for (extras) |binding| {
+        const result = service.service.resolver.resolve(ctx, binding[0], binding[1]);
+        if (helix) try std.testing.expectEqualStrings(binding[2], result.commandId orelse "") else try std.testing.expect(!std.mem.eql(u8, binding[2], result.commandId orelse ""));
+    }
+}
+
+test "app: modal preview window chords split, focus, rotate and close both viewer types" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const md = try preview_fixture.seedFile(allocator, io, &tmp, "windows.md", "# Windows");
+    defer allocator.free(md);
+    const png = try preview_fixture.seedBinary(allocator, io, &tmp, "windows.png", &preview_fixture.test_png_1x1);
+    defer allocator.free(png);
+    for ([_]bool{ false, true }) |image| {
+        const window = try TestWindow.init(allocator, io, &.{if (image) png else md}, 128, 36);
+        defer window.deinit();
+        const wb = window.workbench;
+        try TestWindow.restoreContributions(wb);
+        if (!image) try wb.commands.execute("markdown.reopenAsPreview");
+        const modal = try ModalExtensions.activate(wb.builtin_host);
+        defer modal.deinit();
+        var out: Io.Writer.Allocating = .init(allocator);
+        defer out.deinit();
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        const original = wb.activeTab().?;
+        for ([_]bool{ false, true }) |helix| {
+            if (helix) try modal.helix.enable() else try modal.vim.enable();
+            defer if (helix) modal.helix.disable() else modal.vim.disable();
+            try expectPreviewBindings(wb, helix);
+            for ([_]bool{ false, true }) |vertical| {
+                try previewWindowChord(wb, if (vertical) 'v' else 's', helix);
+                try std.testing.expectEqual(2, wb.groupCount());
+                try terminal_workbench.renderFrame(wb, &out.writer);
+                const copy = wb.activeTab().?;
+                try std.testing.expect(copy != original);
+                try std.testing.expect(if (image) copy.isImage() else copy.markdown_preview != null);
+                try previewWindowChord(wb, if (vertical) 'h' else 'k', false);
+                try std.testing.expect(wb.activeTab() == original);
+                try previewWindowChord(wb, 'w', helix);
+                try std.testing.expect(wb.activeTab() == copy);
+                try previewWindowChord(wb, if (vertical) 'q' else 'c', false);
+                try std.testing.expectEqual(1, wb.groupCount());
+                try std.testing.expect(wb.activeTab() == original);
+            }
+        }
+    }
+}

@@ -536,6 +536,14 @@ pub const GroupActions = struct {
     /// keep independent view state.
     pub fn splitActiveInDirection(self: *GroupActions, direction: groups.GroupDirection) !void {
         const source = self.part.activeView() orelse return;
+        // editorCommands.ts splitEditor always adds and focuses the group.
+        // A singleton (including a dynamic Markdown panel) stays in its group.
+        if (source.activeTab()) |tab| {
+            if (tab.input.hasCapability(Capabilities.Singleton)) {
+                _ = try self.newEmptyGroup(direction);
+                return;
+            }
+        }
         try self.part.splitEditor(source, direction, self.transfer);
     }
 

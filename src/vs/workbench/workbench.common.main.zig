@@ -382,6 +382,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (statusbar_actions.navigation_actions) |action| try commands.registerAction(instantiation, action);
     for (terminal_actions.terminal_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.markdown) |action| try commands.registerEditorAction(instantiation, action);
+    for (media_actions.scroll_actions) |action| try commands.registerAction(instantiation, action);
     for (media_actions.zoom_actions) |action| try commands.registerAction(instantiation, action);
     for (media_actions.svg_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerEditorAction(instantiation, media_actions.open_in_text_action);

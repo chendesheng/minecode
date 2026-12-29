@@ -96,6 +96,7 @@ pub const WindowKeybindings = struct {
     target: ?*Editor = null,
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
+    on_did_dispatch: event_mod.Emitter(void),
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
         if (self.is_composing_key == null) {
@@ -110,6 +111,7 @@ pub const WindowKeybindings = struct {
         _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
         if (self.user_listener) |listener| listener.dispose();
         if (self.is_composing_key) |key| key.dispose();
+        self.on_did_dispatch.deinit();
         self.on_did_update_keybindings.deinit();
         self.clearResolvers();
     }
@@ -312,6 +314,7 @@ pub const WindowKeybindings = struct {
             }
         }
         const consumed = service.dispatch(event.*);
+        self.on_did_dispatch.fire({}) catch |err| self.report_failure(self.context, err);
         // Canceling a pending chord consumes the terminating key; it must not
         // fall through to editor defaults or modal extension keymaps.
         if (consumed or was_in_chord) event.preventDefault();

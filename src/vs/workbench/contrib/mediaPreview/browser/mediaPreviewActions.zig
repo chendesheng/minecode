@@ -117,6 +117,32 @@ fn onZoomLevelAccepted(context: *anyopaque, result: ?*const quick_input.Item) an
     }
 }
 
+fn scrollAction(comptime movement: @import("imagePreviewPane.zig").ImagePreviewPane.Movement, title: []const u8) actions.Action2 {
+    return .{
+        .command = .{ .id = "imagePreview." ++ @tagName(movement), .title = title, .category = category, .precondition = &active.ActiveImagePreviewContext },
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                const viewer = getImageViewer((try accessor.get(editor_service.editor_service_id)).*) orelse return;
+                _ = viewer.navigate(movement, try @import("../../../browser/parts/editor/editorPane.zig").previewScrollCount(accessor));
+            }
+        }.run,
+    };
+}
+
+pub const scroll_actions = [_]actions.Action2{
+    scrollAction(.scrollUp, "Scroll Up"),
+    scrollAction(.scrollDown, "Scroll Down"),
+    scrollAction(.scrollLeft, "Scroll Left"),
+    scrollAction(.scrollRight, "Scroll Right"),
+    scrollAction(.halfPageUp, "Scroll Half Page Up"),
+    scrollAction(.halfPageDown, "Scroll Half Page Down"),
+    scrollAction(.pageUp, "Page Up"),
+    scrollAction(.pageDown, "Page Down"),
+    scrollAction(.scrollToTop, "Scroll to Top"),
+    scrollAction(.scrollToBottom, "Scroll to Bottom"),
+};
+
 pub const zoom_actions = [_]actions.Action2{
     .{ .command = .{ .id = zoom_in_id, .title = zoom_in_title, .category = category, .precondition = &active.ActiveImagePreviewContext }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomIn },
     .{ .command = .{ .id = zoom_out_id, .title = zoom_out_title, .category = category, .precondition = &active.ActiveImagePreviewContext }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomOut },
