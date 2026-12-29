@@ -1,20 +1,23 @@
 // Port of `src/vs/workbench/browser/parts/statusbar/statusbarModel.ts`.
 //
-// The browser model stores DOM containers and persists hidden ids through the
-// storage service. The terminal model stores a `StatusbarItem` per entry and
-// keeps hidden ids in memory until a storage service is ported. Entry handles
-// give accessors stable identity across the priority sort, matching the browser
-// model's object identity (multiple entries may share an id).
+// The terminal model stores a `StatusbarItem` per entry. Entry handles give
+// accessors stable identity across the priority sort (ids can be shared).
+// Bind profile storage once the model has a stable address for its listener.
+// The shared profile storage client delivers changes from other windows.
 //
 // Terminal adaptation: `findEntry` takes an id instead of a DOM container, and
 // focus is model state set by the terminal part rather than DOM activeElement.
 // Focus navigation skips hidden and empty-text entries, which is the effective
 // browser behaviour when the label container is display:none.
+// The part renders synchronously on visibility events, so update the edge
+// padding flags before firing instead of changing DOM classes afterward.
 
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const StatusbarAlignment = statusbar.StatusbarAlignment;
@@ -55,9 +58,14 @@ pub const VisibilityChange = struct {
 };
 
 pub const StatusbarModel = struct {
+    const hidden_entries_key = "workbench.statusbar.hidden";
+    const HiddenEntries = std.StringArrayHashMapUnmanaged(void);
+
     allocator: Allocator,
     entries_list: std.ArrayList(Entry),
-    hidden: std.StringHashMap(void),
+    hidden: HiddenEntries = .empty,
+    storage: ?storage_mod.IStorageService = null,
+    storage_listener: ?SignalSubscription = null,
     on_did_change_entry_visibility: Emitter(VisibilityChange),
     next_handle: EntryHandle = 1,
     focused_handle: ?EntryHandle = null,
@@ -68,17 +76,83 @@ pub const StatusbarModel = struct {
         return .{
             .allocator = allocator,
             .entries_list = .empty,
-            .hidden = std.StringHashMap(void).init(allocator),
             .on_did_change_entry_visibility = Emitter(VisibilityChange).init(allocator),
         };
     }
 
     pub fn deinit(self: *StatusbarModel) void {
-        var ids = self.hidden.keyIterator();
-        while (ids.next()) |id| self.allocator.free(id.*);
-        self.hidden.deinit();
+        if (self.storage_listener) |listener| listener.dispose();
+        self.freeHidden(&self.hidden);
         self.on_did_change_entry_visibility.deinit();
         self.entries_list.deinit(self.allocator);
+    }
+
+    pub fn bindStorage(self: *StatusbarModel, storage: storage_mod.IStorageService) !void {
+        std.debug.assert(self.storage == null and self.entries_list.items.len == 0);
+        self.storage = storage;
+        const restored = try self.restoreState();
+        self.freeHidden(&self.hidden);
+        self.hidden = restored;
+        if (storage.on_did_change_value) |changes| {
+            self.storage_listener = try changes.listenDisposable(self, onDidStorageValueChange);
+        }
+    }
+
+    fn addHidden(self: *StatusbarModel, hidden: *HiddenEntries, id: []const u8) !bool {
+        if (hidden.contains(id)) return false;
+        const owned = try self.allocator.dupe(u8, id);
+        errdefer self.allocator.free(owned);
+        try hidden.put(self.allocator, owned, {});
+        return true;
+    }
+
+    fn freeHidden(self: *StatusbarModel, hidden: *HiddenEntries) void {
+        for (hidden.keys()) |id| self.allocator.free(id);
+        hidden.deinit(self.allocator);
+    }
+
+    fn restoreState(self: *StatusbarModel) !HiddenEntries {
+        const raw = self.storage.?.get(hidden_entries_key, .profile, null) orelse return .empty;
+        const ids = std.json.parseFromSlice([]const []const u8, self.allocator, raw, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return .empty,
+        };
+        defer ids.deinit();
+        var hidden: HiddenEntries = .empty;
+        errdefer self.freeHidden(&hidden);
+        for (ids.value) |id| _ = try self.addHidden(&hidden, id);
+        return hidden;
+    }
+
+    fn onDidStorageValueChange(event: storage_mod.IStorageValueChangeEvent, self: *StatusbarModel) !void {
+        if (event.scope != .profile or !std.mem.eql(u8, event.key, hidden_entries_key)) return;
+        var previous = self.hidden;
+        self.hidden = try self.restoreState();
+        defer self.freeHidden(&previous);
+
+        var changed: std.StringHashMapUnmanaged(void) = .empty;
+        defer changed.deinit(self.allocator);
+        for (previous.keys()) |id| {
+            if (!self.hidden.contains(id)) try changed.put(self.allocator, id, {});
+        }
+        for (self.hidden.keys()) |id| {
+            if (!previous.contains(id)) try changed.put(self.allocator, id, {});
+        }
+        if (changed.count() == 0) return;
+        for (self.entries()) |entry| {
+            if (changed.remove(entry.id)) self.updateVisibility(entry.id, true);
+        }
+    }
+
+    fn saveState(self: *StatusbarModel) !void {
+        const storage = self.storage orelse return;
+        if (self.hidden.count() == 0) {
+            storage.remove(hidden_entries_key, .profile);
+            return;
+        }
+        const raw = try std.json.Stringify.valueAlloc(self.allocator, self.hidden.keys(), .{});
+        defer self.allocator.free(raw);
+        try storage.store(hidden_entries_key, .{ .string = raw }, .profile, .user);
     }
 
     /// Entries in display order.
@@ -161,26 +235,17 @@ pub const StatusbarModel = struct {
     }
 
     pub fn hide(self: *StatusbarModel, id: []const u8) void {
-        if (self.hidden.contains(id)) return;
-        const owned_id = self.allocator.dupe(u8, id) catch return;
-        self.hidden.put(owned_id, {}) catch {
-            self.allocator.free(owned_id);
-            return;
-        };
-        if (self.focused_handle) |handle| {
-            if (self.findByHandle(handle)) |entry| {
-                if (std.mem.eql(u8, entry.id, id)) self.focused_handle = null;
-            }
-        }
-        self.markFirstLastVisibleEntry();
+        const added = self.addHidden(&self.hidden, id) catch return;
+        if (!added) return;
         self.updateVisibility(id, true);
+        self.saveState() catch {};
     }
 
     pub fn show(self: *StatusbarModel, id: []const u8) void {
-        const removed = self.hidden.fetchRemove(id) orelse return;
+        const removed = self.hidden.fetchOrderedRemove(id) orelse return;
         defer self.allocator.free(removed.key);
-        self.markFirstLastVisibleEntry();
         self.updateVisibility(id, true);
+        self.saveState() catch {};
     }
 
     pub fn findEntry(self: *const StatusbarModel, id: []const u8) ?*const Entry {
@@ -317,9 +382,13 @@ pub const StatusbarModel = struct {
     }
 
     fn updateVisibility(self: *StatusbarModel, id: []const u8, trigger: bool) void {
+        self.markFirstLastVisibleEntry();
+        if (!trigger) return;
         const visible = !self.isHidden(id);
-        if (trigger) {
-            self.on_did_change_entry_visibility.fire(.{ .id = id, .visible = visible }) catch {};
+        for (self.entries()) |entry| {
+            if (!std.mem.eql(u8, entry.id, id)) continue;
+            if (!visible and self.focused_handle == entry.handle) self.focused_handle = null;
+            self.on_did_change_entry_visibility.fire(.{ .id = entry.id, .visible = visible }) catch {};
         }
     }
 

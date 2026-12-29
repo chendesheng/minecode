@@ -1,9 +1,10 @@
 // Port of `src/vs/workbench/test/browser/parts/statusbar/statusbarModel.test.ts`.
 //
 // Adapted to the terminal model: entries carry a stable handle and a
-// StatusbarItem instead of DOM containers, and hidden state is in memory.
+// StatusbarItem instead of DOM containers.
 
 const std = @import("std");
+const StorageService = @import("../../../../../platform/storage/common/storage.zig").StorageService;
 const model_mod = @import("../../../../browser/parts/statusbar/statusbarModel.zig");
 const statusbar = @import("../../../../services/statusbar/browser/statusbar.zig");
 const StatusbarModel = model_mod.StatusbarModel;
@@ -43,6 +44,75 @@ fn addRelative(
 
 fn removeById(model: *StatusbarModel, id: []const u8) void {
     if (model.findHandle(id)) |handle| _ = model.remove(handle);
+}
+
+const hidden_key = "workbench.statusbar.hidden";
+
+test "StatusbarModel: saves hidden ids in insertion order and removes the key when all are visible" {
+    const allocator = std.testing.allocator;
+    const storage = try StorageService.init(allocator);
+    defer storage.deinit();
+    try storage.store(hidden_key, .{ .string = "[\"late\",\"late\"]" }, .profile, .machine);
+    var model = StatusbarModel.init(allocator);
+    defer model.deinit();
+    try model.bindStorage(storage.api);
+    try std.testing.expect(model.isHidden("late"));
+    _ = try addNumber(&model, "late", .left, 2, 1);
+    _ = try addNumber(&model, "a", .left, 1, 1);
+    try std.testing.expect(model.findEntry("a").?.first_visible);
+    model.hide("a");
+    model.hide("a");
+    try std.testing.expectEqualStrings("[\"late\",\"a\"]", storage.get(hidden_key, .profile, null).?);
+    const keys = try storage.keys(allocator, .profile, .user);
+    defer allocator.free(keys);
+    try std.testing.expectEqual(1, keys.len);
+    try std.testing.expectEqualStrings(hidden_key, keys[0]);
+    model.show("late");
+    try std.testing.expectEqualStrings("[\"a\"]", storage.get(hidden_key, .profile, null).?);
+    model.show("a");
+    try std.testing.expect(storage.get(hidden_key, .profile, null) == null);
+}
+
+test "StatusbarModel: profile changes update each matching entry and dispose with the model" {
+    const allocator = std.testing.allocator;
+    const storage = try StorageService.init(allocator);
+    defer storage.deinit();
+    try storage.store(hidden_key, .{ .string = "{" }, .profile, .user);
+    const listeners = storage.onDidChangeValue.listenerCount();
+    {
+        var model = StatusbarModel.init(allocator);
+        defer model.deinit();
+        try model.bindStorage(storage.api);
+        const Events = struct {
+            hidden: usize = 0,
+            shown: usize = 0,
+
+            fn record(event: model_mod.VisibilityChange, self: *@This()) !void {
+                if (event.visible) self.shown += 1 else self.hidden += 1;
+            }
+        };
+        var events: Events = .{};
+        try model.on_did_change_entry_visibility.event(&events, Events.record);
+        const first = try addNumber(&model, "a", .left, 3, 1);
+        _ = try addNumber(&model, "a", .left, 2, 1);
+        _ = try addNumber(&model, "b", .left, 1, 1);
+        model.setFocused(first);
+        try storage.store(hidden_key, .{ .string = "[\"a\"]" }, .workspace, .user);
+        try std.testing.expect(!model.isHidden("a"));
+        try storage.store(hidden_key, .{ .string = "[\"a\",\"absent\"]" }, .profile, .user);
+        try std.testing.expectEqual(2, events.hidden);
+        try std.testing.expect(model.focusedEntry() == null);
+        try std.testing.expect(model.findEntry("b").?.first_visible);
+        try storage.store(hidden_key, .{ .string = "[\"a\"]" }, .profile, .user);
+        try std.testing.expectEqual(2, events.hidden);
+        try std.testing.expectEqual(0, events.shown);
+        storage.remove(hidden_key, .profile);
+        try std.testing.expectEqual(2, events.shown);
+        try std.testing.expect(model.focusedEntry() == null);
+        model.hide("a");
+        try std.testing.expectEqual(4, events.hidden);
+    }
+    try std.testing.expectEqual(listeners, storage.onDidChangeValue.listenerCount());
 }
 
 test "StatusbarModel: basics" {

@@ -1069,6 +1069,13 @@ pub const StatusbarService = struct {
         return .{ .allocator = allocator, .main_part = part };
     }
 
+    pub fn initWithStorage(allocator: Allocator, storage: @import("../../../../platform/storage/common/storage.zig").IStorageService) !StatusbarService {
+        var service = try init(allocator);
+        errdefer service.deinit();
+        try service.main_part.model.bindStorage(storage);
+        return service;
+    }
+
     pub fn deinit(self: *StatusbarService) void {
         self.main_part.deinit();
         self.allocator.destroy(self.main_part);

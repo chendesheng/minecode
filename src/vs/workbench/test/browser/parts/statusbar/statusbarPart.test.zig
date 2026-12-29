@@ -423,6 +423,77 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(model.isHidden(id));
         }
 
+        test "Workbench: status bar item visibility persists across profile reopens" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "status.txt", "alpha");
+            defer allocator.free(path);
+            const profile = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/profile.vscdb", .{tmp.sub_path});
+            defer allocator.free(profile);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+
+            // Hide the language, reopen and show it, then reopen once more.
+            for ([_]bool{ true, false, true }, 0..) |visible, index| {
+                const window = try TestWindow.initWithOptions(allocator, io, &.{path}, 120, 12, .{ .profile_storage_path = profile }, null);
+                defer window.deinit();
+                const wb = window.workbench;
+                try renderFrame(wb, &out.writer);
+                const row = try rowText(wb.ui_window, 11);
+                defer allocator.free(row);
+                try std.testing.expectEqual(visible, wb.statusbar.isEntryVisible("status.editor.mode"));
+                try std.testing.expectEqual(visible, std.mem.indexOf(u8, row, "Plain Text") != null);
+                try std.testing.expect(std.mem.indexOf(u8, row, "UTF-8") != null);
+                if (index == 2) break;
+
+                try wb.statusbar.main_part.showContextMenu(null, wb.context_menu_api, .{ .x = 4, .y = 11, .opening_press = true }, .{ .layout_service = wb.layout_api, .configuration_service = wb.configuration_api });
+                try chooseContextMenuItem(wb, "Editor Language");
+                try std.testing.expectEqual(!visible, wb.statusbar.isEntryVisible("status.editor.mode"));
+                try wb.core.storage_api.flush(.shutdown);
+            }
+        }
+
+        test "Workbench: status bar syncs visibility between open windows sharing a profile" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "sync.txt", "alpha");
+            defer allocator.free(path);
+            const profile = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/profile.vscdb", .{tmp.sub_path});
+            defer allocator.free(profile);
+            const options: window_fixture.WorkbenchOptions = .{ .profile_storage_path = profile };
+            const a = try TestWindow.initWithOptions(allocator, io, &.{path}, 120, 12, options, null);
+            defer a.deinit();
+            const b = try TestWindow.initWithOptions(allocator, io, &.{path}, 120, 12, options, null);
+            defer b.deinit();
+            const now = @import("../../../../../base/common/timeCompat.zig").milliTimestamp;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            const id = "status.editor.mode";
+            for ([_]bool{ false, true }) |visible| {
+                const source = if (visible) b.workbench else a.workbench;
+                const other = if (visible) a.workbench else b.workbench;
+                try std.testing.expectEqual(!visible, other.statusbar.isEntryVisible(id));
+                try source.statusbar.main_part.showContextMenu(null, source.context_menu_api, .{ .x = 4, .y = 11, .opening_press = true }, .{ .layout_service = source.layout_api, .configuration_service = source.configuration_api });
+                try chooseContextMenuItem(source, "Editor Language");
+                try std.testing.expectEqual(visible, source.statusbar.isEntryVisible(id));
+                const deadline = now(io) + 5000;
+                while (other.statusbar.isEntryVisible(id) != visible and now(io) < deadline) {
+                    _ = source.window_events.dispatch(now(io));
+                    _ = other.window_events.dispatch(now(io));
+                    try std.Io.sleep(io, .fromMilliseconds(2), .awake);
+                }
+                try std.testing.expectEqual(visible, other.statusbar.isEntryVisible(id));
+                try renderFrame(other, &out.writer);
+                const row = try rowText(other.ui_window, 11);
+                defer allocator.free(row);
+                try std.testing.expectEqual(visible, std.mem.indexOf(u8, row, "Plain Text") != null);
+            }
+        }
+
         test "Workbench: status bar spans the window and shows editor state" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

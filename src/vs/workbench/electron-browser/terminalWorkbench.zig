@@ -1497,7 +1497,7 @@ pub const TerminalWorkbench = struct {
         self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
         self.layout.desktop_frame = options.embedded_desktop;
-        self.statusbar = try StatusbarService.init(self.allocator);
+        self.statusbar = try StatusbarService.initWithStorage(self.allocator, self.storage_service.api);
         self.statusbar.main_part.desktop_frame = options.embedded_desktop;
         errdefer self.statusbar.deinit();
         try self.statusbar.main_part.attachWindow(self.ui_window);
