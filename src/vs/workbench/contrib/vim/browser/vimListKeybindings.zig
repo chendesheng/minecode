@@ -17,9 +17,81 @@
 // VSCodeVim Explorer mappings to VS Code core commands (`explorer.newFile`,
 // `renameFile`, `deleteFile`) and use the upstream Explorer focus/resource
 // preconditions.
+const std = @import("std");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const lists = @import("../../../../platform/list/browser/listService.zig");
+
+/// Minecode's modal extensions share the workbench type-navigation override.
+/// During a switch the new extension activates before the old one disposes.
+pub const ModalListNavigation = struct {
+    allocator: std.mem.Allocator,
+    keys: contextkey.IContextKeyService,
+    settings: configuration.IConfigurationService,
+    listener: usize,
+    settings_listener: ?SignalSubscription = null,
+    mode: ?contextkey.IContextKey = null,
+
+    pub fn init(allocator: std.mem.Allocator, keys: contextkey.IContextKeyService, settings: configuration.IConfigurationService) !*ModalListNavigation {
+        const self = try allocator.create(ModalListNavigation);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .keys = keys,
+            .settings = settings,
+            .listener = try keys.listen(.{ .context = self, .callback = onContextChanged }),
+        };
+        errdefer keys.unlisten(self.listener);
+        if (settings.on_did_change_configuration) |changes| {
+            self.settings_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        }
+        errdefer if (self.settings_listener) |listener| listener.dispose();
+        try self.update();
+        return self;
+    }
+
+    pub fn deinit(self: *ModalListNavigation) void {
+        self.keys.unlisten(self.listener);
+        if (self.settings_listener) |listener| listener.dispose();
+        self.release();
+        self.allocator.destroy(self);
+    }
+
+    fn onContextChanged(event: contextkey.ContextKeyChangeEvent, context: *anyopaque) !void {
+        if (!event.affectsSome(&.{ "vim.active", "helix.active" })) return;
+        const self: *ModalListNavigation = @ptrCast(@alignCast(context));
+        try self.update();
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *ModalListNavigation) !void {
+        if (change.keys.len == 0 or configuration.affectsConfiguration(change, lists.type_navigation_mode_setting_key)) try self.update();
+    }
+
+    fn update(self: *ModalListNavigation) !void {
+        if (!self.keys.contextMatchesRules(&.{ .Defined = "vim.active" }) and
+            !self.keys.contextMatchesRules(&.{ .Defined = "helix.active" })) return self.release();
+
+        // An explicit "automatic" has the same value as the schema default.
+        const setting = self.settings.inspect(lists.type_navigation_mode_setting_key, .{});
+        if (setting.user != null or setting.workspace != null or setting.policy != null) return self.release();
+        if (self.mode != null) return;
+        const current = self.keys.getContextKeyValue(lists.list_type_navigation_mode_context_key);
+        if (current == .string and current.string.len != 0) return;
+        self.mode = try self.keys.createKey(lists.list_type_navigation_mode_context_key, .{ .string = "" });
+        self.mode.?.set(.{ .string = "trigger" });
+    }
+
+    fn release(self: *ModalListNavigation) void {
+        const mode = self.mode orelse return;
+        self.mode = null;
+        const current = mode.get();
+        if (current == .string and std.mem.eql(u8, current.string, "trigger")) mode.reset();
+        mode.dispose();
+    }
+};
 
 const list_focus = contextkey.Expr{ .Defined = "listFocus" };
 const no_input_focus = contextkey.Expr{ .Not = "inputFocus" };

@@ -1101,6 +1101,56 @@ test "Workbench: list keybindings route to the focused sidebar" {
     try std.testing.expectEqualStrings("c.txt", workbench.explorer.view.?.selectedNode().?.name);
 }
 
+test "Workbench: modal list navigation requires an explicit search trigger" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const seed = try window_fixture.seedFile(allocator, io, &tmp, "example.txt", "text");
+    defer allocator.free(seed);
+    const settings = try window_fixture.seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{seed}, 70, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    try wb.initSidebar(std.fs.path.dirname(seed).?);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const modal = try @import("../vs/workbench/workbench.desktop.main.zig").ModalExtensions.activate(wb.builtin_host);
+    defer modal.deinit();
+    const search = &wb.list_search_controller;
+    const unbound = ui.KeyEvent{ .key = .{ .char = 'q' } };
+    const escape = ui.KeyEvent{ .key = .escape };
+    try modal.vim.enable();
+    _ = dispatchWindowKey(wb, &unbound);
+    try std.testing.expect(!search.listSearchActive());
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = '/' } }));
+    try std.testing.expect(dispatchWindowKey(wb, &unbound));
+    try std.testing.expectEqualStrings("q", search.list_search.query[0..search.list_search.query_len]);
+    try std.testing.expect(dispatchWindowKey(wb, &escape));
+
+    try modal.helix.enable();
+    try std.testing.expect(!modal.vim.isEnabled());
+    _ = dispatchWindowKey(wb, &unbound);
+    try std.testing.expect(!search.listSearchActive());
+    try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "automatic" }, .USER);
+    _ = dispatchWindowKey(wb, &unbound);
+    try std.testing.expect(search.listSearchActive());
+    try std.testing.expect(dispatchWindowKey(wb, &escape));
+    try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", null, .USER);
+    try std.testing.expectEqual(.trigger, search.typeNavigationMode());
+
+    try wb.commands.execute("outline.focus");
+    try std.testing.expect(wb.outline_pane.view.?.list_focus.focused);
+    _ = dispatchWindowKey(wb, &unbound);
+    try std.testing.expect(!search.listSearchActive());
+    modal.helix.disable();
+    _ = dispatchWindowKey(wb, &unbound);
+    try std.testing.expect(search.listSearchActive());
+    try std.testing.expect(dispatchWindowKey(wb, &escape));
+}
+
 test "Workbench: Vim list keys navigate the focused Explorer" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

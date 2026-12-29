@@ -11,6 +11,7 @@ const InstantiationService = @import("../platform/instantiation/common/instantia
 const BuiltinExtensionHost = @import("api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
 const VimRuntime = @import("../../extensions/vim/src/vimRuntime.zig").VimRuntime;
 const HelixRuntime = @import("../../extensions/helix/src/helixRuntime.zig").HelixRuntime;
+const ModalListNavigation = @import("contrib/vim/browser/vimListKeybindings.zig").ModalListNavigation;
 const common = @import("workbench.common.main.zig");
 const desktop_contribution = @import("electron-browser/desktop.contribution.zig");
 const FocusHintsController = @import("contrib/hints/browser/focusHintsController.zig").Controller;
@@ -200,6 +201,7 @@ pub const WorkspaceExtensions = struct {
 pub const ModalExtensions = struct {
     vim: *VimRuntime,
     helix: *HelixRuntime,
+    list_navigation: ?*ModalListNavigation,
 
     pub fn activate(host: *BuiltinExtensionHost) !ModalExtensions {
         const vim = try VimRuntime.init(host.allocator, host);
@@ -220,10 +222,15 @@ pub const ModalExtensions = struct {
         } else if (vim_enabled) {
             try vim.enable();
         }
-        return .{ .vim = vim, .helix = helix };
+        const navigation = if (host.context.context_keys) |keys|
+            try ModalListNavigation.init(host.allocator, keys, host.services.configuration)
+        else
+            null;
+        return .{ .vim = vim, .helix = helix, .list_navigation = navigation };
     }
 
     pub fn deinit(self: ModalExtensions) void {
+        if (self.list_navigation) |navigation| navigation.deinit();
         self.helix.deinit();
         self.vim.deinit();
     }
