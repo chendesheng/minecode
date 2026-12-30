@@ -135,10 +135,14 @@ pub fn resolveElementStyleMasked(
 
 /// Cascade class styles over the user-agent defaults for an element.
 pub fn applyClasses(initial: ComputedStyle, table: *const StyleTable, classes: anytype) ComputedStyle {
+    return applyClassesWithMetrics(initial, table, classes, .{});
+}
+
+pub fn applyClassesWithMetrics(initial: ComputedStyle, table: *const StyleTable, classes: anytype, metrics: style_mod.ViewportMetrics) ComputedStyle {
     var result = initial;
     for (classes) |class| {
         const id = classId(class);
-        if (table.getStored(id)) |entry| entry.style.applyToMasked(entry.mask, &result);
+        if (table.getStored(id)) |entry| entry.style.applyToMaskedWithMetrics(entry.mask, &result, metrics);
     }
     return result;
 }

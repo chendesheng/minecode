@@ -44,6 +44,7 @@ const dom = @import("../dom/dom.zig");
 const list = @import("list.zig");
 const image_loader = @import("../image/loader.zig");
 const style_mod = @import("../style/style.zig");
+const text_engine_mod = @import("../text/engine.zig");
 
 pub const Kind = enum(u3) {
     initial_containing_block,
@@ -97,6 +98,7 @@ pub const LineEllipsisMap = std.AutoHashMapUnmanaged(*const LayoutBox, []LineEll
 pub const ListMarkerMap = std.AutoHashMapUnmanaged(*const LayoutBox, ListMarker);
 
 pub const DecorationFragmentMap = std.AutoHashMapUnmanaged(*const LayoutBox, []TextFragment);
+pub const ShapedFragmentMap = std.AutoHashMapUnmanaged(*const LayoutBox, []text_engine_mod.FragmentShape);
 
 pub const BoxImage = struct {
     image: dom.Image,
@@ -136,7 +138,8 @@ pub const BoxBits = packed struct(u32) {
     /// skip static subtrees in O(1).
     has_out_of_flow_descendant: bool = false,
     text_pointer_events: bool = true,
-    _pad: u3 = 0,
+    has_shaped_fragments: bool = false,
+    _pad: u2 = 0,
 };
 
 /// Common 56-byte header embedded as `base` in `ElementLayoutBox` and `TextLayoutBox`.
@@ -440,6 +443,11 @@ pub const BoxTree = struct {
     /// Sparse decoration fragments for `<table>`, `<hr>`, `<summary>` boxes, backed by `scratch`
     /// (gated by `bits.has_decoration_fragments`).
     decoration_fragments: DecorationFragmentMap = .empty,
+    /// Sparse per-fragment vertical metrics and shaped-run indices for GUI text
+    /// engines, backed by `scratch` (gated by `bits.has_shaped_fragments`).
+    shaped_fragments: ShapedFragmentMap = .empty,
+    /// Arena-backed list of shaped runs produced during the last layout pass.
+    shaped_runs: std.ArrayListUnmanaged(text_engine_mod.ShapedRun) = .empty,
     /// Sparse visual overflow bounds for boxes whose descendants extend beyond `rect`,
     /// backed by `scratch` (gated by `bits.has_overflow_bounds`). Populated lazily only
     /// when uncached hit testing needs `overflow: visible` pruning.
@@ -544,6 +552,16 @@ pub const BoxTree = struct {
     pub inline fn decorationFragmentsFor(self: *const BoxTree, current: *const LayoutBox) []TextFragment {
         if (!current.bits.has_decoration_fragments) return &.{};
         return self.decoration_fragments.get(current) orelse &.{};
+    }
+
+    pub inline fn fragmentShapesFor(self: *const BoxTree, current: *const LayoutBox) []const text_engine_mod.FragmentShape {
+        if (!current.bits.has_shaped_fragments) return &.{};
+        return self.shaped_fragments.get(current) orelse &.{};
+    }
+
+    pub inline fn shapedRun(self: *const BoxTree, index: u32) ?text_engine_mod.ShapedRun {
+        if (index == text_engine_mod.no_shaped_run or index >= self.shaped_runs.items.len) return null;
+        return self.shaped_runs.items[index];
     }
 
     /// Visual/hit-test bounding rect covering `current` and all clipped descendants.
@@ -1138,6 +1156,8 @@ pub const BoxTree = struct {
         self.paint_deltas = .empty;
         self.cell_border_edges = .empty;
         self.decoration_fragments = .empty;
+        self.shaped_fragments = .empty;
+        self.shaped_runs = .empty;
         self.overflow_bounds = .empty;
         self.overflow_bounds_valid = false;
         self.invalidateHitCache();
@@ -1535,6 +1555,10 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
         _ = tree.decoration_fragments.remove(box);
         box.bits.has_decoration_fragments = false;
     }
+    if (box.bits.has_shaped_fragments) {
+        _ = tree.shaped_fragments.remove(box);
+        box.bits.has_shaped_fragments = false;
+    }
     if (box.bits.has_overflow_bounds) {
         _ = tree.overflow_bounds.remove(box);
         box.bits.has_overflow_bounds = false;
@@ -1711,9 +1735,9 @@ fn elementImage(node: *dom.Node, _: *const dom.Element) ?BoxImage {
     const key = node.imageKey() orelse return null;
     const doc = node.ownerDocument();
     const loaded = doc.images.entryForKey(key) orelse return null;
-    const cells = doc.images.intrinsicCells(loaded) orelse return null;
+    const size = doc.images.intrinsicSize(loaded) orelse return null;
     return .{
-        .image = .{ .image_id = loaded.image_id, .width = cells.width, .height = cells.height },
+        .image = .{ .image_id = loaded.image_id, .width = size.width.snap(), .height = size.height.snap() },
         .entry = loaded,
     };
 }

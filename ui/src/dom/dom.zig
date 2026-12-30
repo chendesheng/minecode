@@ -26,16 +26,22 @@ const kitty = @import("../terminal/image.zig");
 const pool = @import("pool.zig");
 const spinner_mod = @import("../spinner.zig");
 const style_mod = @import("../style/style.zig");
+const text_engine_mod = @import("../text/engine.zig");
+const cell_shaper_mod = @import("../text/cell_shaper.zig");
 const text_width = @import("../text_width.zig");
 
 pub const Style = style_mod.Style;
 pub const HoverStyle = style_mod.HoverStyle;
 pub const Rect = style_mod.Rect;
 pub const Key = event.Key;
+pub const KeyKind = event.KeyKind;
 pub const KeyEvent = event.KeyEvent;
+pub const CompositionEvent = event.CompositionEvent;
+pub const CompositionKind = event.CompositionKind;
 pub const MouseButton = event.MouseButton;
 pub const MouseEvent = event.MouseEvent;
 pub const MouseKind = event.MouseKind;
+pub const WheelMode = event.WheelMode;
 pub const Modifiers = event.Modifiers;
 pub const FocusEvent = event.FocusEvent;
 pub const Listener = event.Listener;
@@ -404,8 +410,22 @@ const max_pool_retain_bytes: usize = 4 * 1024 * 1024;
 pub const TextCaret = struct {
     column: usize,
     row: usize = 0,
-    shape: @import("../terminal/screen.zig").CursorShape = .bar,
+    shape: style_mod.CursorShape = .bar,
     blinking: bool = true,
+};
+
+/// Active text-input & IME composition state published by a focused editable
+/// control so native GUI IMEs can anchor candidate popups and query selection.
+pub const TextInputState = struct {
+    pub const ByteRange = struct { start: usize = 0, end: usize = 0 };
+
+    owner: *Node,
+    /// Caret rectangle in viewport logical coordinates (for IME candidate popup).
+    caret_rect: style_mod.Rect = .{},
+    /// Active marked (preedit) byte range in the control's text, if composing.
+    marked_range: ?ByteRange = null,
+    /// Current selection byte range in the control's text.
+    selected_range: ByteRange = .{},
 };
 
 pub const Document = struct {
@@ -434,9 +454,11 @@ pub const Document = struct {
         owner: *Node,
         column: usize,
         row: usize = 0,
-        shape: @import("../terminal/screen.zig").CursorShape = .bar,
+        shape: style_mod.CursorShape = .bar,
         blinking: bool = true,
     } = null,
+    /// Logical caret and IME composition state for GUI hosts (`NSTextInputClient`, etc.).
+    text_input: ?TextInputState = null,
     /// The element last hit by pointer motion. `Node.isHovered` derives the
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,
@@ -463,8 +485,19 @@ pub const Document = struct {
     paint_styles: std.AutoHashMapUnmanaged(style_mod.PaintStyle, *const style_mod.PaintStyle) = .empty,
     cols: usize,
     rows: usize,
+    /// Viewport metrics and unit conversion scale for the active backend.
+    /// In TUI mode this stays synced with `cols` and `rows` (1.0 unit = 1 cell).
+    viewport: style_mod.ViewportMetrics = .{},
     tab_size: usize,
     measure_width: *const fn (u21) u2,
+    /// Optional non-cell text shaping engine (e.g., CoreText on macOS or the
+    /// headless GUI shaper). When null, layout uses the cell-based shaper.
+    custom_text_engine: ?text_engine_mod.TextEngine = null,
+    /// Default TUI cell-based shaper backing `textEngine()`.
+    cell_shaper: cell_shaper_mod.CellShaper = .{},
+    /// Interned custom font family names (indices 2+; 0 = system_ui, 1 = monospace).
+    /// Survives `clear()` like `class_styles`.
+    font_families: std.ArrayList([]u8) = .empty,
     /// Enables `Node.setTestId` and the built-in test-id queries. Disabled by
     /// default so normal hosts create no test-id attribute storage.
     test_ids_enabled: bool = false,
@@ -515,8 +548,11 @@ pub const Document = struct {
     }
 
     pub const Options = struct {
-        cols: usize,
-        rows: usize,
+        cols: usize = 80,
+        rows: usize = 24,
+        /// Optional explicit viewport metrics (used by GUI backends). When null,
+        /// TUI metrics are derived from `cols` and `rows`.
+        viewport: ?style_mod.ViewportMetrics = null,
         tab_size: usize = 4,
         measure_width: *const fn (u21) u2 = defaultMeasureWidth,
         /// Kitty runtime used to upload `src` images. Without it (or with a
@@ -647,16 +683,85 @@ pub const Document = struct {
     pub fn init(allocator: std.mem.Allocator, options: Options) !Document {
         const images = try image_loader.Store.init(allocator, options.image_runtime, options.image_base_path);
         errdefer images.deinit();
+        const viewport = options.viewport orelse style_mod.ViewportMetrics.tui(options.cols, options.rows);
+        const cols: usize = if (options.viewport != null)
+            @max(viewport.width.div(viewport.cell_width).snap(), 1)
+        else
+            @max(options.cols, 1);
+        const rows: usize = if (options.viewport != null)
+            @max(viewport.height.div(viewport.cell_height).snap(), 1)
+        else
+            @max(options.rows, 1);
         return .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .cols = @max(options.cols, 1),
-            .rows = @max(options.rows, 1),
+            .cols = cols,
+            .rows = rows,
+            .viewport = viewport,
             .tab_size = @max(options.tab_size, 1),
             .measure_width = options.measure_width,
+            .cell_shaper = .{ .measure_width = options.measure_width },
             .test_ids_enabled = options.test_ids,
             .images = images,
         };
+    }
+
+    pub fn setTextEngine(self: *Document, engine: ?text_engine_mod.TextEngine) void {
+        self.custom_text_engine = engine;
+        if (self.root) |root| self.notifyMutation(root, .style);
+    }
+
+    pub fn customTextEngine(self: *const Document) ?text_engine_mod.TextEngine {
+        return self.custom_text_engine;
+    }
+
+    pub fn textEngine(self: *Document) text_engine_mod.TextEngine {
+        if (self.custom_text_engine) |engine| return engine;
+        self.cell_shaper.measure_width = self.measure_width;
+        return self.cell_shaper.textEngine();
+    }
+
+    pub fn measureTextLogical(self: *const Document, font: text_engine_mod.FontDesc, text: []const u8) style_mod.LayoutUnit {
+        if (self.custom_text_engine) |engine| return engine.measureSpan(font, text);
+        return style_mod.LayoutUnit.fromUsize(self.measureText(text));
+    }
+
+    pub fn setViewport(self: *Document, metrics: style_mod.ViewportMetrics) void {
+        self.viewport = metrics;
+        if (metrics.mode == .tui) {
+            self.cols = @max(metrics.width.snap(), 1);
+            self.rows = @max(metrics.height.snap(), 1);
+        } else {
+            self.cols = @max(metrics.width.div(metrics.cell_width).snap(), 1);
+            self.rows = @max(metrics.height.div(metrics.cell_height).snap(), 1);
+        }
+    }
+
+    /// True when the active backend can display decoded images (either a GUI
+    /// texture renderer or a kitty-capable terminal runtime).
+    pub fn supportsImages(self: *const Document) bool {
+        if (self.viewport.mode == .gui) return true;
+        return self.images.isSinkEnabled();
+    }
+
+    /// Registers (or looks up) a custom font family name and returns its ID.
+    /// Built-in `.system_ui` (0) and `.monospace` (1) are always reserved.
+    pub fn registerFontFamily(self: *Document, name: []const u8) !style_mod.FontFamilyId {
+        for (self.font_families.items, 0..) |existing, i| {
+            if (std.mem.eql(u8, existing, name)) return @enumFromInt(@as(u16, @intCast(i + 2)));
+        }
+        const owned = try self.allocator.dupe(u8, name);
+        errdefer self.allocator.free(owned);
+        try self.font_families.append(self.allocator, owned);
+        return @enumFromInt(@as(u16, @intCast(self.font_families.items.len + 1)));
+    }
+
+    pub fn fontFamilyName(self: *const Document, id: style_mod.FontFamilyId) ?[]const u8 {
+        const raw = @intFromEnum(id);
+        if (raw < 2) return null;
+        const idx = raw - 2;
+        if (idx >= self.font_families.items.len) return null;
+        return self.font_families.items[idx];
     }
 
     pub fn deinit(self: *Document) void {
@@ -665,6 +770,8 @@ pub const Document = struct {
         self.spinner_nodes.deinit(self.allocator);
         self.generation +%= 1;
         self.freeExternalPayloads();
+        for (self.font_families.items) |name| self.allocator.free(name);
+        self.font_families.deinit(self.allocator);
         self.rare_data.deinit(self.allocator);
         self.element_pool.deinit(self.allocator);
         self.text_pool.deinit(self.allocator);
@@ -751,6 +858,7 @@ pub const Document = struct {
         self.root = null;
         self.active_element = null;
         self.text_cursor = null;
+        self.text_input = null;
         self.hover_target = null;
         self.modal_layers.clearRetainingCapacity();
         self.pointer_capture = null;
@@ -1069,6 +1177,20 @@ pub const Document = struct {
         }
     }
 
+    pub fn setTextInputState(self: *Document, state: ?TextInputState) void {
+        self.text_input = state;
+    }
+
+    pub fn clearTextInputState(self: *Document, owner: *const Node) void {
+        if (self.text_input) |state| {
+            if (state.owner == owner) self.text_input = null;
+        }
+    }
+
+    pub fn textInputState(self: *const Document) ?TextInputState {
+        return self.text_input;
+    }
+
     /// The focused element, or the root when nothing is focused. Browsers
     /// return the body in the same situation; our root viewport is that
     /// fallback. Use `focusedElement` when "nothing focused" must be distinct.
@@ -1157,6 +1279,16 @@ pub const Document = struct {
     /// Dispatches a synthetic key event. The target is `activeElement()`.
     pub fn dispatchKey(self: *Document, key: Key, mods: Modifiers) KeyEvent {
         return event.dispatchKey(self, key, mods);
+    }
+
+    /// Dispatches a synthetic key-up event. The target is `activeElement()`.
+    pub fn dispatchKeyUp(self: *Document, key: Key, mods: Modifiers) KeyEvent {
+        return event.dispatchKeyUp(self, key, mods);
+    }
+
+    /// Dispatches an IME composition event (`start`, `update`, `end`).
+    pub fn dispatchComposition(self: *Document, comp_event: *CompositionEvent) bool {
+        return event.dispatchComposition(self, comp_event);
     }
 
     /// Dispatches an existing event object, resetting its propagation flags.
@@ -1762,34 +1894,67 @@ pub const Node = struct {
     /// inline declarations. WebKit html.css lengths map to whole cells.
     pub fn resolveStyle(self: *const Node, parent_style: *const style_mod.ComputedStyle, element: *const Element) style_mod.ComputedStyle {
         const eb = self.elementBits();
+        const doc = self.ownerDocument();
+        const metrics = doc.viewport;
         var result = style_mod.ComputedStyle.initialFromParent(parent_style, defaultDisplay(eb.tag));
         switch (eb.tag) {
-            .h1, .h2, .h3, .h4, .h5, .h6, .strong, .dt => result.setBold(true),
-            .th, .td => {
-                if (eb.tag == .th) result.setBold(true);
-                result.padding.left = style_mod.LayoutUnit.one;
-                result.padding.right = style_mod.LayoutUnit.one;
+            .h1, .h2, .h3, .h4, .h5, .h6 => {
+                result.setBold(true);
+                if (metrics.mode == .gui) {
+                    result.font_weight = .bold;
+                    result.font_size = switch (eb.tag) {
+                        .h1 => 24.0,
+                        .h2 => 20.0,
+                        .h3 => 17.0,
+                        .h4 => 15.0,
+                        .h5 => 13.0,
+                        .h6 => 12.0,
+                        else => result.font_size,
+                    };
+                }
             },
-            .em => result.setItalic(true),
+            .strong, .dt => {
+                result.setBold(true);
+                if (metrics.mode == .gui) result.font_weight = .bold;
+            },
+            .th, .td => {
+                if (eb.tag == .th) {
+                    result.setBold(true);
+                    if (metrics.mode == .gui) result.font_weight = .bold;
+                }
+                result.padding.left = metrics.cell_width;
+                result.padding.right = metrics.cell_width;
+            },
+            .em => {
+                result.setItalic(true);
+                if (metrics.mode == .gui) result.font_style = .italic;
+            },
             .u => result.setUnderline(true),
             .del => result.setStrikethrough(true),
             .small => result.setDimFlag(true),
-            .pre => result.white_space = .pre,
+            .pre => {
+                result.white_space = .pre;
+                if (metrics.mode == .gui) result.font_family = .monospace;
+            },
+            .code => {
+                if (metrics.mode == .gui) result.font_family = .monospace;
+            },
             .caption => result.text_align = .center,
-            .blockquote, .dd => result.padding.left = style_mod.LayoutUnit.fromUsize(2),
+            .blockquote, .dd => result.padding.left = metrics.cell_width.mulInt(2),
 
             .kbd => {
-                result.padding.left = style_mod.LayoutUnit.fromUsize(keycap_padding.len);
+                result.padding.left = metrics.cell_width.mulUsize(keycap_padding.len);
                 result.padding.right = result.padding.left;
+                if (metrics.mode == .gui) result.font_family = .monospace;
             },
             .hr => result.dims.set(.height, .{ .cells = style_mod.LayoutUnit.one }),
             else => {},
         }
         if (self.isSummary() or self.hasSummaryMarker()) {
-            result.padding.left = style_mod.LayoutUnit.fromUsize(2);
+            result.padding.left = metrics.cell_width.mulInt(2);
             result.pointer = .pointer;
         }
-        result = css.applyClasses(result, &self.ownerDocument().class_styles, self.classList());
+        result = css.applyClassesWithMetrics(result, &doc.class_styles, self.classList(), metrics);
         switch (eb.style_storage) {
             .none => {},
             .inline_paint => element.payload.inline_paint.applyTo(&result),
@@ -1799,7 +1964,7 @@ pub const Node = struct {
             },
             .full_style => {
                 const ptr: *const style_mod.StoredStyle = @ptrCast(@alignCast(element.payload.normal.style_ptr.?));
-                ptr.applyToMasked(eb.style_mask, &result);
+                ptr.applyToMaskedWithMetrics(eb.style_mask, &result, metrics);
             },
         }
         return result;
@@ -2245,7 +2410,7 @@ pub const Node = struct {
         return null;
     }
 
-    fn spinnerStateConst(self: *const Node) ?*const spinner_mod.State {
+    pub fn spinnerStateConst(self: *const Node) ?*const spinner_mod.State {
         if (!self.isTag(.spinner)) return null;
         const rare = self.rareData() orelse return null;
         if (rare.tag_data) |*data| {

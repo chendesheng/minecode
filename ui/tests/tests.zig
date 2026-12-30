@@ -14,6 +14,7 @@ comptime {
     _ = @import("event.zig");
     _ = @import("frame.zig");
     _ = @import("grapheme.zig");
+    _ = @import("gui_engine.zig");
     _ = @import("harness.zig");
     _ = @import("hint_overlay.zig");
     _ = @import("image.zig");

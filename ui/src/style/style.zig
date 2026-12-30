@@ -17,30 +17,181 @@ pub const Color = struct {
     r: u8,
     g: u8,
     b: u8,
+    a: u8 = 255,
 
-    pub fn eql(a: Color, b: Color) bool {
-        return a.r == b.r and a.g == b.g and a.b == b.b;
+    pub fn rgba(r: u8, g: u8, b: u8, a: u8) Color {
+        return .{ .r = r, .g = g, .b = b, .a = a };
+    }
+
+    pub fn eql(a_col: Color, b_col: Color) bool {
+        return a_col.r == b_col.r and a_col.g == b_col.g and a_col.b == b_col.b and a_col.a == b_col.a;
     }
 };
 
-/// A length in layout units (terminal cells).
+/// Caret shapes shared across terminal (DECSCUSR) and native GUI backends.
+pub const CursorShape = enum { block, underline, bar };
+
+pub const BackendMode = enum { tui, gui };
+pub const Axis = enum { horizontal, vertical };
+pub const LengthUnit = enum(u1) { cells = 0, px = 1 };
+
+/// Nominal CSS pixel size of one terminal cell when resolving `.px` in TUI mode.
+pub const default_tui_cell_width_px: f32 = 8.0;
+pub const default_tui_cell_height_px: f32 = 16.0;
+
+/// Viewport dimensions and coordinate scale shared by layout, hit testing and
+/// cascade resolution. In TUI mode 1.0 LayoutUnit = 1 cell; in GUI mode 1.0
+/// LayoutUnit = 1 logical CSS pixel (point).
+pub const ViewportMetrics = struct {
+    width: LayoutUnit = LayoutUnit.fromUsize(80),
+    height: LayoutUnit = LayoutUnit.fromUsize(24),
+    scale_factor: f32 = 1.0,
+    cell_width: LayoutUnit = LayoutUnit.one,
+    cell_height: LayoutUnit = LayoutUnit.one,
+    mode: BackendMode = .tui,
+
+    pub fn tui(cols: usize, rows: usize) ViewportMetrics {
+        return .{
+            .width = LayoutUnit.fromUsize(@max(cols, 1)),
+            .height = LayoutUnit.fromUsize(@max(rows, 1)),
+            .scale_factor = 1.0,
+            .cell_width = LayoutUnit.one,
+            .cell_height = LayoutUnit.one,
+            .mode = .tui,
+        };
+    }
+
+    pub fn gui(width_px: f32, height_px: f32, scale_factor: f32, cell_w_px: f32, cell_h_px: f32) ViewportMetrics {
+        return .{
+            .width = LayoutUnit.fromFloat(@max(width_px, 1.0)),
+            .height = LayoutUnit.fromFloat(@max(height_px, 1.0)),
+            .scale_factor = if (scale_factor > 0) scale_factor else 1.0,
+            .cell_width = LayoutUnit.fromFloat(@max(cell_w_px, 1.0)),
+            .cell_height = LayoutUnit.fromFloat(@max(cell_h_px, 1.0)),
+            .mode = .gui,
+        };
+    }
+
+    pub inline fn cellAxis(self: ViewportMetrics, axis: Axis) LayoutUnit {
+        return switch (axis) {
+            .horizontal => self.cell_width,
+            .vertical => self.cell_height,
+        };
+    }
+
+    pub inline fn resolveScalar(self: ViewportMetrics, value: f32, unit: LengthUnit, axis: Axis) LayoutUnit {
+        return switch (self.mode) {
+            .tui => switch (unit) {
+                .cells => LayoutUnit.fromFloat(value),
+                .px => LayoutUnit.fromFloat(value / (if (axis == .horizontal) default_tui_cell_width_px else default_tui_cell_height_px)),
+            },
+            .gui => switch (unit) {
+                .px => LayoutUnit.fromFloat(value),
+                .cells => LayoutUnit.fromFloat(value).mul(self.cellAxis(axis)),
+            },
+        };
+    }
+
+    pub inline fn resolveLengthUnit(self: ViewportMetrics, value: LayoutUnit, unit: LengthUnit, axis: Axis) LayoutUnit {
+        return switch (self.mode) {
+            .tui => switch (unit) {
+                .cells => value,
+                .px => value.div(LayoutUnit.fromFloat(if (axis == .horizontal) default_tui_cell_width_px else default_tui_cell_height_px)),
+            },
+            .gui => switch (unit) {
+                .px => value,
+                .cells => value.mul(self.cellAxis(axis)),
+            },
+        };
+    }
+
+    pub inline fn resolveDimension(self: ViewportMetrics, dim: ComputedDimension, base: ?LayoutUnit, axis: Axis) ?LayoutUnit {
+        return switch (dim) {
+            .auto => null,
+            .cells => |value| self.resolveLengthUnit(value, .cells, axis),
+            .px => |value| self.resolveLengthUnit(value, .px, axis),
+            .percent => |percent| if (base) |b| b.mulFloat(@as(f64, percent) / 100.0) else null,
+        };
+    }
+};
+
+/// Interned font family identifier into `Document.font_families`.
+pub const FontFamilyId = enum(u16) {
+    system_ui = 0,
+    monospace = 1,
+    _,
+};
+
+/// CSS numeric font weight (100..900).
+pub const FontWeight = enum(u16) {
+    thin = 100,
+    extra_light = 200,
+    light = 300,
+    normal = 400,
+    medium = 500,
+    semi_bold = 600,
+    bold = 700,
+    extra_bold = 800,
+    black = 900,
+    _,
+};
+
+pub const FontStyle = enum(u2) { normal = 0, italic = 1, oblique = 2 };
+
+pub const LineHeight = union(enum) {
+    normal,
+    multiplier: f32,
+    px: f32,
+};
+
+pub const CornerRadii = struct {
+    top_left: f32 = 0,
+    top_right: f32 = 0,
+    bottom_right: f32 = 0,
+    bottom_left: f32 = 0,
+
+    pub fn all(radius: f32) CornerRadii {
+        return .{ .top_left = radius, .top_right = radius, .bottom_right = radius, .bottom_left = radius };
+    }
+
+    pub fn isZero(self: CornerRadii) bool {
+        return self.top_left == 0 and self.top_right == 0 and self.bottom_right == 0 and self.bottom_left == 0;
+    }
+};
+
+pub const CornerRadiiDecl = struct {
+    top_left: ?f32 = null,
+    top_right: ?f32 = null,
+    bottom_right: ?f32 = null,
+    bottom_left: ?f32 = null,
+
+    pub fn all(radius: f32) CornerRadiiDecl {
+        return .{ .top_left = radius, .top_right = radius, .bottom_right = radius, .bottom_left = radius };
+    }
+};
+
+/// A length in layout units (terminal cells, logical pixels, or percentage).
 pub const Dimension = union(enum) {
     auto,
     cells: f32,
+    px: f32,
     percent: f32,
 };
 
-/// Resolved length carried by `ComputedStyle`. Cell values are quantized once
-/// during cascade resolution instead of re-converting floats in the layout solver.
+/// Resolved length carried by `ComputedStyle`. Cell and pixel values are
+/// quantized once during cascade resolution instead of re-converting floats in
+/// the layout solver.
 pub const ComputedDimension = union(enum) {
     auto,
     cells: LayoutUnit,
+    px: LayoutUnit,
     percent: f32,
 
     pub fn fromDecl(decl: Dimension) ComputedDimension {
         return switch (decl) {
             .auto => .auto,
             .cells => |value| .{ .cells = LayoutUnit.fromFloat(value) },
+            .px => |value| .{ .px = LayoutUnit.fromFloat(value) },
             .percent => |value| .{ .percent = value },
         };
     }
@@ -76,15 +227,21 @@ pub const Edges = struct {
 };
 
 /// Per-side declaration for padding and border widths. Sides left unset keep
-/// the value contributed by an earlier class (or the initial zero).
+/// the value contributed by an earlier class (or the initial zero). `unit`
+/// defaults to `.cells` when null.
 pub const EdgeDecl = struct {
     top: ?f32 = null,
     right: ?f32 = null,
     bottom: ?f32 = null,
     left: ?f32 = null,
+    unit: ?LengthUnit = null,
 
     pub fn all(value: f64) EdgeDecl {
         return .{ .top = @floatCast(value), .right = @floatCast(value), .bottom = @floatCast(value), .left = @floatCast(value) };
+    }
+
+    pub fn allPx(value: f64) EdgeDecl {
+        return .{ .top = @floatCast(value), .right = @floatCast(value), .bottom = @floatCast(value), .left = @floatCast(value), .unit = .px };
     }
 };
 
@@ -202,11 +359,12 @@ pub const TextStyle = struct {
     }
 };
 
-/// A margin edge is either a fixed cell length or `auto`; auto margins absorb
-/// free space in a flex line (css-flexbox-1 §8.1) and center a definite-width
-/// block horizontally.
+/// A margin edge is either a fixed cell/pixel length or `auto`; auto margins
+/// absorb free space in a flex line (css-flexbox-1 §8.1) and center a
+/// definite-width block horizontally.
 pub const MarginEdge = union(enum) {
     cells: f32,
+    px: f32,
     auto,
 
     /// The numeric value, with `auto` resolved to zero. Callers that care
@@ -214,6 +372,7 @@ pub const MarginEdge = union(enum) {
     pub fn resolve(self: MarginEdge) f64 {
         return switch (self) {
             .cells => |value| value,
+            .px => |value| value,
             .auto => 0,
         };
     }
@@ -226,12 +385,14 @@ pub const MarginEdge = union(enum) {
 /// Resolved margin edge retains the auto marker until layout distributes free space.
 pub const ComputedMarginEdge = union(enum) {
     cells: LayoutUnit,
+    px: LayoutUnit,
     auto,
 
     pub fn fromDecl(decl: MarginEdge) ComputedMarginEdge {
         return switch (decl) {
             .auto => .auto,
             .cells => |value| .{ .cells = LayoutUnit.fromFloat(value) },
+            .px => |value| .{ .px = LayoutUnit.fromFloat(value) },
         };
     }
 
@@ -239,6 +400,7 @@ pub const ComputedMarginEdge = union(enum) {
         return switch (self) {
             .auto => LayoutUnit.zero,
             .cells => |value| value,
+            .px => |value| value,
         };
     }
 
@@ -246,6 +408,7 @@ pub const ComputedMarginEdge = union(enum) {
         return switch (self) {
             .auto => 0,
             .cells => |value| value.toFloat(),
+            .px => |value| value.toFloat(),
         };
     }
 
@@ -292,11 +455,27 @@ pub const Margin = struct {
                 @field(self, @tagName(side)) = v;
                 @field(self.auto, @tagName(side)) = false;
             },
+            .px => |v| {
+                @field(self, @tagName(side)) = v;
+                @field(self.auto, @tagName(side)) = false;
+            },
         }
     }
 
     pub inline fn setDecl(self: *Margin, comptime side: Side, decl: MarginEdge) void {
         self.setEdge(side, ComputedMarginEdge.fromDecl(decl));
+    }
+
+    pub inline fn setDeclWithMetrics(self: *Margin, comptime side: Side, decl: MarginEdge, metrics: ViewportMetrics) void {
+        const axis: Axis = switch (side) {
+            .left, .right => .horizontal,
+            .top, .bottom => .vertical,
+        };
+        switch (decl) {
+            .auto => self.setEdge(side, .auto),
+            .cells => |v| self.setEdge(side, .{ .cells = metrics.resolveScalar(v, .cells, axis) }),
+            .px => |v| self.setEdge(side, .{ .px = metrics.resolveScalar(v, .px, axis) }),
+        }
     }
 
     pub inline fn edge(self: Margin, comptime side: Side) ComputedMarginEdge {
@@ -336,7 +515,7 @@ pub const DimSlot = enum(u4) {
 };
 
 pub const CompactDimensions = struct {
-    pub const Tag = enum(u2) { auto = 0, cells = 1, percent = 2 };
+    pub const Tag = enum(u2) { auto = 0, cells = 1, percent = 2, px = 3 };
     pub const Tags = packed struct(u32) {
         top: Tag = .auto,
         right: Tag = .auto,
@@ -358,6 +537,7 @@ pub const CompactDimensions = struct {
         return switch (@field(self.tags, @tagName(slot))) {
             .auto => .auto,
             .cells => .{ .cells = .{ .raw = @bitCast(self.vals[idx]) } },
+            .px => .{ .px = .{ .raw = @bitCast(self.vals[idx]) } },
             .percent => .{ .percent = @bitCast(self.vals[idx]) },
         };
     }
@@ -371,6 +551,10 @@ pub const CompactDimensions = struct {
             },
             .cells => |v| {
                 @field(self.tags, @tagName(slot)) = .cells;
+                self.vals[idx] = @bitCast(v.raw);
+            },
+            .px => |v| {
+                @field(self.tags, @tagName(slot)) = .px;
                 self.vals[idx] = @bitCast(v.raw);
             },
             .percent => |v| {
@@ -392,8 +576,26 @@ pub const CompactDimensions = struct {
         return @field(self.tags, @tagName(slot)) == .cells;
     }
 
+    pub inline fn isPx(self: CompactDimensions, comptime slot: DimSlot) bool {
+        return @field(self.tags, @tagName(slot)) == .px;
+    }
+
+    pub inline fn isLength(self: CompactDimensions, comptime slot: DimSlot) bool {
+        const tag = @field(self.tags, @tagName(slot));
+        return tag == .cells or tag == .px;
+    }
+
     pub inline fn cellsVal(self: CompactDimensions, comptime slot: DimSlot) LayoutUnit {
         return .{ .raw = @bitCast(self.vals[@intFromEnum(slot)]) };
+    }
+
+    pub inline fn resolveLength(self: CompactDimensions, comptime slot: DimSlot, axis: Axis, metrics: ViewportMetrics) ?LayoutUnit {
+        const idx = @intFromEnum(slot);
+        return switch (@field(self.tags, @tagName(slot))) {
+            .cells => metrics.resolveLengthUnit(.{ .raw = @bitCast(self.vals[idx]) }, .cells, axis),
+            .px => metrics.resolveLengthUnit(.{ .raw = @bitCast(self.vals[idx]) }, .px, axis),
+            .auto, .percent => null,
+        };
     }
 };
 
@@ -427,9 +629,18 @@ pub const MarginDecl = struct {
             .left = .{ .cells = @floatCast(value) },
         };
     }
+
+    pub fn allPx(value: f64) MarginDecl {
+        return .{
+            .top = .{ .px = @floatCast(value) },
+            .right = .{ .px = @floatCast(value) },
+            .bottom = .{ .px = @floatCast(value) },
+            .left = .{ .px = @floatCast(value) },
+        };
+    }
 };
 
-/// Row and column gaps between flex lines and flex items, in cells.
+/// Row and column gaps between flex lines and flex items, in layout units.
 pub const Gap = struct {
     row: LayoutUnit = LayoutUnit.zero,
     column: LayoutUnit = LayoutUnit.zero,
@@ -443,9 +654,14 @@ pub const Gap = struct {
 pub const GapDecl = struct {
     row: ?f32 = null,
     column: ?f32 = null,
+    unit: ?LengthUnit = null,
 
     pub fn all(value: f64) GapDecl {
         return .{ .row = @floatCast(value), .column = @floatCast(value) };
+    }
+
+    pub fn allPx(value: f64) GapDecl {
+        return .{ .row = @floatCast(value), .column = @floatCast(value), .unit = .px };
     }
 };
 
@@ -508,17 +724,14 @@ pub const PackedColor = packed struct(u32) {
     r: u8 = 0,
     g: u8 = 0,
     b: u8 = 0,
-    present: bool = false,
-    _pad: u7 = 0,
+    a: u8 = 255,
 
-    pub inline fn fromOpt(color: ?Color) PackedColor {
-        if (color) |c| return .{ .r = c.r, .g = c.g, .b = c.b, .present = true };
-        return .{};
+    pub inline fn fromColor(color: Color) PackedColor {
+        return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
     }
 
-    pub inline fn toOpt(self: PackedColor) ?Color {
-        if (!self.present) return null;
-        return .{ .r = self.r, .g = self.g, .b = self.b };
+    pub inline fn toColor(self: PackedColor) Color {
+        return .{ .r = self.r, .g = self.g, .b = self.b, .a = self.a };
     }
 };
 
@@ -554,6 +767,8 @@ pub const CompactPaint = extern struct {
     flags: u32 = 0,
 
     pub const Flags = packed struct(u32) {
+        has_color: bool = false,
+        has_background: bool = false,
         bold: u2 = 0,
         italic: u2 = 0,
         underline: u2 = 0,
@@ -562,11 +777,13 @@ pub const CompactPaint = extern struct {
         reverse: u2 = 0,
         underline_style: u3 = 0,
         background_pattern: u2 = 0,
-        _pad: u15 = 0,
+        _pad: u13 = 0,
     };
 
     pub fn fromStyle(style: Style) CompactPaint {
         const flags = Flags{
+            .has_color = style.color != null,
+            .has_background = style.background != null,
             .bold = encodeOptBool(style.bold),
             .italic = encodeOptBool(style.italic),
             .underline = encodeOptBool(style.underline),
@@ -577,8 +794,8 @@ pub const CompactPaint = extern struct {
             .background_pattern = encodeOptEnum(u2, style.background_pattern),
         };
         return .{
-            .color = @bitCast(PackedColor.fromOpt(style.color)),
-            .background = @bitCast(PackedColor.fromOpt(style.background)),
+            .color = if (style.color) |c| @bitCast(PackedColor.fromColor(c)) else 0,
+            .background = if (style.background) |c| @bitCast(PackedColor.fromColor(c)) else 0,
             .flags = @bitCast(flags),
         };
     }
@@ -586,8 +803,8 @@ pub const CompactPaint = extern struct {
     pub fn toStyle(self: CompactPaint) Style {
         const flags: Flags = @bitCast(self.flags);
         return .{
-            .color = @as(PackedColor, @bitCast(self.color)).toOpt(),
-            .background = @as(PackedColor, @bitCast(self.background)).toOpt(),
+            .color = if (flags.has_color) @as(PackedColor, @bitCast(self.color)).toColor() else null,
+            .background = if (flags.has_background) @as(PackedColor, @bitCast(self.background)).toColor() else null,
             .background_pattern = decodeOptEnum(BackgroundPattern, flags.background_pattern),
             .bold = decodeOptBool(flags.bold),
             .italic = decodeOptBool(flags.italic),
@@ -600,10 +817,10 @@ pub const CompactPaint = extern struct {
     }
 
     pub fn applyTo(self: CompactPaint, result: *ComputedStyle) void {
-        if (@as(PackedColor, @bitCast(self.color)).toOpt()) |v| result.color = v;
-        if (@as(PackedColor, @bitCast(self.background)).toOpt()) |v| result.background = v;
         if (self.flags == 0) return;
         const flags: Flags = @bitCast(self.flags);
+        if (flags.has_color) result.color = @as(PackedColor, @bitCast(self.color)).toColor();
+        if (flags.has_background) result.background = @as(PackedColor, @bitCast(self.background)).toColor();
         if (decodeOptEnum(BackgroundPattern, flags.background_pattern)) |v| result.paint_flags.background_pattern = v;
         if (flags.bold != 0) result.paint_flags.bold = flags.bold;
         if (flags.italic != 0) result.paint_flags.italic = flags.italic;
@@ -615,14 +832,15 @@ pub const CompactPaint = extern struct {
     }
 };
 
-/// Compact 144-byte packed representation of a full `Style` declaration, used
-/// in `Document.style_pool` and `css.StyleTable` instead of the 360-byte
-/// unpacked authoring struct.
+/// Compact packed representation of a full `Style` declaration, used in
+/// `Document.style_pool` and `css.StyleTable` instead of the unpacked
+/// authoring struct.
 pub const StoredStyle = struct {
-    const DimTag = enum(u2) { unset = 0, auto = 1, cells = 2, percent = 3 };
-    const MarginTag = enum(u2) { unset = 0, auto = 1, cells = 2 };
+    const DimTag = enum(u3) { unset = 0, auto = 1, cells = 2, percent = 3, px = 4 };
+    const MarginTag = enum(u2) { unset = 0, auto = 1, cells = 2, px = 3 };
+    const LineHeightTag = enum(u2) { unset = 0, normal = 1, multiplier = 2, px = 3 };
 
-    const Tags = packed struct(u64) {
+    const DimTags = packed struct(u32) {
         top: DimTag = .unset,
         right: DimTag = .unset,
         bottom: DimTag = .unset,
@@ -632,6 +850,10 @@ pub const StoredStyle = struct {
         min_width: DimTag = .unset,
         max_width: DimTag = .unset,
         flex_basis: DimTag = .unset,
+        _pad: u5 = 0,
+    };
+
+    const Tags = packed struct(u64) {
         margin_top: MarginTag = .unset,
         margin_right: MarginTag = .unset,
         margin_bottom: MarginTag = .unset,
@@ -644,18 +866,24 @@ pub const StoredStyle = struct {
         pad_right: bool = false,
         pad_bottom: bool = false,
         pad_left: bool = false,
+        pad_unit: u2 = 0,
         bdr_top: bool = false,
         bdr_right: bool = false,
         bdr_bottom: bool = false,
         bdr_left: bool = false,
+        bdr_unit: u2 = 0,
         gap_row: bool = false,
         gap_col: bool = false,
+        gap_unit: u2 = 0,
         has_flex_grow: bool = false,
         has_flex_shrink: bool = false,
         has_order: bool = false,
         has_z_index: bool = false,
         has_translate_x: bool = false,
         has_translate_y: bool = false,
+        has_color: bool = false,
+        has_background: bool = false,
+        has_border_color: bool = false,
         bold: u2 = 0,
         italic: u2 = 0,
         underline: u2 = 0,
@@ -665,6 +893,15 @@ pub const StoredStyle = struct {
         visibility: u2 = 0,
         background_pattern: u2 = 0,
         text_overflow: u2 = 0,
+        has_font_family: bool = false,
+        has_font_size: bool = false,
+        has_font_weight: bool = false,
+        has_opacity: bool = false,
+        has_border_radius: bool = false,
+        rad_tl: bool = false,
+        rad_tr: bool = false,
+        rad_br: bool = false,
+        rad_bl: bool = false,
     };
 
     const Enums = packed struct(u64) {
@@ -686,7 +923,9 @@ pub const StoredStyle = struct {
         pointer: u5 = 0,
         pointer_events: u2 = 0,
         user_select: u2 = 0,
-        _pad: u14 = 0,
+        font_style: u2 = 0,
+        line_height: LineHeightTag = .unset,
+        _pad: u10 = 0,
     };
 
     // Dimension payloads: [top, right, bottom, left, width, height, min_width, max_width, flex_basis]
@@ -694,6 +933,7 @@ pub const StoredStyle = struct {
     margin: [4]f32 = @splat(0),
     padding: [4]f32 = @splat(0),
     border: [4]f32 = @splat(0),
+    border_radius: [4]f32 = @splat(0),
     gap: [2]f32 = @splat(0),
     flex_grow: f32 = 0,
     flex_shrink: f32 = 0,
@@ -701,9 +941,15 @@ pub const StoredStyle = struct {
     z_index: i32 = 0,
     translate_x: f32 = 0,
     translate_y: f32 = 0,
+    font_size: f32 = 0,
+    line_height_val: f32 = 0,
+    opacity: f32 = 1.0,
+    font_family: u16 = 0,
+    font_weight: u16 = 400,
     color: PackedColor = .{},
     background: PackedColor = .{},
     border_color: PackedColor = .{},
+    dim_tags: DimTags = .{},
     tags: Tags = .{},
     enums: Enums = .{},
 
@@ -714,6 +960,10 @@ pub const StoredStyle = struct {
             .cells => |v| blk: {
                 out_val.* = v;
                 break :blk .cells;
+            },
+            .px => |v| blk: {
+                out_val.* = v;
+                break :blk .px;
             },
             .percent => |v| blk: {
                 out_val.* = v;
@@ -727,6 +977,7 @@ pub const StoredStyle = struct {
             .unset => null,
             .auto => .auto,
             .cells => .{ .cells = val },
+            .px => .{ .px = val },
             .percent => .{ .percent = val },
         };
     }
@@ -736,6 +987,7 @@ pub const StoredStyle = struct {
             .unset => {},
             .auto => dims.set(slot, .auto),
             .cells => dims.set(slot, .{ .cells = LayoutUnit.fromFloat(val) }),
+            .px => dims.set(slot, .{ .px = LayoutUnit.fromFloat(val) }),
             .percent => dims.set(slot, .{ .percent = val }),
         }
     }
@@ -748,6 +1000,10 @@ pub const StoredStyle = struct {
                 out_val.* = v;
                 break :blk .cells;
             },
+            .px => |v| blk: {
+                out_val.* = v;
+                break :blk .px;
+            },
         };
     }
 
@@ -756,28 +1012,34 @@ pub const StoredStyle = struct {
             .unset => null,
             .auto => .auto,
             .cells => .{ .cells = val },
+            .px => .{ .px = val },
         };
     }
 
-    inline fn applyMargin(tag: MarginTag, val: f32, margin: *Margin, comptime side: Margin.Side) void {
+    inline fn applyMargin(tag: MarginTag, val: f32, margin: *Margin, comptime side: Margin.Side, metrics: ViewportMetrics) void {
+        const axis: Axis = switch (side) {
+            .left, .right => .horizontal,
+            .top, .bottom => .vertical,
+        };
         switch (tag) {
             .unset => {},
             .auto => margin.setEdge(side, .auto),
-            .cells => margin.setEdge(side, .{ .cells = LayoutUnit.fromFloat(val) }),
+            .cells => margin.setEdge(side, .{ .cells = metrics.resolveScalar(val, .cells, axis) }),
+            .px => margin.setEdge(side, .{ .px = metrics.resolveScalar(val, .px, axis) }),
         }
     }
 
     pub fn fromStyle(style: Style) StoredStyle {
         var s = StoredStyle{};
-        s.tags.top = packDim(style.top, &s.dims[0]);
-        s.tags.right = packDim(style.right, &s.dims[1]);
-        s.tags.bottom = packDim(style.bottom, &s.dims[2]);
-        s.tags.left = packDim(style.left, &s.dims[3]);
-        s.tags.width = packDim(style.width, &s.dims[4]);
-        s.tags.height = packDim(style.height, &s.dims[5]);
-        s.tags.min_width = packDim(style.min_width, &s.dims[6]);
-        s.tags.max_width = packDim(style.max_width, &s.dims[7]);
-        s.tags.flex_basis = packDim(style.flex_basis, &s.dims[8]);
+        s.dim_tags.top = packDim(style.top, &s.dims[0]);
+        s.dim_tags.right = packDim(style.right, &s.dims[1]);
+        s.dim_tags.bottom = packDim(style.bottom, &s.dims[2]);
+        s.dim_tags.left = packDim(style.left, &s.dims[3]);
+        s.dim_tags.width = packDim(style.width, &s.dims[4]);
+        s.dim_tags.height = packDim(style.height, &s.dims[5]);
+        s.dim_tags.min_width = packDim(style.min_width, &s.dims[6]);
+        s.dim_tags.max_width = packDim(style.max_width, &s.dims[7]);
+        s.dim_tags.flex_basis = packDim(style.flex_basis, &s.dims[8]);
 
         if (style.margin) |m| {
             s.tags.has_margin = true;
@@ -792,6 +1054,7 @@ pub const StoredStyle = struct {
             if (p.right) |v| { s.tags.pad_right = true; s.padding[1] = v; }
             if (p.bottom) |v| { s.tags.pad_bottom = true; s.padding[2] = v; }
             if (p.left) |v| { s.tags.pad_left = true; s.padding[3] = v; }
+            s.tags.pad_unit = encodeOptEnum(u2, p.unit);
         }
         if (style.border) |b| {
             s.tags.has_border = true;
@@ -799,11 +1062,20 @@ pub const StoredStyle = struct {
             if (b.right) |v| { s.tags.bdr_right = true; s.border[1] = v; }
             if (b.bottom) |v| { s.tags.bdr_bottom = true; s.border[2] = v; }
             if (b.left) |v| { s.tags.bdr_left = true; s.border[3] = v; }
+            s.tags.bdr_unit = encodeOptEnum(u2, b.unit);
+        }
+        if (style.border_radius) |r| {
+            s.tags.has_border_radius = true;
+            if (r.top_left) |v| { s.tags.rad_tl = true; s.border_radius[0] = v; }
+            if (r.top_right) |v| { s.tags.rad_tr = true; s.border_radius[1] = v; }
+            if (r.bottom_right) |v| { s.tags.rad_br = true; s.border_radius[2] = v; }
+            if (r.bottom_left) |v| { s.tags.rad_bl = true; s.border_radius[3] = v; }
         }
         if (style.gap) |g| {
             s.tags.has_gap = true;
             if (g.row) |v| { s.tags.gap_row = true; s.gap[0] = v; }
             if (g.column) |v| { s.tags.gap_col = true; s.gap[1] = v; }
+            s.tags.gap_unit = encodeOptEnum(u2, g.unit);
         }
 
         if (style.flex_grow) |v| { s.tags.has_flex_grow = true; s.flex_grow = v; }
@@ -812,10 +1084,14 @@ pub const StoredStyle = struct {
         if (style.z_index) |v| { s.tags.has_z_index = true; s.z_index = v; }
         if (style.translate_x) |v| { s.tags.has_translate_x = true; s.translate_x = v; }
         if (style.translate_y) |v| { s.tags.has_translate_y = true; s.translate_y = v; }
+        if (style.font_family) |v| { s.tags.has_font_family = true; s.font_family = @intFromEnum(v); }
+        if (style.font_size) |v| { s.tags.has_font_size = true; s.font_size = v; }
+        if (style.font_weight) |v| { s.tags.has_font_weight = true; s.font_weight = @intFromEnum(v); }
+        if (style.opacity) |v| { s.tags.has_opacity = true; s.opacity = v; }
 
-        s.color = PackedColor.fromOpt(style.color);
-        s.background = PackedColor.fromOpt(style.background);
-        s.border_color = PackedColor.fromOpt(style.border_color);
+        if (style.color) |c| { s.tags.has_color = true; s.color = PackedColor.fromColor(c); }
+        if (style.background) |c| { s.tags.has_background = true; s.background = PackedColor.fromColor(c); }
+        if (style.border_color) |c| { s.tags.has_border_color = true; s.border_color = PackedColor.fromColor(c); }
 
         s.tags.bold = encodeOptBool(style.bold);
         s.tags.italic = encodeOptBool(style.italic);
@@ -826,6 +1102,13 @@ pub const StoredStyle = struct {
         s.tags.visibility = encodeOptEnum(u2, style.visibility);
         s.tags.background_pattern = encodeOptEnum(u2, style.background_pattern);
         s.tags.text_overflow = encodeOptEnum(u2, style.text_overflow);
+
+        var lh_tag: LineHeightTag = .unset;
+        if (style.line_height) |lh| switch (lh) {
+            .normal => lh_tag = .normal,
+            .multiplier => |v| { lh_tag = .multiplier; s.line_height_val = v; },
+            .px => |v| { lh_tag = .px; s.line_height_val = v; },
+        };
 
         s.enums = .{
             .position = encodeOptEnum(u3, style.position),
@@ -846,6 +1129,8 @@ pub const StoredStyle = struct {
             .pointer = encodeOptEnum(u5, style.pointer),
             .pointer_events = encodeOptEnum(u2, style.pointer_events),
             .user_select = encodeOptEnum(u2, style.user_select),
+            .font_style = encodeOptEnum(u2, style.font_style),
+            .line_height = lh_tag,
         };
         return s;
     }
@@ -853,14 +1138,14 @@ pub const StoredStyle = struct {
     pub fn toStyle(self: *const StoredStyle) Style {
         return .{
             .position = decodeOptEnum(Position, self.enums.position),
-            .top = unpackDim(self.tags.top, self.dims[0]),
-            .right = unpackDim(self.tags.right, self.dims[1]),
-            .bottom = unpackDim(self.tags.bottom, self.dims[2]),
-            .left = unpackDim(self.tags.left, self.dims[3]),
-            .width = unpackDim(self.tags.width, self.dims[4]),
-            .height = unpackDim(self.tags.height, self.dims[5]),
-            .min_width = unpackDim(self.tags.min_width, self.dims[6]),
-            .max_width = unpackDim(self.tags.max_width, self.dims[7]),
+            .top = unpackDim(self.dim_tags.top, self.dims[0]),
+            .right = unpackDim(self.dim_tags.right, self.dims[1]),
+            .bottom = unpackDim(self.dim_tags.bottom, self.dims[2]),
+            .left = unpackDim(self.dim_tags.left, self.dims[3]),
+            .width = unpackDim(self.dim_tags.width, self.dims[4]),
+            .height = unpackDim(self.dim_tags.height, self.dims[5]),
+            .min_width = unpackDim(self.dim_tags.min_width, self.dims[6]),
+            .max_width = unpackDim(self.dim_tags.max_width, self.dims[7]),
             .margin = if (self.tags.has_margin) .{
                 .top = unpackMargin(self.tags.margin_top, self.margin[0]),
                 .right = unpackMargin(self.tags.margin_right, self.margin[1]),
@@ -872,15 +1157,23 @@ pub const StoredStyle = struct {
                 .right = if (self.tags.pad_right) self.padding[1] else null,
                 .bottom = if (self.tags.pad_bottom) self.padding[2] else null,
                 .left = if (self.tags.pad_left) self.padding[3] else null,
+                .unit = decodeOptEnum(LengthUnit, self.tags.pad_unit),
             } else null,
             .border = if (self.tags.has_border) .{
                 .top = if (self.tags.bdr_top) self.border[0] else null,
                 .right = if (self.tags.bdr_right) self.border[1] else null,
                 .bottom = if (self.tags.bdr_bottom) self.border[2] else null,
                 .left = if (self.tags.bdr_left) self.border[3] else null,
+                .unit = decodeOptEnum(LengthUnit, self.tags.bdr_unit),
             } else null,
             .border_style = decodeOptEnum(BorderStyle, self.enums.border_style),
-            .border_color = self.border_color.toOpt(),
+            .border_color = if (self.tags.has_border_color) self.border_color.toColor() else null,
+            .border_radius = if (self.tags.has_border_radius) .{
+                .top_left = if (self.tags.rad_tl) self.border_radius[0] else null,
+                .top_right = if (self.tags.rad_tr) self.border_radius[1] else null,
+                .bottom_right = if (self.tags.rad_br) self.border_radius[2] else null,
+                .bottom_left = if (self.tags.rad_bl) self.border_radius[3] else null,
+            } else null,
             .display = decodeOptEnum(Display, self.enums.display),
             .overflow = decodeOptEnum(Overflow, self.enums.overflow),
             .text_overflow = decodeOptEnum(TextOverflow, self.tags.text_overflow),
@@ -889,6 +1182,16 @@ pub const StoredStyle = struct {
             .white_space = decodeOptEnum(WhiteSpace, self.enums.white_space),
             .word_break = decodeOptEnum(WordBreak, self.enums.word_break),
             .overflow_wrap = decodeOptEnum(OverflowWrap, self.enums.overflow_wrap),
+            .font_family = if (self.tags.has_font_family) @enumFromInt(self.font_family) else null,
+            .font_size = if (self.tags.has_font_size) self.font_size else null,
+            .font_weight = if (self.tags.has_font_weight) @enumFromInt(self.font_weight) else null,
+            .font_style = decodeOptEnum(FontStyle, self.enums.font_style),
+            .line_height = switch (self.enums.line_height) {
+                .unset => null,
+                .normal => .normal,
+                .multiplier => .{ .multiplier = self.line_height_val },
+                .px => .{ .px = self.line_height_val },
+            },
             .flex_direction = decodeOptEnum(FlexDirection, self.enums.flex_direction),
             .flex_wrap = decodeOptEnum(FlexWrap, self.enums.flex_wrap),
             .justify_content = decodeOptEnum(JustifyContent, self.enums.justify_content),
@@ -897,14 +1200,15 @@ pub const StoredStyle = struct {
             .align_content = decodeOptEnum(AlignContent, self.enums.align_content),
             .flex_grow = if (self.tags.has_flex_grow) self.flex_grow else null,
             .flex_shrink = if (self.tags.has_flex_shrink) self.flex_shrink else null,
-            .flex_basis = unpackDim(self.tags.flex_basis, self.dims[8]),
+            .flex_basis = unpackDim(self.dim_tags.flex_basis, self.dims[8]),
             .order = if (self.tags.has_order) self.order else null,
             .gap = if (self.tags.has_gap) .{
                 .row = if (self.tags.gap_row) self.gap[0] else null,
                 .column = if (self.tags.gap_col) self.gap[1] else null,
+                .unit = decodeOptEnum(LengthUnit, self.tags.gap_unit),
             } else null,
-            .color = self.color.toOpt(),
-            .background = self.background.toOpt(),
+            .color = if (self.tags.has_color) self.color.toColor() else null,
+            .background = if (self.tags.has_background) self.background.toColor() else null,
             .background_pattern = decodeOptEnum(BackgroundPattern, self.tags.background_pattern),
             .bold = decodeOptBool(self.tags.bold),
             .italic = decodeOptBool(self.tags.italic),
@@ -919,6 +1223,7 @@ pub const StoredStyle = struct {
             .z_index = if (self.tags.has_z_index) self.z_index else null,
             .translate_x = if (self.tags.has_translate_x) self.translate_x else null,
             .translate_y = if (self.tags.has_translate_y) self.translate_y else null,
+            .opacity = if (self.tags.has_opacity) self.opacity else null,
         };
     }
 
@@ -935,41 +1240,53 @@ pub const StoredStyle = struct {
     }
 
     pub fn applyToMasked(self: *const StoredStyle, mask: StyleMask, result: *ComputedStyle) void {
+        self.applyToMaskedWithMetrics(mask, result, .{});
+    }
+
+    pub fn applyToMaskedWithMetrics(self: *const StoredStyle, mask: StyleMask, result: *ComputedStyle, metrics: ViewportMetrics) void {
         if (mask.isEmpty()) return;
         if (mask.position) {
             if (decodeOptEnum(Position, self.enums.position)) |v| result.position = v;
-            applyDim(self.tags.top, self.dims[0], &result.dims, .top);
-            applyDim(self.tags.right, self.dims[1], &result.dims, .right);
-            applyDim(self.tags.bottom, self.dims[2], &result.dims, .bottom);
-            applyDim(self.tags.left, self.dims[3], &result.dims, .left);
+            applyDim(self.dim_tags.top, self.dims[0], &result.dims, .top);
+            applyDim(self.dim_tags.right, self.dims[1], &result.dims, .right);
+            applyDim(self.dim_tags.bottom, self.dims[2], &result.dims, .bottom);
+            applyDim(self.dim_tags.left, self.dims[3], &result.dims, .left);
         }
         if (mask.size) {
-            applyDim(self.tags.width, self.dims[4], &result.dims, .width);
-            applyDim(self.tags.height, self.dims[5], &result.dims, .height);
-            applyDim(self.tags.min_width, self.dims[6], &result.dims, .min_width);
-            applyDim(self.tags.max_width, self.dims[7], &result.dims, .max_width);
+            applyDim(self.dim_tags.width, self.dims[4], &result.dims, .width);
+            applyDim(self.dim_tags.height, self.dims[5], &result.dims, .height);
+            applyDim(self.dim_tags.min_width, self.dims[6], &result.dims, .min_width);
+            applyDim(self.dim_tags.max_width, self.dims[7], &result.dims, .max_width);
         }
         if (mask.edges) {
             if (self.tags.has_margin) {
-                applyMargin(self.tags.margin_top, self.margin[0], &result.margin, .top);
-                applyMargin(self.tags.margin_right, self.margin[1], &result.margin, .right);
-                applyMargin(self.tags.margin_bottom, self.margin[2], &result.margin, .bottom);
-                applyMargin(self.tags.margin_left, self.margin[3], &result.margin, .left);
+                applyMargin(self.tags.margin_top, self.margin[0], &result.margin, .top, metrics);
+                applyMargin(self.tags.margin_right, self.margin[1], &result.margin, .right, metrics);
+                applyMargin(self.tags.margin_bottom, self.margin[2], &result.margin, .bottom, metrics);
+                applyMargin(self.tags.margin_left, self.margin[3], &result.margin, .left, metrics);
             }
             if (self.tags.has_padding) {
-                if (self.tags.pad_top) result.padding.top = LayoutUnit.fromFloat(self.padding[0]);
-                if (self.tags.pad_right) result.padding.right = LayoutUnit.fromFloat(self.padding[1]);
-                if (self.tags.pad_bottom) result.padding.bottom = LayoutUnit.fromFloat(self.padding[2]);
-                if (self.tags.pad_left) result.padding.left = LayoutUnit.fromFloat(self.padding[3]);
+                const unit = decodeOptEnum(LengthUnit, self.tags.pad_unit) orelse .cells;
+                if (self.tags.pad_top) result.padding.top = metrics.resolveScalar(self.padding[0], unit, .vertical);
+                if (self.tags.pad_right) result.padding.right = metrics.resolveScalar(self.padding[1], unit, .horizontal);
+                if (self.tags.pad_bottom) result.padding.bottom = metrics.resolveScalar(self.padding[2], unit, .vertical);
+                if (self.tags.pad_left) result.padding.left = metrics.resolveScalar(self.padding[3], unit, .horizontal);
             }
             if (self.tags.has_border) {
-                if (self.tags.bdr_top) result.border.top = LayoutUnit.fromFloat(self.border[0]);
-                if (self.tags.bdr_right) result.border.right = LayoutUnit.fromFloat(self.border[1]);
-                if (self.tags.bdr_bottom) result.border.bottom = LayoutUnit.fromFloat(self.border[2]);
-                if (self.tags.bdr_left) result.border.left = LayoutUnit.fromFloat(self.border[3]);
+                const unit = decodeOptEnum(LengthUnit, self.tags.bdr_unit) orelse .cells;
+                if (self.tags.bdr_top) result.border.top = metrics.resolveScalar(self.border[0], unit, .vertical);
+                if (self.tags.bdr_right) result.border.right = metrics.resolveScalar(self.border[1], unit, .horizontal);
+                if (self.tags.bdr_bottom) result.border.bottom = metrics.resolveScalar(self.border[2], unit, .vertical);
+                if (self.tags.bdr_left) result.border.left = metrics.resolveScalar(self.border[3], unit, .horizontal);
             }
             if (decodeOptEnum(BorderStyle, self.enums.border_style)) |v| result.border_style = v;
-            if (self.border_color.toOpt()) |v| result.border_color = v;
+            if (self.tags.has_border_color) result.border_color = self.border_color.toColor();
+            if (self.tags.has_border_radius) {
+                if (self.tags.rad_tl) result.border_radius.top_left = self.border_radius[0];
+                if (self.tags.rad_tr) result.border_radius.top_right = self.border_radius[1];
+                if (self.tags.rad_br) result.border_radius.bottom_right = self.border_radius[2];
+                if (self.tags.rad_bl) result.border_radius.bottom_left = self.border_radius[3];
+            }
         }
         if (mask.display) {
             if (decodeOptEnum(Display, self.enums.display)) |v| result.display = v;
@@ -982,6 +1299,16 @@ pub const StoredStyle = struct {
             if (decodeOptEnum(WhiteSpace, self.enums.white_space)) |v| result.white_space = v;
             if (decodeOptEnum(WordBreak, self.enums.word_break)) |v| result.word_break = v;
             if (decodeOptEnum(OverflowWrap, self.enums.overflow_wrap)) |v| result.overflow_wrap = v;
+            if (self.tags.has_font_family) result.font_family = @enumFromInt(self.font_family);
+            if (self.tags.has_font_size) result.font_size = self.font_size;
+            if (self.tags.has_font_weight) result.font_weight = @enumFromInt(self.font_weight);
+            if (decodeOptEnum(FontStyle, self.enums.font_style)) |v| result.font_style = v;
+            switch (self.enums.line_height) {
+                .unset => {},
+                .normal => result.line_height = .normal,
+                .multiplier => result.line_height = .{ .multiplier = self.line_height_val },
+                .px => result.line_height = .{ .px = self.line_height_val },
+            }
         }
         if (mask.flex) {
             if (decodeOptEnum(FlexDirection, self.enums.flex_direction)) |v| result.flex_direction = v;
@@ -992,16 +1319,17 @@ pub const StoredStyle = struct {
             if (decodeOptEnum(AlignContent, self.enums.align_content)) |v| result.align_content = v;
             if (self.tags.has_flex_grow) result.flex_grow = self.flex_grow;
             if (self.tags.has_flex_shrink) result.flex_shrink = self.flex_shrink;
-            applyDim(self.tags.flex_basis, self.dims[8], &result.dims, .flex_basis);
+            applyDim(self.dim_tags.flex_basis, self.dims[8], &result.dims, .flex_basis);
             if (self.tags.has_order) result.order = self.order;
             if (self.tags.has_gap) {
-                if (self.tags.gap_row) result.gap.row = LayoutUnit.fromFloat(self.gap[0]);
-                if (self.tags.gap_col) result.gap.column = LayoutUnit.fromFloat(self.gap[1]);
+                const unit = decodeOptEnum(LengthUnit, self.tags.gap_unit) orelse .cells;
+                if (self.tags.gap_row) result.gap.row = metrics.resolveScalar(self.gap[0], unit, .vertical);
+                if (self.tags.gap_col) result.gap.column = metrics.resolveScalar(self.gap[1], unit, .horizontal);
             }
         }
         if (mask.paint) {
-            if (self.color.toOpt()) |v| result.color = v;
-            if (self.background.toOpt()) |v| result.background = v;
+            if (self.tags.has_color) result.color = self.color.toColor();
+            if (self.tags.has_background) result.background = self.background.toColor();
             if (decodeOptEnum(BackgroundPattern, self.tags.background_pattern)) |v| result.paint_flags.background_pattern = v;
             if (self.tags.bold != 0) result.paint_flags.bold = self.tags.bold;
             if (self.tags.italic != 0) result.paint_flags.italic = self.tags.italic;
@@ -1016,8 +1344,9 @@ pub const StoredStyle = struct {
             if (decodeOptEnum(PointerEvents, self.enums.pointer_events)) |v| result.pointer_events = v;
             if (decodeOptEnum(UserSelect, self.enums.user_select)) |v| result.user_select = v;
             if (self.tags.has_z_index) result.z_index = self.z_index;
-            if (self.tags.has_translate_x) result.translate_x = LayoutUnit.fromFloat(self.translate_x);
-            if (self.tags.has_translate_y) result.translate_y = LayoutUnit.fromFloat(self.translate_y);
+            if (self.tags.has_translate_x) result.translate_x = metrics.resolveScalar(self.translate_x, .cells, .horizontal);
+            if (self.tags.has_translate_y) result.translate_y = metrics.resolveScalar(self.translate_y, .cells, .vertical);
+            if (self.tags.has_opacity) result.opacity = self.opacity;
         }
     }
 };
@@ -1045,6 +1374,7 @@ pub const Style = struct {
     border: ?EdgeDecl = null,
     border_style: ?BorderStyle = null,
     border_color: ?Color = null,
+    border_radius: ?CornerRadiiDecl = null,
 
     display: ?Display = null,
     overflow: ?Overflow = null,
@@ -1055,6 +1385,12 @@ pub const Style = struct {
     white_space: ?WhiteSpace = null,
     word_break: ?WordBreak = null,
     overflow_wrap: ?OverflowWrap = null,
+
+    font_family: ?FontFamilyId = null,
+    font_size: ?f32 = null,
+    font_weight: ?FontWeight = null,
+    font_style: ?FontStyle = null,
+    line_height: ?LineHeight = null,
 
     flex_direction: ?FlexDirection = null,
     flex_wrap: ?FlexWrap = null,
@@ -1085,6 +1421,7 @@ pub const Style = struct {
     z_index: ?i32 = null,
     translate_x: ?f32 = null,
     translate_y: ?f32 = null,
+    opacity: ?f32 = null,
 
     /// Merge `over` on top of `base`: later non-null declarations win, and
     /// per-side box declarations merge side by side.
@@ -1131,6 +1468,10 @@ pub const Style = struct {
 
     /// Applies only the property groups marked in `mask` onto `result`.
     pub fn applyToMasked(self: *const Style, mask: StyleMask, result: *ComputedStyle) void {
+        self.applyToMaskedWithMetrics(mask, result, .{});
+    }
+
+    pub fn applyToMaskedWithMetrics(self: *const Style, mask: StyleMask, result: *ComputedStyle, metrics: ViewportMetrics) void {
         if (mask.isEmpty()) return;
         if (mask.position) {
             if (self.position) |v| result.position = v;
@@ -1147,25 +1488,33 @@ pub const Style = struct {
         }
         if (mask.edges) {
             if (self.margin) |decl| {
-                if (decl.top) |v| result.margin.setDecl(.top, v);
-                if (decl.right) |v| result.margin.setDecl(.right, v);
-                if (decl.bottom) |v| result.margin.setDecl(.bottom, v);
-                if (decl.left) |v| result.margin.setDecl(.left, v);
+                if (decl.top) |v| result.margin.setDeclWithMetrics(.top, v, metrics);
+                if (decl.right) |v| result.margin.setDeclWithMetrics(.right, v, metrics);
+                if (decl.bottom) |v| result.margin.setDeclWithMetrics(.bottom, v, metrics);
+                if (decl.left) |v| result.margin.setDeclWithMetrics(.left, v, metrics);
             }
             if (self.padding) |decl| {
-                if (decl.top) |v| result.padding.top = LayoutUnit.fromFloat(v);
-                if (decl.right) |v| result.padding.right = LayoutUnit.fromFloat(v);
-                if (decl.bottom) |v| result.padding.bottom = LayoutUnit.fromFloat(v);
-                if (decl.left) |v| result.padding.left = LayoutUnit.fromFloat(v);
+                const unit = decl.unit orelse .cells;
+                if (decl.top) |v| result.padding.top = metrics.resolveScalar(v, unit, .vertical);
+                if (decl.right) |v| result.padding.right = metrics.resolveScalar(v, unit, .horizontal);
+                if (decl.bottom) |v| result.padding.bottom = metrics.resolveScalar(v, unit, .vertical);
+                if (decl.left) |v| result.padding.left = metrics.resolveScalar(v, unit, .horizontal);
             }
             if (self.border) |decl| {
-                if (decl.top) |v| result.border.top = LayoutUnit.fromFloat(v);
-                if (decl.right) |v| result.border.right = LayoutUnit.fromFloat(v);
-                if (decl.bottom) |v| result.border.bottom = LayoutUnit.fromFloat(v);
-                if (decl.left) |v| result.border.left = LayoutUnit.fromFloat(v);
+                const unit = decl.unit orelse .cells;
+                if (decl.top) |v| result.border.top = metrics.resolveScalar(v, unit, .vertical);
+                if (decl.right) |v| result.border.right = metrics.resolveScalar(v, unit, .horizontal);
+                if (decl.bottom) |v| result.border.bottom = metrics.resolveScalar(v, unit, .vertical);
+                if (decl.left) |v| result.border.left = metrics.resolveScalar(v, unit, .horizontal);
             }
             if (self.border_style) |v| result.border_style = v;
             if (self.border_color) |v| result.border_color = v;
+            if (self.border_radius) |decl| {
+                if (decl.top_left) |v| result.border_radius.top_left = v;
+                if (decl.top_right) |v| result.border_radius.top_right = v;
+                if (decl.bottom_right) |v| result.border_radius.bottom_right = v;
+                if (decl.bottom_left) |v| result.border_radius.bottom_left = v;
+            }
         }
         if (mask.display) {
             if (self.display) |v| result.display = v;
@@ -1178,6 +1527,11 @@ pub const Style = struct {
             if (self.white_space) |v| result.white_space = v;
             if (self.word_break) |v| result.word_break = v;
             if (self.overflow_wrap) |v| result.overflow_wrap = v;
+            if (self.font_family) |v| result.font_family = v;
+            if (self.font_size) |v| result.font_size = v;
+            if (self.font_weight) |v| result.font_weight = v;
+            if (self.font_style) |v| result.font_style = v;
+            if (self.line_height) |v| result.line_height = v;
         }
         if (mask.flex) {
             if (self.flex_direction) |v| result.flex_direction = v;
@@ -1191,8 +1545,9 @@ pub const Style = struct {
             if (self.flex_basis) |v| result.dims.set(.flex_basis, ComputedDimension.fromDecl(v));
             if (self.order) |v| result.order = v;
             if (self.gap) |decl| {
-                if (decl.row) |v| result.gap.row = LayoutUnit.fromFloat(v);
-                if (decl.column) |v| result.gap.column = LayoutUnit.fromFloat(v);
+                const unit = decl.unit orelse .cells;
+                if (decl.row) |v| result.gap.row = metrics.resolveScalar(v, unit, .vertical);
+                if (decl.column) |v| result.gap.column = metrics.resolveScalar(v, unit, .horizontal);
             }
         }
         if (mask.paint) {
@@ -1212,20 +1567,21 @@ pub const Style = struct {
             if (self.pointer_events) |v| result.pointer_events = v;
             if (self.user_select) |v| result.user_select = v;
             if (self.z_index) |v| result.z_index = v;
-            if (self.translate_x) |v| result.translate_x = LayoutUnit.fromFloat(v);
-            if (self.translate_y) |v| result.translate_y = LayoutUnit.fromFloat(v);
+            if (self.translate_x) |v| result.translate_x = metrics.resolveScalar(v, .cells, .horizontal);
+            if (self.translate_y) |v| result.translate_y = metrics.resolveScalar(v, .cells, .vertical);
+            if (self.opacity) |v| result.opacity = v;
         }
     }
 
     fn fieldGroupName(comptime name: []const u8) std.meta.FieldEnum(StyleMask) {
         if (comptime inList(name, &.{ "position", "top", "right", "bottom", "left" })) return .position;
         if (comptime inList(name, &.{ "width", "height", "min_width", "max_width" })) return .size;
-        if (comptime inList(name, &.{ "margin", "padding", "border", "border_style", "border_color" })) return .edges;
+        if (comptime inList(name, &.{ "margin", "padding", "border", "border_style", "border_color", "border_radius" })) return .edges;
         if (comptime inList(name, &.{ "display", "overflow", "text_overflow", "text_align", "visibility" })) return .display;
-        if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap" })) return .text_flow;
+        if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap", "font_family", "font_size", "font_weight", "font_style", "line_height" })) return .text_flow;
         if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
         if (comptime inList(name, &.{ "color", "background", "background_pattern", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
-        if (comptime inList(name, &.{ "pointer", "pointer_events", "user_select", "z_index", "translate_x", "translate_y" })) return .other;
+        if (comptime inList(name, &.{ "pointer", "pointer_events", "user_select", "z_index", "translate_x", "translate_y", "opacity" })) return .other;
         @compileError("unmapped Style field: " ++ name);
     }
 
@@ -1257,6 +1613,7 @@ pub const ComputedStyle = struct {
     border: Edges = .{},
     border_style: BorderStyle = .single,
     border_color: ?Color = null,
+    border_radius: CornerRadii = .{},
 
     display: Display = .block,
     overflow: Overflow = .visible,
@@ -1267,6 +1624,12 @@ pub const ComputedStyle = struct {
     white_space: WhiteSpace = .normal,
     word_break: WordBreak = .normal,
     overflow_wrap: OverflowWrap = .normal,
+
+    font_family: FontFamilyId = .system_ui,
+    font_size: f32 = 13.0,
+    font_weight: FontWeight = .normal,
+    font_style: FontStyle = .normal,
+    line_height: LineHeight = .normal,
 
     flex_direction: FlexDirection = .row,
     flex_wrap: FlexWrap = .nowrap,
@@ -1292,6 +1655,7 @@ pub const ComputedStyle = struct {
     z_index: i32 = 0,
     translate_x: LayoutUnit = LayoutUnit.zero,
     translate_y: LayoutUnit = LayoutUnit.zero,
+    opacity: f32 = 1.0,
 
     pub inline fn dim(self: ComputedStyle, comptime slot: DimSlot) ComputedDimension {
         return self.dims.get(slot);
@@ -1343,6 +1707,11 @@ pub const ComputedStyle = struct {
         result.white_space = parent.white_space;
         result.word_break = parent.word_break;
         result.overflow_wrap = parent.overflow_wrap;
+        result.font_family = parent.font_family;
+        result.font_size = parent.font_size;
+        result.font_weight = parent.font_weight;
+        result.font_style = parent.font_style;
+        result.line_height = parent.line_height;
         result.pointer = parent.pointer;
         result.pointer_events = parent.pointer_events;
         result.user_select = parent.user_select;

@@ -33,8 +33,8 @@ pub const TextCursor = struct {
     }
 };
 
-/// DECSCUSR cursor shapes supported by terminal emulators.
-pub const CursorShape = enum { block, underline, bar };
+/// DECSCUSR cursor shapes supported by terminal emulators (shared with GUI).
+pub const CursorShape = @import("../style/style.zig").CursorShape;
 
 /// Selects the hardware cursor shape and whether the terminal blinks it.
 /// Uses DECSCUSR (`CSI Ps SP q`); terminals that do not support it keep their

@@ -40,9 +40,10 @@ pub const Modifiers = packed struct {
     shift: bool = false,
     ctrl: bool = false,
     alt: bool = false,
+    meta: bool = false,
 
     pub fn eql(a: Modifiers, b: Modifiers) bool {
-        return @as(u3, @bitCast(a)) == @as(u3, @bitCast(b));
+        return @as(u4, @bitCast(a)) == @as(u4, @bitCast(b));
     }
 };
 
@@ -51,7 +52,7 @@ pub const Modifiers = packed struct {
 /// ported keybinding/editor code can consume the DOM contract instead of a
 /// terminal-only key union.
 pub const KeyboardEvent = struct {
-    pub const Type = enum { key_down, key_press };
+    pub const Type = enum { key_down, key_up, key_press };
 
     type: Type = .key_down,
     /// `KeyboardEvent.key`: a named key ("ArrowUp") or the produced character.
@@ -265,6 +266,7 @@ fn setCharacter(out: *KeyboardEvent, key_text: []const u8, codepoint: u21, mods:
     out.shift_key = mods.shift or infersShift(codepoint);
     out.ctrl_key = mods.ctrl;
     out.alt_key = mods.alt;
+    out.meta_key = mods.meta;
 }
 
 /// Builds the browser-shaped keydown event for one decoded terminal key.
@@ -274,6 +276,7 @@ pub fn keyboardEventFor(key: Key, mods: Modifiers) KeyboardEvent {
     var out = KeyboardEvent{
         .ctrl_key = mods.ctrl,
         .alt_key = mods.alt,
+        .meta_key = mods.meta,
     };
     if (namedKeyInfo(key)) |named| {
         out.key = named.key;
@@ -307,11 +310,19 @@ pub const KeyDefaultAction = struct {
     run: *const fn (*anyopaque, *KeyEvent) bool,
 };
 
+pub const KeyKind = enum { down, up };
+
 pub const KeyEvent = struct {
     /// True only while a native control is applying an uncanceled keydown.
     in_default_action: bool = false,
+    kind: KeyKind = .down,
     key: Key,
     mods: Modifiers = .{},
+    repeat: bool = false,
+    is_composing: bool = false,
+    /// Optional OS-reported DOM physical key code (e.g. "KeyA", "BracketLeft").
+    /// When empty, `asKeyboardEvent()` falls back to US-layout inference.
+    physical_code: []const u8 = "",
     /// Bracketed-paste content is text input, not a key press: the host must
     /// deliver it to the focused text surface without running keybindings or
     /// treating its first character as a shortcut.
@@ -391,10 +402,49 @@ pub const KeyEvent = struct {
         self.immediate_stopped = true;
     }
 
-    /// The browser-shaped keydown event for this decoded terminal key. The
-    /// text phase (keypress/beforeinput) is separate.
+    /// The browser-shaped keyboard event for this key event. The text phase
+    /// (keypress/beforeinput) is separate.
     pub fn asKeyboardEvent(self: *const KeyEvent) KeyboardEvent {
-        return keyboardEventFor(self.key, self.mods);
+        var ev = keyboardEventFor(self.key, self.mods);
+        ev.type = if (self.kind == .up) .key_up else .key_down;
+        ev.repeat = self.repeat;
+        ev.is_composing = self.is_composing;
+        if (self.physical_code.len != 0) ev.code = self.physical_code;
+        return ev;
+    }
+};
+
+pub const CompositionKind = enum { start, update, end };
+
+/// IME composition lifecycle event (`compositionstart` / `compositionupdate` /
+/// `compositionend`), dispatched capture -> target -> bubble on the focused
+/// element.
+pub const CompositionEvent = struct {
+    kind: CompositionKind,
+    /// Current marked (preedit) UTF-8 text on `update`, or committed text on `end`.
+    data: []const u8 = "",
+    /// Selected clause byte range inside `data` (for thick-underline feedback).
+    selected_start: usize = 0,
+    selected_end: usize = 0,
+    target: ?*dom.Node = null,
+    document: ?*dom.Document = null,
+    current_target: ?*dom.Node = null,
+    phase: Phase = .target,
+    default_prevented: bool = false,
+    propagation_stopped: bool = false,
+    immediate_stopped: bool = false,
+
+    pub fn preventDefault(self: *CompositionEvent) void {
+        self.default_prevented = true;
+    }
+
+    pub fn stopPropagation(self: *CompositionEvent) void {
+        self.propagation_stopped = true;
+    }
+
+    pub fn stopImmediatePropagation(self: *CompositionEvent) void {
+        self.propagation_stopped = true;
+        self.immediate_stopped = true;
     }
 };
 
@@ -456,8 +506,12 @@ pub const MouseButton = enum { none, left, middle, right };
 
 pub const MouseBoundary = enum { out, leave, over, enter };
 pub const MouseKind = enum { down, move, up, click, dblclick, wheel, cancel };
+pub const WheelMode = enum(u1) { line, pixel };
 
-/// A mouse event in terminal-cell coordinates, both zero-based.
+/// A mouse event in viewport coordinates. TUI callers populate zero-based cell
+/// coordinates (`x`, `y`); GUI callers also populate sub-pixel logical
+/// coordinates (`client_x`, `client_y`, `has_client_coords = true`) and smooth
+/// pixel wheel deltas (`wheel_mode = .pixel`).
 pub const MouseEvent = struct {
     kind: MouseKind = .down,
     /// Window input and its derived events carry the browser's isTrusted
@@ -469,6 +523,9 @@ pub const MouseEvent = struct {
     related_target: ?*dom.Node = null,
     x: usize = 0,
     y: usize = 0,
+    client_x: f32 = 0,
+    client_y: f32 = 0,
+    has_client_coords: bool = false,
     button: MouseButton = .none,
     mods: Modifiers = .{},
     /// UI Events' click count: 1 for a single click, 2 for a double click,
@@ -480,6 +537,9 @@ pub const MouseEvent = struct {
     /// scrolls down or right.
     delta_x: i32 = 0,
     delta_y: i32 = 0,
+    wheel_mode: WheelMode = .line,
+    wheel_delta_x_px: f32 = 0,
+    wheel_delta_y_px: f32 = 0,
     /// The node hit by the pointer.
     target: ?*dom.Node = null,
     /// The document whose event path this event is following.
@@ -490,6 +550,16 @@ pub const MouseEvent = struct {
     default_prevented: bool = false,
     propagation_stopped: bool = false,
     immediate_stopped: bool = false,
+
+    pub fn logicalX(self: *const MouseEvent) style_mod.LayoutUnit {
+        if (self.has_client_coords) return style_mod.LayoutUnit.fromFloat(self.client_x);
+        return style_mod.LayoutUnit.fromUsize(self.x).add(style_mod.LayoutUnit.half);
+    }
+
+    pub fn logicalY(self: *const MouseEvent) style_mod.LayoutUnit {
+        if (self.has_client_coords) return style_mod.LayoutUnit.fromFloat(self.client_y);
+        return style_mod.LayoutUnit.fromUsize(self.y).add(style_mod.LayoutUnit.half);
+    }
 
     pub fn preventDefault(self: *MouseEvent) void {
         if (self.kind != .cancel) self.default_prevented = true;
@@ -573,6 +643,10 @@ pub const Listener = struct {
     context: ?*anyopaque = null,
     capture: bool = false,
     key_down: ?*const fn (context: ?*anyopaque, event: *KeyEvent) void = null,
+    key_up: ?*const fn (context: ?*anyopaque, event: *KeyEvent) void = null,
+    composition_start: ?*const fn (context: ?*anyopaque, event: *CompositionEvent) void = null,
+    composition_update: ?*const fn (context: ?*anyopaque, event: *CompositionEvent) void = null,
+    composition_end: ?*const fn (context: ?*anyopaque, event: *CompositionEvent) void = null,
     mouse_down: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_move: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_out: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
@@ -597,6 +671,10 @@ pub const Listener = struct {
         return a.context == b.context and
             a.capture == b.capture and
             a.key_down == b.key_down and
+            a.key_up == b.key_up and
+            a.composition_start == b.composition_start and
+            a.composition_update == b.composition_update and
+            a.composition_end == b.composition_end and
             a.mouse_down == b.mouse_down and
             a.mouse_move == b.mouse_move and
             a.mouse_out == b.mouse_out and
@@ -676,6 +754,144 @@ pub fn dispatchKey(document: *dom.Document, key: Key, mods: Modifiers) KeyEvent 
     var event = KeyEvent{ .key = key, .mods = mods };
     dispatchEvent(document, &event);
     return event;
+}
+
+pub fn dispatchKeyUp(document: *dom.Document, key: Key, mods: Modifiers) KeyEvent {
+    var event = KeyEvent{ .kind = .up, .key = key, .mods = mods };
+    dispatchEvent(document, &event);
+    return event;
+}
+
+/// Dispatches an IME composition event (`start`, `update`, `end`) to the active
+/// element (or root fallback) through capture -> target -> bubble.
+pub fn dispatchComposition(document: *dom.Document, event: *CompositionEvent) bool {
+    const target = activeElement(document) orelse return false;
+    const lifetime = document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
+    event.target = target;
+    event.document = document;
+    event.current_target = null;
+    event.phase = .target;
+    event.default_prevented = false;
+    event.propagation_stopped = false;
+    event.immediate_stopped = false;
+
+    if (!event.propagation_stopped) invokeCompositionListenerEntries(&document.window_listeners, event, true);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeCompositionListenerEntries(&document.document_listeners, event, true);
+    if (!lifetime.isCurrent()) return false;
+    if (document.active_capture_listeners != 0) {
+        dispatchCompositionCapture(target, event, lifetime);
+        if (!lifetime.isCurrent()) return false;
+    }
+    if (!event.propagation_stopped) dispatchCompositionAtTarget(target, event);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) dispatchCompositionBubble(target, event, lifetime);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeCompositionListenerEntries(&document.document_listeners, event, false);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeCompositionListenerEntries(&document.window_listeners, event, false);
+    return event.default_prevented or event.propagation_stopped;
+}
+
+fn invokeCompositionListener(listener: Listener, event: *CompositionEvent) void {
+    const handler = switch (event.kind) {
+        .start => listener.composition_start,
+        .update => listener.composition_update,
+        .end => listener.composition_end,
+    } orelse return;
+    handler(listener.context, event);
+}
+
+fn invokeCompositionListenerEntries(entries: *const std.ArrayList(ListenerEntry), event: *CompositionEvent, capture: bool) void {
+    const end = entries.items.len;
+    var index: usize = 0;
+    while (index < end and index < entries.items.len) : (index += 1) {
+        const entry = entries.items[index];
+        if (entry.removed) continue;
+        if (entry.listener.capture != capture) continue;
+        if (event.immediate_stopped) return;
+        invokeCompositionListener(entry.listener, event);
+    }
+}
+
+fn dispatchCompositionCapture(target: *dom.Node, event: *CompositionEvent, lifetime: dom.Document.Generation) void {
+    var ancestors: [max_stack_ancestors]*dom.Node = undefined;
+    var count: usize = 0;
+    var any_listeners = false;
+    var cur = target.parent;
+    while (cur) |node| : (cur = node.parent) {
+        if (count == max_stack_ancestors) return;
+        ancestors[count] = node;
+        count += 1;
+        if (node.bits.has_listeners) any_listeners = true;
+    }
+    if (!any_listeners) return;
+    for (ancestors[0..count]) |node| _ = node.retain();
+    defer if (lifetime.isCurrent()) {
+        for (ancestors[0..count]) |node| node.release();
+    };
+    var i = count;
+    while (i > 0) {
+        i -= 1;
+        if (!lifetime.isCurrent() or event.propagation_stopped) return;
+        const node = ancestors[i];
+        if (!node.bits.has_listeners) continue;
+        const rare = node.rareData() orelse continue;
+        event.current_target = node;
+        event.phase = .capture;
+        var listeners = ListenerIterator.fromRare(node, rare);
+        while (listeners.next()) |listener| {
+            if (event.immediate_stopped) return;
+            if (!listener.capture) continue;
+            invokeCompositionListener(listener, event);
+        }
+    }
+}
+
+fn dispatchCompositionAtTarget(target: *dom.Node, event: *CompositionEvent) void {
+    if (!target.bits.has_listeners) return;
+    const rare = target.rareData() orelse return;
+    if (rare.listeners.items.len == 0) return;
+    event.current_target = target;
+    event.phase = .target;
+    var listeners = ListenerIterator.fromRare(target, rare);
+    while (listeners.next()) |listener| {
+        if (event.immediate_stopped) return;
+        invokeCompositionListener(listener, event);
+    }
+}
+
+fn dispatchCompositionBubble(target: *dom.Node, event: *CompositionEvent, lifetime: dom.Document.Generation) void {
+    var current = target.parent;
+    while (current) |node| {
+        if (event.propagation_stopped) return;
+        if (!node.bits.has_listeners) {
+            current = node.parent;
+            continue;
+        }
+        const rare = node.rareData() orelse {
+            current = node.parent;
+            continue;
+        };
+        if (rare.listeners.items.len == 0) {
+            current = node.parent;
+            continue;
+        }
+        event.current_target = node;
+        event.phase = .bubble;
+        _ = node.retain();
+        var listeners = ListenerIterator.fromRare(node, rare);
+        while (listeners.next()) |listener| {
+            if (event.immediate_stopped) break;
+            if (listener.capture) continue;
+            invokeCompositionListener(listener, event);
+        }
+        if (!lifetime.isCurrent()) return;
+        current = node.parent;
+        node.release();
+    }
 }
 
 /// Dispatches an already constructed key event, as `dispatchKey` does. This is
@@ -863,6 +1079,14 @@ pub fn dispatchSyntheticKey(target: *dom.Node, event: *KeyEvent) bool {
     return !event.default_prevented;
 }
 
+fn invokeKeyListener(listener: Listener, event: *KeyEvent) void {
+    const handler = switch (event.kind) {
+        .down => listener.key_down,
+        .up => listener.key_up,
+    } orelse return;
+    handler(listener.context, event);
+}
+
 fn invokeKeyListenerEntries(entries: *const std.ArrayList(ListenerEntry), event: *KeyEvent, capture: bool) void {
     const end = entries.items.len;
     var index: usize = 0;
@@ -870,7 +1094,7 @@ fn invokeKeyListenerEntries(entries: *const std.ArrayList(ListenerEntry), event:
         const entry = entries.items[index];
         if (entry.removed) continue;
         if (entry.listener.capture != capture) continue;
-        if (entry.listener.key_down) |handler| handler(entry.listener.context, event);
+        invokeKeyListener(entry.listener, event);
         if (event.immediate_stopped) return;
     }
 }
@@ -897,9 +1121,9 @@ fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent
     if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) invokeKeyListenerEntries(&document.document_listeners, event, true);
     if (!lifetime.isCurrent()) return false;
-    if (document.selection_clipboard orelse document.copy_support.clipboard) |clipboard| {
+    if (event.kind == .down) if (document.selection_clipboard orelse document.copy_support.clipboard) |clipboard| {
         if (native and document.text_selection.handleKey(document, event, clipboard)) return true;
-    }
+    };
     if (document.active_capture_listeners != 0) {
         dispatchCapture(target, event, lifetime);
         if (!lifetime.isCurrent()) return false;
@@ -912,7 +1136,7 @@ fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent
     if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) invokeKeyListenerEntries(&document.window_listeners, event, false);
     if (!lifetime.isCurrent()) return false;
-    const default_handled = if (native and !event.default_prevented) runDefaultAction(document, event, scope) else false;
+    const default_handled = if (event.kind == .down and native and !event.default_prevented) runDefaultAction(document, event, scope) else false;
     return event.default_prevented or event.propagation_stopped or default_handled;
 }
 
@@ -982,7 +1206,7 @@ fn dispatchAtTarget(target: *dom.Node, event: *KeyEvent) void {
     var listeners = ListenerIterator.fromRare(target, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
-        if (listener.key_down) |handler| handler(listener.context, event);
+        invokeKeyListener(listener, event);
     }
 }
 
@@ -1023,7 +1247,7 @@ fn invokeKeyListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, event:
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.capture != capture) continue;
-        if (listener.key_down) |handler| handler(listener.context, event);
+        invokeKeyListener(listener, event);
     }
 }
 

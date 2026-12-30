@@ -67,15 +67,16 @@ pub const Grid = struct {
                 try linebreak.collect(allocator, &tables, buffer.items, &breaks);
                 var start: usize = 0;
                 var minimum: usize = 1;
+                const cell_style = cell.styleConst();
+                const cell_font = @import("../text/engine.zig").FontDesc.fromComputed(cell_style);
                 for (breaks.items) |point| {
                     if (point.position <= start) continue;
-                    minimum = @max(minimum, doc.measureText(std.mem.trimEnd(u8, buffer.items[start..point.position], " \t")));
+                    minimum = @max(minimum, doc.measureTextLogical(cell_font, std.mem.trimEnd(u8, buffer.items[start..point.position], " \t")).snap());
                     start = point.position;
                 }
-                minimum = @max(minimum, doc.measureText(buffer.items[start..]));
-                const cell_style = cell.styleConst();
-                const limit = if (cell_style.dims.isCells(.max_width)) cell_style.dims.cellsVal(.max_width).snap() else std.math.maxInt(usize);
-                const preferred = if (cell_style.dims.isCells(.width)) cell_style.dims.cellsVal(.width).snap() else doc.measureText(buffer.items);
+                minimum = @max(minimum, doc.measureTextLogical(cell_font, buffer.items[start..]).snap());
+                const limit = if (cell_style.dims.resolveLength(.max_width, .horizontal, doc.viewport)) |w| w.snap() else std.math.maxInt(usize);
+                const preferred = if (cell_style.dims.resolveLength(.width, .horizontal, doc.viewport)) |w| w.snap() else doc.measureTextLogical(cell_font, buffer.items).snap();
                 widths[i] = @max(widths[i], @min(limit, preferred));
                 minima[i] = @max(minima[i], @min(minimum, limit, preferred));
             }

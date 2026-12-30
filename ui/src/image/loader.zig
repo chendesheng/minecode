@@ -38,7 +38,26 @@ const Allocator = std.mem.Allocator;
 const decode = @import("decode.zig");
 const http_cache = @import("../net/http_cache.zig");
 const kitty = @import("../terminal/image.zig");
+const kitty_sink_mod = @import("../terminal/image_sink.zig");
+const style_mod = @import("../style/style.zig");
 const WorkerIo = @import("../runtime/worker_io.zig").WorkerIo;
+
+pub const IntrinsicSize = struct {
+    width: style_mod.LayoutUnit,
+    height: style_mod.LayoutUnit,
+};
+
+/// Backend-neutral image presentation sink. TUI attaches `KittyImageSink`;
+/// GUI backends attach a GPU texture cache sink (or headless mock sink).
+pub const ImageSink = struct {
+    context: *anyopaque,
+    is_enabled: *const fn (context: *anyopaque) bool,
+    intrinsic_size: *const fn (context: *anyopaque, entry: *const Entry) ?IntrinsicSize,
+    on_entry_ready: *const fn (context: *anyopaque, entry: *Entry) void,
+    on_frame_update: *const fn (context: *anyopaque, entry: *Entry, payload: decode.Payload, patch: ?decode.Frame.Rect) anyerror!void,
+    on_entry_destroyed: *const fn (context: *anyopaque, entry: *Entry) void,
+    http_cache: ?*const fn (context: *anyopaque, io: Io) Io.Cancelable!?*http_cache.Cache = null,
+};
 
 pub const Wake = struct {
     context: *anyopaque,
@@ -86,7 +105,8 @@ pub const Entry = struct {
 pub const Store = struct {
     allocator: Allocator,
     base_path: []u8 = &.{},
-    runtime_listener: kitty.RuntimeListener = .{ .changed = runtimeChanged, .will_destroy = runtimeWillDestroy },
+    kitty_sink: kitty_sink_mod.KittyImageSink = undefined,
+    custom_sink: ?ImageSink = null,
     remote_fetch: ?Fetch = null,
     entries: std.StringHashMapUnmanaged(*Entry) = .empty,
     /// Raw `src` (trimmed) to normalized key, so repeated `src` lookups do not
@@ -113,8 +133,8 @@ pub const Store = struct {
         const self = try allocator.create(Store);
         errdefer allocator.destroy(self);
         self.* = .{ .allocator = allocator };
+        self.kitty_sink.initInPlace(self, runtime);
         if (base_path.len > 0) self.base_path = try allocator.dupe(u8, base_path);
-        self.runtime_listener.attach(runtime);
         return self;
     }
 
@@ -127,7 +147,8 @@ pub const Store = struct {
         self.layout_invalidated = null;
         if (self.group_io) |io| self.group.cancel(io);
         self.clearEntries();
-        self.runtime_listener.attach(null);
+        self.custom_sink = null;
+        self.kitty_sink.deinit();
         self.entries.deinit(self.allocator);
         var key_it = self.keys.iterator();
         while (key_it.next()) |entry| {
@@ -143,14 +164,29 @@ pub const Store = struct {
         self.allocator.destroy(self);
     }
 
-    fn runtimeChanged(listener: *kitty.RuntimeListener) void {
-        const self: *Store = @fieldParentPtr("runtime_listener", listener);
+    pub fn activeSink(self: *Store) ImageSink {
+        return self.custom_sink orelse self.kitty_sink.sink();
+    }
+
+    pub fn setSink(self: *Store, sink: ?ImageSink) void {
+        self.detachLoads();
+        self.clearEntries();
+        self.custom_sink = sink;
+        self.invalidateLayout();
+    }
+
+    pub fn isSinkEnabled(self: *const Store) bool {
+        if (self.custom_sink) |s| return s.is_enabled(s.context);
+        const rt = self.kitty_sink.runtime() orelse return false;
+        return rt.enabled();
+    }
+
+    pub fn onSinkChanged(self: *Store) void {
         self.invalidateTerminal();
         if (self.on_runtime_change) |wake| wake.notify(wake.context);
     }
 
-    fn runtimeWillDestroy(listener: *kitty.RuntimeListener) void {
-        const self: *Store = @fieldParentPtr("runtime_listener", listener);
+    pub fn onSinkWillDestroy(self: *Store) void {
         self.detachLoads();
     }
 
@@ -161,7 +197,7 @@ pub const Store = struct {
     }
 
     pub fn imageRuntime(self: *const Store) ?*kitty.Runtime {
-        return self.runtime_listener.runtime;
+        return self.kitty_sink.runtime();
     }
 
     pub fn setRuntime(self: *Store, runtime: ?*kitty.Runtime) void {
@@ -170,7 +206,7 @@ pub const Store = struct {
         // uploads on the old runtime before adopting the new one.
         self.detachLoads();
         self.clearEntries();
-        self.runtime_listener.attach(runtime);
+        self.kitty_sink.attach(runtime);
         self.invalidateLayout();
     }
 
@@ -294,20 +330,7 @@ pub const Store = struct {
     /// Uploads the entry on the terminal runtime when needed and returns the
     /// kitty image id, or 0 when the terminal cannot render images.
     pub fn ensureUploaded(self: *Store, entry: *Entry) !u32 {
-        const runtime = self.imageRuntime() orelse return 0;
-        if (!runtime.enabled()) return 0;
-        if (entry.image_id == 0) entry.image_id = runtime.allocId();
-        if (entry.placement_id == 0) entry.placement_id = runtime.allocId();
-        if (!entry.uploaded) {
-            switch (entry.payload) {
-                .png => |bytes| try runtime.transmitPng(entry.image_id, bytes),
-                .rgba => |bytes| try runtime.transmitRgba(entry.image_id, entry.width_px, entry.height_px, bytes),
-            }
-            entry.uploaded = true;
-            if (entry.animation != null and self.group_io != null)
-                try runtime.animations.put(runtime.allocator, entry.image_id, &entry.client);
-        }
-        return entry.image_id;
+        return self.kitty_sink.ensureUploaded(entry);
     }
 
     fn presented(client: *kitty.AnimationClient) void {
@@ -388,29 +411,26 @@ pub const Store = struct {
     }
 
     fn updateCanvas(self: *Store, entry: *Entry, payload: decode.Payload, patch: ?decode.Frame.Rect) !void {
-        const runtime = self.imageRuntime() orelse return error.Detached;
-        switch (payload) {
-            .png => |bytes| try runtime.updatePng(entry.image_id, bytes, if (patch) |r| r.x else 0, if (patch) |r| r.y else 0),
-            .rgba => |bytes| try runtime.updateRgba(entry.image_id, entry.width_px, entry.height_px, bytes),
-        }
-        runtime.afterFlush(&entry.client);
+        const s = self.activeSink();
+        try s.on_frame_update(s.context, entry, payload, patch);
     }
 
     /// Declares the virtual placement for the rendered `cols x rows` grid. The
     /// painter calls this before writing placeholder cells; a grid change
     /// replaces the previous placement.
     pub fn ensurePlaced(self: *Store, entry: *Entry, cols: usize, rows: usize) !void {
-        const runtime = self.imageRuntime() orelse return;
-        if (!runtime.enabled() or entry.image_id == 0) return;
-        const max_cells = kitty.max_grid_index + 1;
-        const wanted_cols = std.math.clamp(cols, 1, max_cells);
-        const wanted_rows = std.math.clamp(rows, 1, max_cells);
-        if (entry.has_placement and entry.placed_cols == wanted_cols and entry.placed_rows == wanted_rows) return;
-        if (entry.has_placement) try runtime.removePlacement(entry.image_id, entry.placement_id);
-        try runtime.placeVirtual(entry.image_id, entry.placement_id, wanted_cols, wanted_rows);
-        entry.has_placement = true;
-        entry.placed_cols = wanted_cols;
-        entry.placed_rows = wanted_rows;
+        return self.kitty_sink.ensurePlaced(entry, cols, rows);
+    }
+
+    /// Backend-neutral intrinsic content size in logical layout units, or null
+    /// when the active sink cannot render images (falling back to `alt` text).
+    pub fn intrinsicSize(self: *const Store, entry: *const Entry) ?IntrinsicSize {
+        if (self.custom_sink) |s| return s.intrinsic_size(s.context, entry);
+        const cells = self.intrinsicCells(entry) orelse return null;
+        return .{
+            .width = style_mod.LayoutUnit.fromUsize(cells.width),
+            .height = style_mod.LayoutUnit.fromUsize(cells.height),
+        };
     }
 
     /// Intrinsic content size in terminal cells, or null when no runtime can
@@ -469,12 +489,8 @@ pub const Store = struct {
 
     fn destroyEntry(self: *Store, entry: *Entry) void {
         self.stopPlayback(entry);
-        if (self.imageRuntime()) |runtime| {
-            if (runtime.enabled()) {
-                if (entry.has_placement) runtime.removePlacement(entry.image_id, entry.placement_id) catch {};
-                if (entry.uploaded) runtime.deleteImage(entry.image_id) catch {};
-            }
-        }
+        const s = self.activeSink();
+        s.on_entry_destroyed(s.context, entry);
         switch (entry.payload) {
             .png => |bytes| self.allocator.free(bytes),
             .rgba => |bytes| self.allocator.free(bytes),
@@ -544,11 +560,8 @@ pub const Store = struct {
             owned.deinit(self.allocator);
             return;
         };
-        if (self.imageRuntime()) |runtime| {
-            if (runtime.enabled() and entry.animation == null) {
-                _ = self.ensureUploaded(entry) catch {};
-            }
-        }
+        const s = self.activeSink();
+        s.on_entry_ready(s.context, entry);
         self.generation +%= 1;
         if (self.on_change) |wake| wake.notify(wake.context);
         self.invalidateLayout();
@@ -625,22 +638,12 @@ pub const Store = struct {
         return file;
     }
 
-    /// The HTTP cache is owned by the runtime so every store on that runtime
-    /// shares responses (all Markdown previews in a window, for example).
+    /// The HTTP cache is owned by the active image sink/runtime so every store
+    /// sharing that runtime shares cached responses.
     fn httpCache(self: *Store, io: Io) Io.Cancelable!?*http_cache.Cache {
-        const runtime = self.imageRuntime() orelse return null;
-        // Remote image loads run concurrently on the worker group. Creating the
-        // shared cache with a plain null check lets two loads allocate a cache
-        // each; the last write wins and the other cache (and its stored
-        // responses) leaks. Publish one candidate atomically and destroy the
-        // losers.
-        if (@atomicLoad(?*http_cache.Cache, &runtime.http_cache, .acquire)) |cache| return cache;
-        const created = http_cache.Cache.init(runtime.allocator, http_cache.default_max_bytes, io) catch return null;
-        // Initializing the random salt can suspend before publication. The
-        // old runtime may already have been destroyed when the fiber resumes.
-        errdefer created.deinit();
-        if (WorkerIo.isWorkerIo(io)) try io.checkCancel();
-        return runtime.publishHttpCache(created);
+        const s = self.activeSink();
+        const get_cache = s.http_cache orelse return null;
+        return get_cache(s.context, io);
     }
 
     fn callFetch(fetch: Fetch, allocator: Allocator, io: Io, fetch_request: FetchRequest) anyerror!FetchResponse {

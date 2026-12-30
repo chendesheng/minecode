@@ -25,6 +25,7 @@ const box = @import("box.zig");
 const dom = @import("../dom/dom.zig");
 const linebreak = @import("linebreak.zig");
 const style = @import("../style/style.zig");
+const text_engine = @import("../text/engine.zig");
 const terminal_width = @import("../text_width.zig");
 
 const Unit = style.LayoutUnit;
@@ -43,6 +44,7 @@ pub const TextLeaf = struct {
     box: ?*box.LayoutBox = null,
     data: []const u8,
     text_style: style.TextStyle,
+    font: text_engine.FontDesc = .{},
 };
 
 /// An inline-block/inline-flex item measured by layout.zig before line
@@ -180,6 +182,7 @@ pub const Options = struct {
     tables: *const linebreak.LineBreakTables,
     text_style: style.TextStyle,
     text_align: style.TextAlign,
+    font: text_engine.FontDesc = .{},
     max_width: Unit,
     tab_size: usize,
     origin_x: Unit,
@@ -187,6 +190,12 @@ pub const Options = struct {
 
     fn measureWidth(self: Options) MeasureWidth {
         return if (self.doc) |doc| doc.measure_width else dom.defaultMeasureWidth;
+    }
+
+    fn customEngine(self: Options) ?text_engine.TextEngine {
+        const doc = self.doc orelse return null;
+        const engine = doc.customTextEngine() orelse return null;
+        return if (engine.is_cell_based) null else engine;
     }
 };
 
@@ -236,6 +245,9 @@ const Processing = struct {
 };
 
 pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
+    if (options.customEngine()) |engine| {
+        return layoutRunWithEngine(options, engine, leaves);
+    }
     const allocator = options.allocator;
     if (leaves.len == 1) {
         if (leaves[0] == .text) {
@@ -1555,15 +1567,28 @@ fn alignOffset(alignment: style.TextAlign, container_width: Unit, content_width:
     };
 }
 
-/// Max-content cell width of a text node after white-space processing. Used
-/// by intrinsic sizing before line breaking; the line itself is measured by
-/// the prefix-width pass.
+/// Max-content width of a text node after white-space processing.
 pub fn maxContentWidth(
     doc: *const dom.Document,
     data: []const u8,
     text_style: style.TextStyle,
     tab_size: usize,
 ) Unit {
+    return maxContentWidthWithFont(doc, .{}, data, text_style, tab_size);
+}
+
+pub fn maxContentWidthWithFont(
+    doc: *const dom.Document,
+    font: text_engine.FontDesc,
+    data: []const u8,
+    text_style: style.TextStyle,
+    tab_size: usize,
+) Unit {
+    if (doc.customTextEngine()) |engine| {
+        if (!engine.is_cell_based) {
+            return maxContentWidthEngine(engine, font, data, text_style, tab_size);
+        }
+    }
     const preserving = text_style.preservesSpaces();
     const default_width = doc.measure_width == dom.defaultMeasureWidth;
     var width: Unit = Unit.zero;
@@ -1640,4 +1665,334 @@ pub fn maxContentWidth(
         collapsed = false;
     }
     return widest.max(width);
+}
+
+fn maxContentWidthEngine(
+    engine: text_engine.TextEngine,
+    font: text_engine.FontDesc,
+    data: []const u8,
+    text_style: style.TextStyle,
+    tab_size: usize,
+) Unit {
+    if (data.len == 0) return Unit.zero;
+    const preserving = text_style.preservesSpaces();
+    const preserves_newlines = text_style.preservesNewlines();
+    if (!preserves_newlines and preserving and std.mem.indexOfAny(u8, data, "\t\r\n") == null) {
+        return engine.measureSpan(font, data);
+    }
+    var widest = Unit.zero;
+    var current = Unit.zero;
+    var collapsed = false;
+    const space_w = engine.measureSpan(font, " ");
+    var i: usize = 0;
+    while (i < data.len) {
+        const ch = data[i];
+        if (ch == '\n') {
+            i += 1;
+            if (preserves_newlines) {
+                widest = widest.max(current);
+                current = Unit.zero;
+                collapsed = true;
+            } else if (!collapsed) {
+                current = current.add(space_w);
+                collapsed = true;
+            }
+            continue;
+        }
+        if (ch == '\t') {
+            i += 1;
+            if (preserving) {
+                current = current.add(space_w.mulUsize(@max(tab_size, 1)));
+                collapsed = false;
+            } else if (!collapsed) {
+                current = current.add(space_w);
+                collapsed = true;
+            }
+            continue;
+        }
+        if (ch == ' ' or ch == '\r' or ch == 0x0c) {
+            i += 1;
+            if (preserving) {
+                current = current.add(space_w);
+                collapsed = false;
+            } else if (!collapsed) {
+                current = current.add(space_w);
+                collapsed = true;
+            }
+            continue;
+        }
+        const run_start = i;
+        while (i < data.len and data[i] != ' ' and data[i] != '\t' and data[i] != '\n' and data[i] != '\r' and data[i] != 0x0c) {
+            i += 1;
+        }
+        current = current.add(engine.measureSpan(font, data[run_start..i]));
+        collapsed = false;
+    }
+    return widest.max(current);
+}
+
+/// Non-cell (GUI / proportional) inline layout pass driven by `TextEngine`.
+/// Shares whitespace collapsing, UAX #14 line breaking, atomic inline boxes,
+/// inline edges, and horizontal alignment with the TUI pass while measuring
+/// spans and vertical line metrics through `engine`.
+fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves: []const Leaf) Error!Wrapped {
+    const allocator = options.allocator;
+    var processed = try processWhitespace(options, leaves);
+    defer allocator.free(processed.items);
+
+    if (processed.items.len == 0) {
+        return .{ .lines = &.{}, .max_line_width = Unit.zero, .height = Unit.zero, .wrapped = false };
+    }
+
+    const EnginePiece = struct {
+        kind: SegmentKind,
+        leaf_index: usize,
+        box: ?*box.LayoutBox,
+        text: []const u8 = "",
+        width: Unit = Unit.zero,
+        height: Unit = Unit.one,
+        ascent: Unit = Unit.one,
+        descent: Unit = Unit.zero,
+        advance: Unit = Unit.zero,
+        margin_left: Unit = Unit.zero,
+        edge_side: EdgeSide = .start,
+        hard_break: bool = false,
+        can_break_before: bool = false,
+    };
+
+    var pieces: std.ArrayList(EnginePiece) = .empty;
+    defer pieces.deinit(allocator);
+
+    var breaks: std.ArrayList(linebreak.Break) = .empty;
+    defer breaks.deinit(allocator);
+
+    for (processed.items) |item| {
+        switch (item.kind) {
+            .newline => {
+                const fm = engine.fontMetrics(options.font);
+                try pieces.append(allocator, .{
+                    .kind = .text,
+                    .leaf_index = item.leaf_index,
+                    .box = null,
+                    .height = fm.line_height,
+                    .ascent = fm.ascent,
+                    .descent = fm.descent,
+                    .hard_break = true,
+                });
+            },
+            .atomic => {
+                const atomic = leaves[item.leaf_index].atomic;
+                try pieces.append(allocator, .{
+                    .kind = .atomic,
+                    .leaf_index = item.leaf_index,
+                    .box = atomic.box,
+                    .width = atomic.width.sub(atomic.margin_left).sub(atomic.margin_right).max(Unit.zero),
+                    .advance = atomic.width,
+                    .height = atomic.height,
+                    .ascent = atomic.baseline,
+                    .descent = atomic.height.sub(atomic.baseline).max(Unit.zero),
+                    .margin_left = atomic.margin_left,
+                    .can_break_before = true,
+                });
+            },
+            .edge => {
+                const edge = leaves[item.leaf_index].edge;
+                const w = edge.width();
+                try pieces.append(allocator, .{
+                    .kind = .edge,
+                    .leaf_index = item.leaf_index,
+                    .box = edge.box,
+                    .width = w,
+                    .advance = w,
+                    .height = Unit.zero,
+                    .ascent = Unit.zero,
+                    .descent = Unit.zero,
+                    .edge_side = edge.side,
+                });
+            },
+            .text => {
+                const leaf = leaves[item.leaf_index].text;
+                const slice = processed.text[item.start..item.end];
+                if (slice.len == 0) continue;
+                const fm = engine.fontMetrics(leaf.font);
+                if (leaf.text_style.suppressesWrap()) {
+                    const w = engine.measureSpan(leaf.font, slice);
+                    try pieces.append(allocator, .{
+                        .kind = .text,
+                        .leaf_index = item.leaf_index,
+                        .box = leaf.box,
+                        .text = slice,
+                        .width = w,
+                        .advance = w,
+                        .height = fm.line_height,
+                        .ascent = fm.ascent,
+                        .descent = fm.descent,
+                    });
+                } else {
+                    breaks.clearRetainingCapacity();
+                    try linebreak.collect(allocator, options.tables, slice, &breaks);
+                    var pos: usize = 0;
+                    for (breaks.items) |brk| {
+                        const end = @min(brk.position, slice.len);
+                        if (end <= pos) continue;
+                        const sub = slice[pos..end];
+                        const w = engine.measureSpan(leaf.font, sub);
+                        try pieces.append(allocator, .{
+                            .kind = .text,
+                            .leaf_index = item.leaf_index,
+                            .box = leaf.box,
+                            .text = sub,
+                            .width = w,
+                            .advance = w,
+                            .height = fm.line_height,
+                            .ascent = fm.ascent,
+                            .descent = fm.descent,
+                            .can_break_before = pos > 0,
+                        });
+                        pos = end;
+                    }
+                    if (pos < slice.len) {
+                        const sub = slice[pos..];
+                        const w = engine.measureSpan(leaf.font, sub);
+                        try pieces.append(allocator, .{
+                            .kind = .text,
+                            .leaf_index = item.leaf_index,
+                            .box = leaf.box,
+                            .text = sub,
+                            .width = w,
+                            .advance = w,
+                            .height = fm.line_height,
+                            .ascent = fm.ascent,
+                            .descent = fm.descent,
+                            .can_break_before = pos > 0,
+                        });
+                    }
+                }
+            },
+        }
+    }
+
+    var lines: std.ArrayList(Line) = .empty;
+    defer lines.deinit(allocator);
+    var cur_segs: std.ArrayList(Segment) = .empty;
+    defer cur_segs.deinit(allocator);
+
+    var cursor_y = options.origin_y;
+    var max_line_width = Unit.zero;
+    var wrapped_any = false;
+    var line_x = Unit.zero;
+    var line_ascent = Unit.zero;
+    var line_descent = Unit.zero;
+    var line_height = Unit.zero;
+
+    const flushLine = struct {
+        fn run(
+            alloc: std.mem.Allocator,
+            opts: Options,
+            out_lines: *std.ArrayList(Line),
+            segs: *std.ArrayList(Segment),
+            y: *Unit,
+            max_w: *Unit,
+            lx: *Unit,
+            ascent: *Unit,
+            descent: *Unit,
+            lh: *Unit,
+            force_empty: bool,
+        ) Error!void {
+            if (segs.items.len == 0 and !force_empty) return;
+            const computed_h = lh.*.max(ascent.*.add(descent.*));
+            const final_h = if (computed_h.raw > 0) computed_h else Unit.one;
+            const offset_x = alignOffset(opts.text_align, opts.max_width, lx.*);
+            const built = try alloc.alloc(Segment, segs.items.len);
+            for (segs.items, 0..) |seg, idx| {
+                var placed = seg;
+                placed.x = opts.origin_x.add(offset_x).add(seg.x);
+                placed.y = y.*.add(seg.dy);
+                built[idx] = placed;
+            }
+            try out_lines.append(alloc, .{
+                .segments = built,
+                .y = y.*,
+                .width = lx.*,
+                .height = final_h,
+                .text_top = Unit.zero,
+            });
+            max_w.* = max_w.*.max(lx.*);
+            y.* = y.*.add(final_h);
+            segs.clearRetainingCapacity();
+            lx.* = Unit.zero;
+            ascent.* = Unit.zero;
+            descent.* = Unit.zero;
+            lh.* = Unit.zero;
+        }
+    }.run;
+
+    for (pieces.items) |piece| {
+        if (piece.hard_break) {
+            line_height = line_height.max(piece.height);
+            line_ascent = line_ascent.max(piece.ascent);
+            line_descent = line_descent.max(piece.descent);
+            try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, true);
+            wrapped_any = true;
+            continue;
+        }
+
+        const would_overflow = options.max_width.raw > 0 and
+            cur_segs.items.len > 0 and
+            piece.can_break_before and
+            line_x.add(piece.advance).raw > options.max_width.raw;
+        if (would_overflow) {
+            try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
+            wrapped_any = true;
+        }
+
+        // Merge consecutive text pieces from the same TextLayoutBox on the same line.
+        if (piece.kind == .text and cur_segs.items.len > 0) {
+            const prev = &cur_segs.items[cur_segs.items.len - 1];
+            if (prev.kind == .text and prev.box == piece.box and prev.leaf_index == piece.leaf_index and
+                prev.text.ptr + prev.text.len == piece.text.ptr)
+            {
+                const combined = prev.text.ptr[0 .. prev.text.len + piece.text.len];
+                const leaf = leaves[piece.leaf_index].text;
+                const new_w = engine.measureSpan(leaf.font, combined);
+                const delta = new_w.sub(prev.width);
+                prev.text = combined;
+                prev.width = new_w;
+                prev.advance = new_w;
+                line_x = line_x.add(delta);
+                line_height = line_height.max(piece.height);
+                line_ascent = line_ascent.max(piece.ascent);
+                line_descent = line_descent.max(piece.descent);
+                continue;
+            }
+        }
+
+        try cur_segs.append(allocator, .{
+            .kind = piece.kind,
+            .box = piece.box,
+            .leaf_index = piece.leaf_index,
+            .text = piece.text,
+            .x = line_x.add(piece.margin_left),
+            .y = Unit.zero,
+            .width = piece.width,
+            .height = piece.height,
+            .dy = Unit.zero,
+            .edge_side = piece.edge_side,
+            .advance = piece.advance,
+            .margin_left = piece.margin_left,
+        });
+        line_x = line_x.add(piece.advance);
+        line_height = line_height.max(piece.height);
+        line_ascent = line_ascent.max(piece.ascent);
+        line_descent = line_descent.max(piece.descent);
+    }
+
+    try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
+
+    return .{
+        .lines = try lines.toOwnedSlice(allocator),
+        .max_line_width = max_line_width,
+        .height = cursor_y.sub(options.origin_y),
+        .wrapped = wrapped_any,
+    };
 }

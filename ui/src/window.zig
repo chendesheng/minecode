@@ -12,6 +12,7 @@ const screen = @import("terminal/screen.zig");
 const ansi = @import("terminal/ansi.zig");
 const cell = @import("render/cell.zig");
 const cell_border = @import("render/cell_border.zig");
+const display_list = @import("render/display_list.zig");
 const dom = @import("dom/dom.zig");
 const dispatchWindowMouse = @import("dom/event.zig").dispatchWindowMouse;
 const box = @import("layout/box.zig");
@@ -60,6 +61,14 @@ pub const Options = struct {
     image_base_path: []const u8 = "",
 };
 
+pub const GuiOptions = struct {
+    viewport: style.ViewportMetrics = style.ViewportMetrics.gui(960, 640, 1.0, 8.0, 16.0),
+    tab_size: usize = 4,
+    test_ids: bool = false,
+    image_base_path: []const u8 = "",
+    default_foreground: style.Color = .{ .r = 226, .g = 226, .b = 238 },
+};
+
 pub const RenderOptions = struct {
     synchronized: bool = true,
 };
@@ -86,10 +95,19 @@ pub const Overlay = struct {
 };
 
 /// Backing storage used for presentation. Only the window creates or resizes it.
-const Surface = struct {
+const TuiSurface = struct {
     frame: frame_mod.Frame,
     ansi_buf: std.ArrayList(u8) = .empty,
     presented_text_cursor: ?screen.TextCursor = null,
+};
+
+const GuiSurface = struct {
+    display_list: display_list.DisplayList,
+};
+
+const Surface = union(enum) {
+    tui: TuiSurface,
+    gui: GuiSurface,
 };
 
 pub const Window = struct {
@@ -136,10 +154,11 @@ pub const Window = struct {
     pointer: Pointer = .default,
     pointer_state: pointer_mod.State = .{},
     first_frame: bool = true,
-    /// The last pointer cell reported through `updateHoverAt`. Kept so a
-    /// cleared or rebuilt tree can re-resolve its hover target on the next
-    /// paint without the host re-sending the pointer position.
-    hover_cell: ?[2]usize = null,
+    /// The last pointer position in logical layout units reported through
+    /// `updateHoverAt` / `updateHoverAtLogical`. Kept so a cleared or rebuilt
+    /// tree can re-resolve its hover target on the next paint without the host
+    /// re-sending the pointer position.
+    hover_point: ?[2]style.LayoutUnit = null,
     pressed_control: ?ControlId = null,
     /// Native presentation scheduler registered by the host. A viewer calls
     /// `requestPresentation` after changing model/view state; the host
@@ -200,9 +219,49 @@ pub const Window = struct {
             .allocator = allocator,
             .doc = doc,
             .box_tree = box_tree,
-            .backing = .{ .frame = buffers },
+            .backing = .{ .tui = .{ .frame = buffers } },
             .color_depth = options.color_depth,
             .pointer_shapes = options.pointer_shapes,
+        };
+    }
+
+    /// Initializes a GUI-mode window backed by a `DisplayList` instead of a
+    /// terminal `CellGrid` double buffer.
+    pub fn initGui(allocator: std.mem.Allocator, options: GuiOptions) !Window {
+        var doc = try dom.Document.init(allocator, .{
+            .viewport = options.viewport,
+            .tab_size = options.tab_size,
+            .test_ids = options.test_ids,
+            .image_base_path = options.image_base_path,
+        });
+        errdefer doc.deinit();
+        doc.window_document = true;
+
+        const box_tree = try box.BoxTree.create(allocator);
+        errdefer box_tree.destroy();
+        doc.setObserver(box_tree.observer());
+        errdefer doc.setObserver(null);
+        doc.setGeometryProvider(box_tree.geometryProvider());
+        errdefer doc.setGeometryProvider(null);
+        doc.images.setLayoutInvalidator(.{ .context = box_tree, .notify = invalidateLoadedImages });
+
+        var list = display_list.DisplayList.init(allocator);
+        list.default_foreground = options.default_foreground;
+
+        return .{
+            .allocator = allocator,
+            .doc = doc,
+            .box_tree = box_tree,
+            .backing = .{ .gui = .{ .display_list = list } },
+            .color_depth = .rgb,
+            .pointer_shapes = false,
+        };
+    }
+
+    pub fn backendMode(self: *const Window) style.BackendMode {
+        return switch (self.backing) {
+            .tui => .tui,
+            .gui => .gui,
         };
     }
 
@@ -218,13 +277,19 @@ pub const Window = struct {
         self.presentation_pending = false;
         self.cursor_providers.deinit(self.allocator);
         self.setPressedControl(null);
-        self.backing.ansi_buf.deinit(self.allocator);
+        switch (self.backing) {
+            .tui => |*tui| tui.ansi_buf.deinit(self.allocator),
+            .gui => |*gui| gui.display_list.deinit(),
+        }
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
         self.doc.setGeometryProvider(null);
         self.doc.deinit();
         self.box_tree.destroy();
-        self.backing.frame.deinit();
+        switch (self.backing) {
+            .tui => |*tui| tui.frame.deinit(),
+            .gui => {},
+        }
     }
 
     /// Attaches or replaces the kitty runtime used by `Node.setSrc` images.
@@ -373,7 +438,10 @@ pub const Window = struct {
     }
 
     pub fn invalidate(self: *Window) void {
-        self.backing.frame.invalidate();
+        switch (self.backing) {
+            .tui => |*tui| tui.frame.invalidate(),
+            .gui => self.requestPresentation(),
+        }
     }
 
     pub const ManualLayoutBatch = struct {
@@ -528,11 +596,14 @@ pub const Window = struct {
 
     /// The last painted document caret, before native view overrides.
     pub fn textCursor(self: *Window) ?screen.TextCursor {
-        return self.backing.frame.present().text_cursor;
+        return switch (self.backing) {
+            .tui => |*tui| tui.frame.present().text_cursor,
+            .gui => null,
+        };
     }
 
     pub fn grid(self: *Window) *const cell.CellGrid {
-        return self.backing.frame.present();
+        return self.backing.tui.frame.present();
     }
 
     pub fn testIdsEnabled(self: *const Window) bool {
@@ -589,16 +660,30 @@ pub const Window = struct {
 
         var buffers = try frame_mod.Frame.init(self.allocator, new_cols, new_rows);
         errdefer buffers.deinit();
-        self.backing.frame.deinit();
-        self.backing.frame = buffers;
-        self.doc.cols = new_cols;
-        self.doc.rows = new_rows;
+        self.backing.tui.frame.deinit();
+        self.backing.tui.frame = buffers;
+        self.doc.setViewport(style.ViewportMetrics.tui(new_cols, new_rows));
         self.box_tree.needs_rebuild = true;
         self.box_tree.needs_layout = true;
         self.first_frame = true;
-        if (self.hover_cell) |point| {
-            if (point[0] >= new_cols or point[1] >= new_rows) {
-                self.hover_cell = null;
+        if (self.hover_point) |point| {
+            if (point[0].raw >= self.doc.viewport.width.raw or point[1].raw >= self.doc.viewport.height.raw) {
+                self.hover_point = null;
+                _ = self.doc.clearHover();
+            }
+        }
+    }
+
+    /// Updates logical viewport dimensions and DPI scale for GUI windows.
+    pub fn resizeViewport(self: *Window, metrics: style.ViewportMetrics) void {
+        self.doc.setViewport(metrics);
+        self.box_tree.needs_rebuild = true;
+        self.box_tree.needs_layout = true;
+        if (self.hover_point) |point| {
+            if (point[0].raw < 0 or point[1].raw < 0 or
+                point[0].raw >= metrics.width.raw or point[1].raw >= metrics.height.raw)
+            {
+                self.hover_point = null;
                 _ = self.doc.clearHover();
             }
         }
@@ -606,7 +691,7 @@ pub const Window = struct {
 
     /// Frame used by the native host when composing terminal cells with DOM content.
     pub fn frame(self: *Window) *frame_mod.Frame {
-        return &self.backing.frame;
+        return &self.backing.tui.frame;
     }
 
     /// Write the composed cell layer. The host can bracket it with image uploads.
@@ -614,8 +699,8 @@ pub const Window = struct {
         const buffers = self.frame();
         try self.ensureLayout();
         buffers.next.text_cursor = paint.focusedTextCursor(self.box_tree, &self.doc, &buffers.next);
-        try ansi.encodeInto(self.allocator, &self.backing.ansi_buf, if (buffers.have_prev) &buffers.prev else null, &buffers.next, .{ .color_depth = self.color_depth, .synchronized = options.synchronized });
-        if (self.backing.ansi_buf.items.len != 0) try writer.writeAll(self.backing.ansi_buf.items);
+        try ansi.encodeInto(self.allocator, &self.backing.tui.ansi_buf, if (buffers.have_prev) &buffers.prev else null, &buffers.next, .{ .color_depth = self.color_depth, .synchronized = options.synchronized });
+        if (self.backing.tui.ansi_buf.items.len != 0) try writer.writeAll(self.backing.tui.ansi_buf.items);
         buffers.swap();
     }
 
@@ -675,9 +760,25 @@ pub const Window = struct {
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
         self.beginPresentation();
-        self.backing.frame.begin();
-        try self.paintInto(&self.backing.frame.next);
-        self.backing.frame.swap();
+        self.backing.tui.frame.begin();
+        try self.paintInto(&self.backing.tui.frame.next);
+        self.backing.tui.frame.swap();
+    }
+
+    /// Lays out the current tree and records a GUI `DisplayList` owned by the
+    /// window. Valid on windows initialized with `initGui`.
+    pub fn paintDisplayList(self: *Window) !*const display_list.DisplayList {
+        self.beginPresentation();
+        try self.paintDisplayListInto(&self.backing.gui.display_list);
+        return &self.backing.gui.display_list;
+    }
+
+    /// Lays out the current tree, resolves hover, and records commands into `target`.
+    /// Works for both TUI and GUI windows.
+    pub fn paintDisplayListInto(self: *Window, target: *display_list.DisplayList) !void {
+        try self.ensureLayout();
+        self.resolveHover();
+        try paint.paintDisplayList(self.box_tree, &self.doc, target);
     }
 
     /// Paints this viewport into a host frame with the same dimensions.
@@ -754,9 +855,9 @@ pub const Window = struct {
 
         try self.ensureLayout();
         self.resolveHover();
-        self.backing.frame.begin();
-        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
-        const target = &self.backing.frame.next;
+        self.backing.tui.frame.begin();
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.tui.frame.next, self.border_capabilities);
+        const target = &self.backing.tui.frame.next;
         if (overlay) |value| value.paint(value.context, target);
 
         // Painting a loaded img can queue a placement for its new geometry.
@@ -770,12 +871,18 @@ pub const Window = struct {
         const cursor = self.resolveCursor();
         if (cursor) |position| {
             // Painting a changed row also moves the terminal's hardware cursor.
-            if (self.backing.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.backing.presented_text_cursor))
+            if (self.backing.tui.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.backing.tui.presented_text_cursor))
                 try position.show(writer);
-        } else if (self.backing.presented_text_cursor != null) {
+        } else if (self.backing.tui.presented_text_cursor != null) {
             try screen.hideCursor(writer);
         }
-        self.backing.presented_text_cursor = cursor;
+        self.backing.tui.presented_text_cursor = cursor;
+    }
+
+    /// Hit tests a point in logical layout units (cells in TUI, logical px in GUI).
+    pub fn elementFromPointLogical(self: *Window, x: style.LayoutUnit, y: style.LayoutUnit) !?*dom.Node {
+        try self.ensureLayout();
+        return self.box_tree.elementFromPointCached(x, y);
     }
 
     /// The element under a viewport cell, or null when nothing was hit. The
@@ -783,26 +890,40 @@ pub const Window = struct {
     /// pointer can be resolved before the next frame is painted. A cell's
     /// center is the point tested.
     pub fn elementFromPoint(self: *Window, col: usize, row: usize) !?*dom.Node {
-        try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.box_tree.elementFromPointCached(x, y);
+        return self.elementFromPointLogical(x, y);
+    }
+
+    pub fn motionTargetAtLogical(self: *Window, x: style.LayoutUnit, y: style.LayoutUnit) !?*dom.Node {
+        const vp = self.doc.viewport;
+        const in_bounds = x.raw >= 0 and y.raw >= 0 and x.raw < vp.width.raw and y.raw < vp.height.raw;
+        const hit = if (in_bounds) try self.elementFromPointLogical(x, y) else null;
+        self.hover_point = if (hit != null) .{ x, y } else null;
+        return hit;
     }
 
     /// A mounted view can refine the hit before dispatching a motion
     /// event. Preserve the old hover target until the DOM sees that event.
     pub fn motionTargetAt(self: *Window, col: usize, row: usize) !?*dom.Node {
-        const hit = if (col < self.doc.cols and row < self.doc.rows) try self.elementFromPoint(col, row) else null;
-        self.hover_cell = if (hit != null) .{ col, row } else null;
-        return hit;
+        const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
+        const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
+        return self.motionTargetAtLogical(x, y);
     }
 
     /// WebKit PointerCaptureController::cancelPointer dispatches to the
     /// capture target before boundary events. Cancellation must not commit
     /// a drop or synthesize a click from an outstanding control press.
     pub fn cancelPointer(self: *Window) bool {
-        const point = self.hover_cell orelse .{ 0, 0 };
-        var event = dom.MouseEvent{ .kind = .cancel, .x = point[0], .y = point[1] };
+        const point = self.hover_point orelse .{ style.LayoutUnit.zero, style.LayoutUnit.zero };
+        var event = dom.MouseEvent{
+            .kind = .cancel,
+            .x = point[0].snap(),
+            .y = point[1].snap(),
+            .client_x = @floatCast(point[0].toFloat()),
+            .client_y = @floatCast(point[1].toFloat()),
+            .has_client_coords = self.doc.viewport.mode == .gui,
+        };
         return self.dispatchPointerCancel(&event);
     }
 
@@ -826,7 +947,7 @@ pub const Window = struct {
             if (target) |node| dispatchWindowMouse(&self.doc, node, event);
         }
         if (lifetime.isCurrent()) @import("dom/event.zig").updateMouseTarget(&self.doc, null, event);
-        self.hover_cell = null;
+        self.hover_point = null;
         self.pointer = .default;
         return changed;
     }
@@ -853,7 +974,9 @@ pub const Window = struct {
             dispatchWindowMouse(&self.doc, backdrop, event);
             return changed;
         }
-        const hit_node = if (moving) try self.motionTargetAt(event.x, event.y) else try self.elementFromPoint(event.x, event.y);
+        const lx = event.logicalX();
+        const ly = event.logicalY();
+        const hit_node = if (moving) try self.motionTargetAtLogical(lx, ly) else try self.elementFromPointLogical(lx, ly);
         const changed = moving and self.doc.hoverTarget() != hit_node;
         const target = hit_node orelse {
             if (moving) @import("dom/event.zig").updateMouseTarget(&self.doc, null, event);
@@ -877,14 +1000,24 @@ pub const Window = struct {
         if (event.kind == .up or (moving and !std.meta.eql(control_id, pressed))) self.setPressedControl(null);
         dispatchWindowMouse(&self.doc, target, event);
         // A control can supply its own cursor during motion. Otherwise use
-        // the pointer of the box under the cell after the event.
+        // the pointer of the box under the point after the event.
         if (moving and self.pointer == .default)
-            self.pointer = (try self.pointerAt(event.x, event.y)) orelse .default;
+            self.pointer = (try self.pointerAtLogical(lx, ly)) orelse .default;
         if (control != null and event.button == .left) {
             if (event.kind == .up and std.meta.eql(pressed, control_id)) {
-                var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods, .detail = event.detail };
+                var click = dom.MouseEvent{
+                    .kind = .click,
+                    .button = .left,
+                    .x = event.x,
+                    .y = event.y,
+                    .client_x = event.client_x,
+                    .client_y = event.client_y,
+                    .has_client_coords = event.has_client_coords,
+                    .mods = event.mods,
+                    .detail = event.detail,
+                };
                 // A mouseup listener may have removed or replaced the control.
-                if (try self.elementFromPoint(event.x, event.y)) |hit| {
+                if (try self.elementFromPointLogical(lx, ly)) |hit| {
                     if (activationControl(hit)) |current| {
                         if (std.meta.eql(controlId(current), pressed.?)) dispatchWindowMouse(&self.doc, current, &click);
                     }
@@ -923,14 +1056,29 @@ pub const Window = struct {
         return .{ .node = .{ .address = node, .generation = node.ownerDocument().generation } };
     }
 
+    pub fn pointerAtLogical(self: *Window, x: style.LayoutUnit, y: style.LayoutUnit) !?Pointer {
+        try self.ensureLayout();
+        return self.box_tree.pointerAtCached(x, y);
+    }
+
     /// The computed mouse pointer shape under a viewport cell, or null when no
     /// box contains it. Style inheritance and hit-test clipping follow
     /// `elementFromPoint`; text nodes report the container's shape.
     pub fn pointerAt(self: *Window, col: usize, row: usize) !?Pointer {
-        try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.box_tree.pointerAtCached(x, y);
+        return self.pointerAtLogical(x, y);
+    }
+
+    pub fn updateHoverAtLogical(self: *Window, x: style.LayoutUnit, y: style.LayoutUnit) !bool {
+        try self.ensureLayout();
+        const vp = self.doc.viewport;
+        if (x.raw < 0 or y.raw < 0 or x.raw >= vp.width.raw or y.raw >= vp.height.raw) {
+            self.hover_point = null;
+            return self.doc.clearHover();
+        }
+        self.hover_point = .{ x, y };
+        return self.doc.setHoverTarget(self.box_tree.elementFromPointCached(x, y));
     }
 
     /// Moves the pointer to a viewport cell and remembers it, so the hover
@@ -938,37 +1086,30 @@ pub const Window = struct {
     /// hover target changed. Hover is paint state only and never dirties
     /// layout. A point outside the viewport clears the hover.
     pub fn updateHoverAt(self: *Window, col: usize, row: usize) !bool {
-        try self.ensureLayout();
-        if (col >= self.doc.cols or row >= self.doc.rows) {
-            self.hover_cell = null;
-            return self.doc.clearHover();
-        }
-        self.hover_cell = .{ col, row };
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.doc.setHoverTarget(self.box_tree.elementFromPointCached(x, y));
+        return self.updateHoverAtLogical(x, y);
     }
 
     /// Clears the stored pointer and the hover target, for a pointer that left
     /// the surface. Returns whether the target changed.
     pub fn clearHover(self: *Window) bool {
-        self.hover_cell = null;
+        self.hover_point = null;
         return self.doc.clearHover();
     }
 
-    /// Re-resolves the stored pointer cell after the document was cleared or
-    /// rebuilt under a stationary pointer. No-op without a stored cell or when
+    /// Re-resolves the stored pointer position after the document was cleared or
+    /// rebuilt under a stationary pointer. No-op without a stored point or when
     /// the current target is still valid.
     fn resolveHover(self: *Window) void {
-        const point = self.hover_cell orelse return;
+        const point = self.hover_point orelse return;
         if (self.doc.hover_target != null) return;
-        if (point[0] >= self.doc.cols or point[1] >= self.doc.rows) {
+        const vp = self.doc.viewport;
+        if (point[0].raw < 0 or point[1].raw < 0 or point[0].raw >= vp.width.raw or point[1].raw >= vp.height.raw) {
             _ = self.doc.clearHover();
             return;
         }
-        const x = style.LayoutUnit.fromUsize(point[0]).add(style.LayoutUnit.half);
-        const y = style.LayoutUnit.fromUsize(point[1]).add(style.LayoutUnit.half);
-        _ = self.doc.setHoverTarget(self.box_tree.elementFromPointCached(x, y));
+        _ = self.doc.setHoverTarget(self.box_tree.elementFromPointCached(point[0], point[1]));
     }
 
     pub fn ensureLayout(self: *Window) !void {
