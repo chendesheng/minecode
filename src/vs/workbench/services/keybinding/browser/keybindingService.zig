@@ -76,6 +76,11 @@ pub const Options = struct {
     window_queue: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
 };
 
+pub const KeyCaptureHandler = struct {
+    context: *anyopaque,
+    handle: *const fn (context: *anyopaque, event: *const ui.KeyEvent) anyerror!bool,
+};
+
 /// Port of _registerKeyListeners and _getResolver. The window subscription
 /// survives user keybinding changes. The terminal caches the resolved items
 /// together with their dispatch service because they share arena storage.
@@ -94,6 +99,7 @@ pub const WindowKeybindings = struct {
     window_queue: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
     is_composing_key: ?contextkey.IContextKey = null,
     target: ?*Editor = null,
+    key_capture: ?KeyCaptureHandler = null,
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
     on_did_dispatch: event_mod.Emitter(void),
@@ -199,7 +205,17 @@ pub const WindowKeybindings = struct {
         return self.softDispatch(event);
     }
 
-    fn isReservedModalWindowCommand(command_id: []const u8) bool {
+    /// Installs or clears an owner-scoped editor key-capture handler. Clearing
+    /// an older owner's capture never removes a newer owner's handler.
+    pub fn setKeyCapture(self: *WindowKeybindings, owner: *const anyopaque, handler: ?KeyCaptureHandler) void {
+        if (handler) |value| {
+            self.key_capture = value;
+        } else if (self.key_capture) |current| {
+            if (current.context == owner) self.key_capture = null;
+        }
+    }
+
+    fn isReservedCaptureWindowCommand(command_id: []const u8) bool {
         return std.mem.eql(u8, command_id, "workbench.action.quit") or
             std.mem.eql(u8, command_id, "workbench.action.quickOpen") or
             std.mem.eql(u8, command_id, "workbench.action.showCommands");
@@ -278,41 +294,30 @@ pub const WindowKeybindings = struct {
         const active_editor = if (active) |control| Editor.fromInterface(control) else null;
         if (!was_in_chord) {
             if (active_editor) |editor| {
-                const captures_next_key = switch (self.context_keys.getValue("keybindingCaptureNextKey")) {
-                    .boolean => |value| value,
-                    else => false,
-                };
-                if (editor.hasTextFocus() and captures_next_key) {
-                    // A modal prefix/argument owns this key. Keep the
-                    // workbench's reserved window escapes reachable, and let
-                    // built-in modal keybindings (e.g. Escape canceling a
-                    // pending prefix) run without firing user overrides.
-                    const result = service.softDispatch(event.*);
-                    if (result.commandId) |id| {
-                        if (isReservedModalWindowCommand(id)) {
-                            if (service.dispatch(event.*)) event.preventDefault();
-                            return;
-                        }
-                    }
-                    const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
-                    var chord_buf: [64]u8 = undefined;
-                    if (USLayoutResolvedKeybinding.formatDispatchStr(&chord_buf, keyboard.toKeyCodeChord())) |chord| {
-                        const default_result = service.resolver.resolveDefaultsOnly(getContext(self.context_keys, event.target), &.{}, chord);
-                        if (default_result.kind == .KbFound) {
-                            if (default_result.commandId) |id| {
-                                if (std.mem.eql(u8, id, "helix.key") or std.mem.eql(u8, id, "vim.key")) {
-                                    executeWithArgs(self, id, default_result.commandArgs) catch |err| self.report_failure(self.context, err);
-                                    event.preventDefault();
-                                    return;
-                                }
+                if (editor.hasTextFocus()) {
+                    if (self.key_capture) |capture| {
+                        // A pending capture session owns this key. Keep
+                        // reserved window escapes reachable and hand every
+                        // other key directly to the capture handler without
+                        // firing user overrides or unrelated defaults.
+                        const result = service.softDispatch(event.*);
+                        if (result.commandId) |id| {
+                            if (isReservedCaptureWindowCommand(id)) {
+                                if (service.dispatch(event.*)) event.preventDefault();
+                                return;
                             }
                         }
+                        const consumed = capture.handle(capture.context, event) catch |err| blk: {
+                            self.report_failure(self.context, err);
+                            break :blk true;
+                        };
+                        if (consumed) event.preventDefault();
+                        return;
                     }
-                    return;
-                }
-                if (editor.hasTextFocus() and event.key != .escape) {
-                    const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
-                    if (ViewBinding.input(editor)) |handler| handler.before_key(editor, event);
+                    if (event.key != .escape) {
+                        const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+                        if (ViewBinding.input(editor)) |handler| handler.before_key(editor, event);
+                    }
                 }
             }
         }

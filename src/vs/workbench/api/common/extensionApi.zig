@@ -286,6 +286,10 @@ pub const KeybindingRule = struct {
 };
 
 pub const CurrentChord = @import("../../../platform/keybinding/common/abstractKeybindingService.zig").CurrentChord;
+pub const KeyCaptureHandler = struct {
+    context: *anyopaque,
+    handle: *const fn (context: *anyopaque, event: *const KeyInputEvent) anyerror!bool,
+};
 
 pub const IKeybindingService = struct {
     on_did_change_chords: ?*@import("../../../base/common/event.zig").Emitter([]const CurrentChord) = null,
@@ -293,9 +297,14 @@ pub const IKeybindingService = struct {
     /// arguments even when the terminating key was unbound or overridden.
     on_did_dispatch: ?*@import("../../../base/common/event.zig").Emitter(void) = null,
     cancel_chord_fn: ?*const fn (*anyopaque) void = null,
+    set_key_capture_fn: ?*const fn (*anyopaque, *const anyopaque, ?KeyCaptureHandler) void = null,
     context: *anyopaque,
     register_fn: *const fn (context: *anyopaque, rule: KeybindingRule) anyerror!IDisposable,
     register_many_fn: ?*const fn (context: *anyopaque, rules: []const KeybindingRule) anyerror!IDisposable = null,
+
+    pub fn setKeyCapture(self: IKeybindingService, owner: *const anyopaque, handler: ?KeyCaptureHandler) void {
+        if (self.set_key_capture_fn) |set_capture| set_capture(self.context, owner, handler);
+    }
 
     pub fn register(self: IKeybindingService, rule: KeybindingRule) !IDisposable {
         return self.register_fn(self.context, rule);

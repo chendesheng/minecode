@@ -37,7 +37,6 @@ const VimExtensionState = struct {
     registers: Registers,
     active: bool = false,
     mode_key: ?extension_api.IContextKey = null,
-    capture_key: ?extension_api.IContextKey = null,
 
     fn init(allocator: Allocator) VimExtensionState {
         return .{
@@ -73,10 +72,7 @@ const VimExtensionState = struct {
                 key.reset();
                 key.dispose();
             }
-            if (self.capture_key) |key| {
-                key.reset();
-                key.dispose();
-            }
+            if (self.context.keybindings) |keybindings| keybindings.setKeyCapture(self, null);
             if (self.status) |status| status.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
         }
@@ -126,7 +122,7 @@ const VimExtensionState = struct {
         }
         const editor = active_editor orelse {
             if (self.mode_key) |key| key.reset();
-            if (self.capture_key) |key| key.set(.{ .boolean = false });
+            if (self.context.keybindings) |keybindings| keybindings.setKeyCapture(self, null);
             status.setText("");
             pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
@@ -136,7 +132,10 @@ const VimExtensionState = struct {
         // command that switches panes. Read its mode without rebinding it.
         const engine = if (self.engines.get(@ptrCast(editor.model))) |entry| entry.engine else null;
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| @tagName(value.mode) else "normal" });
-        if (self.capture_key) |key| key.set(.{ .boolean = if (engine) |value| value.isCommandPrefix() else false });
+        if (self.context.keybindings) |keybindings| {
+            const capturing = if (engine) |value| value.isCommandPrefix() else false;
+            keybindings.setKeyCapture(self, if (capturing) .{ .context = self, .handle = handleKey } else null);
+        }
         self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {
             .insert => .Line,
             .replace => .Underline,
@@ -229,7 +228,6 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.active = true;
     if (api.context_keys) |keys| {
         state.mode_key = try keys.createKey("vim.mode", null);
-        state.capture_key = try keys.createKey("keybindingCaptureNextKey", .{ .boolean = false });
     }
     api.disposables.add(try api.commands.register("type", "", .{
         .context = state,

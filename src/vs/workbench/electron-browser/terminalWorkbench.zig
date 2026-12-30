@@ -190,6 +190,11 @@ fn cancelBuiltinChord(context: *anyopaque) void {
     }
 }
 
+fn setBuiltinKeyCapture(context: *anyopaque, owner: *const anyopaque, handler: ?extension_api.KeyCaptureHandler) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.window_keybindings.setKeyCapture(owner, if (handler) |h| .{ .context = h.context, .handle = h.handle } else null);
+}
+
 fn registerBuiltinKeybinding(context: *anyopaque, rule: extension_api.KeybindingRule) anyerror!extension_api.IDisposable {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.registerBuiltinKeybindingRules(&.{rule});
@@ -1740,6 +1745,7 @@ pub const TerminalWorkbench = struct {
                 .on_did_dispatch = &self.window_keybindings.on_did_dispatch,
                 .on_did_change_chords = &self.window_keybindings.on_did_change_chords,
                 .cancel_chord_fn = cancelBuiltinChord,
+                .set_key_capture_fn = setBuiltinKeyCapture,
             },
         };
     }

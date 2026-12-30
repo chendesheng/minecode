@@ -60,7 +60,6 @@ const HelixExtensionState = struct {
     registers: Registers,
     active: bool = false,
     mode_key: ?extension_api.IContextKey = null,
-    capture_key: ?extension_api.IContextKey = null,
 
     fn init(allocator: Allocator) HelixExtensionState {
         return .{
@@ -98,10 +97,7 @@ const HelixExtensionState = struct {
                 key.reset();
                 key.dispose();
             }
-            if (self.capture_key) |key| {
-                key.reset();
-                key.dispose();
-            }
+            if (self.context.keybindings) |keybindings| keybindings.setKeyCapture(self, null);
             if (self.status) |status| status.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
             self.context.editors.setActiveCursorColors(null) catch {};
@@ -188,7 +184,7 @@ const HelixExtensionState = struct {
         const editor = active_editor orelse {
             self.updateInfo(null);
             if (self.mode_key) |key| key.reset();
-            if (self.capture_key) |key| key.set(.{ .boolean = false });
+            if (self.context.keybindings) |keybindings| keybindings.setKeyCapture(self, null);
             status.setText("");
             pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
@@ -201,7 +197,10 @@ const HelixExtensionState = struct {
         self.updateInfo(engine);
         const mode = if (engine) |value| value.mode else .normal;
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| value.keymapMode() else "normal" });
-        if (self.capture_key) |key| key.set(.{ .boolean = if (engine) |value| value.isCommandPrefix() else false });
+        if (self.context.keybindings) |keybindings| {
+            const capturing = if (engine) |value| value.isCommandPrefix() else false;
+            keybindings.setKeyCapture(self, if (capturing) .{ .context = self, .handle = handleKey } else null);
+        }
         self.context.editors.setActiveCursor(switch (mode) {
             .insert => .{ .style = .Line },
             else => .{ .style = .Block, .text_selection = HelixEngine.rawSelectionFromDisplay },
@@ -347,7 +346,6 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.active = true;
     if (api.context_keys) |keys| {
         state.mode_key = try keys.createKey("helix.mode", null);
-        state.capture_key = try keys.createKey("keybindingCaptureNextKey", .{ .boolean = false });
     }
     inline for (comptime std.meta.tags(helix_engine.Command)) |command| {
         api.disposables.add(try api.commands.register("helix." ++ @tagName(command), command.label(), .{

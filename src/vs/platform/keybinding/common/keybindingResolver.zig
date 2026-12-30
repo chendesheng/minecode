@@ -129,28 +129,6 @@ pub const KeybindingResolver = struct {
         current_chords: []const []const u8,
         keypress: []const u8,
     ) ResolutionResult {
-        return self.resolveFiltered(context, current_chords, keypress, false);
-    }
-
-    /// Resolves only default (built-in / extension) bindings, skipping user
-    /// overrides. Used during `keybindingCaptureNextKey` so a pending modal
-    /// prefix receives keys like Escape without firing user overrides.
-    pub fn resolveDefaultsOnly(
-        self: *const KeybindingResolver,
-        context: contextkey.IContext,
-        current_chords: []const []const u8,
-        keypress: []const u8,
-    ) ResolutionResult {
-        return self.resolveFiltered(context, current_chords, keypress, true);
-    }
-
-    fn resolveFiltered(
-        self: *const KeybindingResolver,
-        context: contextkey.IContext,
-        current_chords: []const []const u8,
-        keypress: []const u8,
-        defaults_only: bool,
-    ) ResolutionResult {
         const first = if (current_chords.len > 0) current_chords[0] else keypress;
         const total_len = current_chords.len + 1;
 
@@ -160,7 +138,6 @@ pub const KeybindingResolver = struct {
         while (index > 0) {
             index -= 1;
             const candidate = kb_candidates.items[index];
-            if (defaults_only and !candidate.isDefault) continue;
             if (total_len >= 2) {
                 if (total_len > candidate.chords.len) continue;
                 var prefix_matches = true;
