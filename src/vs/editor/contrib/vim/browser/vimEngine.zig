@@ -2058,8 +2058,7 @@ pub const VimEngine = struct {
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
         } else if (std.mem.eql(u8, command, "wq")) {
-            _ = try self.commands.execute("workbench.action.files.save");
-            try self.window.closeActiveGroup();
+            try CommandLine.saveAndClose(self.allocator, .vim, self.window, self.commands);
         } else if (isNohlsearchCommand(command)) {
             // `:noh` is only the shortest abbreviation of `:nohlsearch`; Vim
             // keeps the pattern and clears the painted highlight until the

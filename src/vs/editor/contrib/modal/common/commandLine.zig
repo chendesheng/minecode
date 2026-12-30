@@ -49,6 +49,54 @@ pub const CommandLine = struct {
         return .handled;
     }
 
+    /// Sequences two sub-commands through `ICommandService`: the `:w` save
+    /// command, then the modal close-group command (same handler as `:q`).
+    /// Close runs only after the save command finishes cleanly.
+    pub fn saveAndClose(allocator: std.mem.Allocator, engine: Engine, window: host.IWindowService, commands: host.ICommandService) !void {
+        const Sequence = struct {
+            allocator: std.mem.Allocator,
+            window: host.IWindowService,
+            commands: host.ICommandService,
+            close_command: []const u8,
+            refs: usize = 1,
+
+            fn release(self: *@This()) void {
+                self.refs -= 1;
+                if (self.refs == 0) self.allocator.destroy(self);
+            }
+
+            fn report(self: *@This(), prefix: []const u8, err: anyerror) void {
+                var buffer: [160]u8 = undefined;
+                const message = std.fmt.bufPrint(&buffer, "{s}: {s}", .{ prefix, @errorName(err) }) catch prefix;
+                self.window.setMessage(message);
+            }
+
+            fn saveFinished(context: *anyopaque, failure: ?anyerror) void {
+                const self: *@This() = @ptrCast(@alignCast(context));
+                defer self.release();
+                if (failure) |err| return self.report("Unable to save", err);
+                self.refs += 1;
+                self.commands.executeWithCompletion(self.close_command, .{ .context = self, .finish = closeFinished }) catch |err| closeFinished(self, err);
+            }
+
+            fn closeFinished(context: *anyopaque, failure: ?anyerror) void {
+                const self: *@This() = @ptrCast(@alignCast(context));
+                defer self.release();
+                if (failure) |err| self.report("Close failed", err);
+            }
+        };
+        const sequence = try allocator.create(Sequence);
+        sequence.* = .{
+            .allocator = allocator,
+            .window = window,
+            .commands = commands,
+            .close_command = if (engine == .helix) "helix.closeGroup" else "vim.closeGroup",
+        };
+        sequence.refs += 1;
+        commands.executeWithCompletion("workbench.action.files.save", .{ .context = sequence, .finish = Sequence.saveFinished }) catch |err| Sequence.saveFinished(sequence, err);
+        sequence.release();
+    }
+
     pub fn handleKey(self: *CommandLine, event: *const ui.KeyEvent, engine: Engine) enum { editing, accept, cancel } {
         var key = event.*;
         const input = &self.input;

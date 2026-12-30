@@ -5466,8 +5466,8 @@ pub const HelixEngine = struct {
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
         } else if (std.mem.eql(u8, command, "wq") or std.mem.eql(u8, command, "x")) {
-            _ = try self.commands.execute("workbench.action.files.save");
-            try self.closeActiveGroup();
+            try CommandLine.saveAndClose(self.allocator, .helix, self.window, self.commands);
+            self.editor_closed = true;
         } else if (std.mem.eql(u8, command, "reload")) {
             _ = try self.commands.execute("workbench.action.files.revert");
         } else if (std.mem.eql(u8, command, "format")) {

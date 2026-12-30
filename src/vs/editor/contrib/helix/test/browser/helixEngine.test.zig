@@ -598,8 +598,28 @@ test "Helix: command line buffer and window commands" {
     try wq.sendChar(':');
     try wq.sendText("wq");
     try wq.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.files.save", wq.commands.last.?);
-    try std.testing.expect(wq.window.closed_group);
+    try std.testing.expectEqual(@as(usize, 2), wq.commands.count);
+    try std.testing.expectEqualStrings("workbench.action.files.save", wq.commands.ids[0]);
+    try std.testing.expectEqualStrings("helix.closeGroup", wq.commands.ids[1]);
+
+    const deferred = try Harness.init(std.testing.allocator, "abc");
+    defer deferred.deinit();
+    deferred.commands.defer_completion = true;
+    try deferred.sendChar(':');
+    try deferred.sendText("wq");
+    try deferred.send(.enter);
+    try std.testing.expectEqual(@as(usize, 1), deferred.commands.count);
+    deferred.commands.pending.?.finish(deferred.commands.pending.?.context, null);
+    try std.testing.expectEqual(@as(usize, 2), deferred.commands.count);
+    try std.testing.expectEqualStrings("helix.closeGroup", deferred.commands.ids[1]);
+
+    const failed = try Harness.init(std.testing.allocator, "abc");
+    defer failed.deinit();
+    failed.commands.fail_completion = true;
+    try failed.sendChar(':');
+    try failed.sendText("wq");
+    try failed.send(.enter);
+    try std.testing.expectEqual(@as(usize, 1), failed.commands.count);
 
     const split = try Harness.init(std.testing.allocator, "abc");
     defer split.deinit();

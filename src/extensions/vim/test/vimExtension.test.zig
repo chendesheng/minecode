@@ -438,5 +438,50 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
             try std.testing.expect(workbench.lifecycle.will_shutdown);
         }
+
+        test "Vim extension: :wq saves and quits without a confirmation dialog" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "other");
+            try tmp.dir.writeFile(io, .{ .sub_path = "other/.zshrc", .data = "export FOO=bar\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "other/.zshrc", &path_buffer);
+            const path = path_buffer[0..path_len];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "export ADDED=1\n" } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+            try std.testing.expect(workbench.activeTab().?.editor.isDirty());
+
+            try sendEx(host, "wq");
+            try std.testing.expect(!workbench.isDialogOpen());
+
+            const deadline = time_compat.milliTimestamp(io) + 5_000;
+            while (!workbench.lifecycle.will_shutdown and time_compat.milliTimestamp(io) < deadline) {
+                try std.testing.expect(!workbench.isDialogOpen());
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
+
+            const saved = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
+            defer allocator.free(saved);
+            try std.testing.expectEqualStrings("export ADDED=1\nexport FOO=bar\n", saved);
+        }
     };
 }

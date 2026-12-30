@@ -155,6 +155,7 @@ pub const IWindowService = struct {
     pub fn closeActiveGroup(self: IWindowService) !void {
         return self.close_active_group_fn(self.context);
     }
+
     pub fn forceCloseActiveGroup(self: IWindowService) !void {
         return self.force_close_active_group_fn(self.context);
     }
@@ -217,6 +218,7 @@ pub const IWorkspaceService = struct {
 };
 
 pub const CommandArgument = @import("../../../platform/commands/common/commands.zig").CommandArgument;
+pub const CommandCompletion = @import("../../../platform/commands/common/commands.zig").Completion;
 pub const TypeCommandArgs = @import("../../../platform/commands/common/commands.zig").TypeCommandArgs;
 
 pub const CommandHandler = struct {
@@ -246,6 +248,7 @@ pub const ICommandService = struct {
     register_fn: *const fn (context: *anyopaque, id: []const u8, label: []const u8, handler: CommandHandler) anyerror!IDisposable,
     execute_fn: *const fn (context: *anyopaque, id: []const u8) anyerror!bool,
     execute_with_argument_fn: ?*const fn (context: *anyopaque, id: []const u8, argument: CommandArgument) anyerror!bool = null,
+    execute_with_completion_fn: ?*const fn (context: *anyopaque, id: []const u8, completion: CommandCompletion) anyerror!void = null,
 
     pub fn requestLocationProvider(self: ICommandService, arena: Allocator, id: []const u8, model: *TextModel, position: Position, callback: LocationProviderCallback) !?IDisposable {
         if (self.request_locations_fn) |request| return request(self.context, arena, id, model, position, callback);
@@ -267,6 +270,11 @@ pub const ICommandService = struct {
     pub fn executeWithArgument(self: ICommandService, id: []const u8, argument: CommandArgument) !bool {
         if (self.execute_with_argument_fn) |call| return call(self.context, id, argument);
         return self.execute(id);
+    }
+    pub fn executeWithCompletion(self: ICommandService, id: []const u8, completion: CommandCompletion) !void {
+        if (self.execute_with_completion_fn) |call| return call(self.context, id, completion);
+        _ = try self.execute(id);
+        completion.finish(completion.context, null);
     }
 };
 

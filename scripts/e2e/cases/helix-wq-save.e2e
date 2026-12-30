@@ -1,0 +1,29 @@
+# platforms: linux, macos, windows
+app.setSettings({"helix.enabled": true, "files.hotExit": "off"})
+file("other/.zshrc").write("export FOO=bar\n")
+app.launch("other/.zshrc", noWorkspace=true)
+expect screen(.status) contains " NOR "
+app.type("iexport ADDED=1 ")
+expect screen(.status) contains " INS "
+expect screen(.editor) contains "export ADDED=1 export FOO=bar"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect app.stopped
+expect file("other/.zshrc").text == "export ADDED=1 export FOO=bar\n"
+
+file("other/second.txt").write("second\n")
+app.launch("other/second.txt", noWorkspace=true)
+expect screen(.status) contains " NOR "
+app.type("iedited ")
+expect screen(.status) contains " INS "
+expect screen(.editor) contains "edited second"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+app.type(":x")
+expect screen(.status) contains ":x"
+app.press("Enter")
+expect app.stopped
+expect file("other/second.txt").text == "edited second\n"

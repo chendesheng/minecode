@@ -26,6 +26,7 @@ pub const editor_actions = [_]actions.Action2{
             .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyS) },
         }},
         .run_fn = save,
+        .run_async_fn = saveAsync,
     },
     .{ .command = .{ .id = "workbench.action.files.revert", .title = "Revert File", .category = "File" }, .f1 = true, .context = @constCast(&{}), .run_fn = revert },
     copyPathAction(false),
@@ -41,6 +42,38 @@ fn save(_: *anyopaque, accessor: ServicesAccessor) !void {
     try input.requestSave(group.id, null);
 }
 
+/// Awaitable form of `save`, like upstream `saveSelectedEditors`: completes
+/// after the write settles so `runCommands` and command completions sequence it.
+fn saveAsync(_: *anyopaque, accessor: ServicesAccessor, _: []const std.json.Value, done: commands_common.Completion) !void {
+    const editors = try accessor.get(editor_service.editor_service_id);
+    const groups = try accessor.get(editor_groups.editor_groups_service_id);
+    const input = editors.activeEditor() orelse return error.NoActiveEditor;
+    const group = groups.activeGroup() orelse return error.NoActiveEditor;
+    const workspace = try accessor.get(workspace_service.workspace_context_service_id);
+    const allocator = workspace.allocator;
+    const pending = try allocator.create(SaveCompletionContext);
+    errdefer allocator.destroy(pending);
+    pending.* = .{ .allocator = allocator, .done = done };
+    try input.requestSave(group.id, .{ .context = pending, .complete = SaveCompletionContext.complete });
+}
+
+const SaveCompletionContext = struct {
+    allocator: std.mem.Allocator,
+    done: commands_common.Completion,
+
+    fn complete(context: *anyopaque, result: anyerror!bool) void {
+        const self: *SaveCompletionContext = @ptrCast(@alignCast(context));
+        const allocator = self.allocator;
+        const done = self.done;
+        allocator.destroy(self);
+        const saved = result catch |err| {
+            done.finish(done.context, err);
+            return;
+        };
+        done.finish(done.context, if (saved) null else error.SaveFailed);
+    }
+};
+
 fn revert(_: *anyopaque, accessor: ServicesAccessor) !void {
     const editors = try accessor.get(editor_service.editor_service_id);
     const groups = try accessor.get(editor_groups.editor_groups_service_id);
@@ -54,6 +87,7 @@ const files = @import("files.zig");
 const workspace_service = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
+const commands_common = @import("../../../../platform/commands/common/commands.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const labels = @import("../../../../platform/label/common/label.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");

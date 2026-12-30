@@ -609,5 +609,163 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
             try std.testing.expect(workbench.lifecycle.will_shutdown);
         }
+
+        test "Helix: :wq saves and quits without a confirmation dialog" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "other");
+            try tmp.dir.writeFile(io, .{ .sub_path = "other/.zshrc", .data = "export FOO=bar\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "other/.zshrc", &path_buffer);
+            const path = path_buffer[0..path_len];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "export ADDED=1" } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+            try std.testing.expect(workbench.activeTab().?.editor.isDirty());
+
+            try sendEx(host, "wq");
+            try std.testing.expect(!workbench.isDialogOpen());
+
+            const deadline = time_compat.milliTimestamp(io) + 5_000;
+            while (!workbench.lifecycle.will_shutdown and time_compat.milliTimestamp(io) < deadline) {
+                try std.testing.expect(!workbench.isDialogOpen());
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
+
+            const saved = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
+            defer allocator.free(saved);
+            try std.testing.expectEqualStrings("export ADDED=1\nexport FOO=bar\n", saved);
+        }
+
+        test "Modal save and close runs save and close commands and vetoes failed saves" {
+            const editor_input = @import("../../../vs/workbench/common/editor/editorInput.zig");
+            const Gate = struct {
+                calls: usize = 0,
+                pending: ?editor_input.SaveCompletion = null,
+
+                fn request(input: *editor_input.EditorInput, _: editor_input.GroupIdentifier, listener: ?editor_input.SaveCompletion) anyerror!void {
+                    const self: *@This() = @ptrCast(@alignCast(input.impl.?));
+                    self.calls += 1;
+                    self.pending = listener;
+                }
+            };
+
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "alpha\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "notes.txt", &path_buffer);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            const input = tab.input;
+            const saved_impl = input.impl;
+            const saved_request = input.request_save_fn;
+            const saved_dirty_fn = input.is_dirty_fn;
+            var gate: Gate = .{};
+            input.impl = &gate;
+            input.request_save_fn = Gate.request;
+            input.is_dirty_fn = null;
+            try input.setDirty(true);
+
+            try sendEx(host, "wq");
+            try std.testing.expectEqual(@as(usize, 1), gate.calls);
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
+
+            // A failed save never runs the close step.
+            gate.pending.?.complete(gate.pending.?.context, false);
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
+
+            try sendEx(host, "wq");
+            try std.testing.expectEqual(@as(usize, 2), gate.calls);
+            const pending = gate.pending.?;
+            input.impl = saved_impl;
+            input.request_save_fn = saved_request;
+            input.is_dirty_fn = saved_dirty_fn;
+            pending.complete(pending.context, true);
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
+        }
+
+        test "Modal save and close saves active editor and closes clean siblings" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "one\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "two\n" });
+            var first_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var second_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const first_len = try tmp.dir.realPathFile(io, "first.txt", &first_buffer);
+            const second_len = try tmp.dir.realPathFile(io, "second.txt", &second_buffer);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{second_buffer[0..second_len]}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.openPath(first_buffer[0..first_len]);
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            try tab.editor.insertText("EDIT ");
+            try std.testing.expect(workbench.tabCount() == 2 and tab.editor.isDirty());
+
+            try sendEx(host, "wq");
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
+
+            const deadline = time_compat.milliTimestamp(io) + 5_000;
+            while (!workbench.lifecycle.will_shutdown and time_compat.milliTimestamp(io) < deadline) {
+                try std.testing.expect(!workbench.isDialogOpen());
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
+
+            const saved = try std.Io.Dir.cwd().readFileAlloc(io, first_buffer[0..first_len], allocator, .limited(1024));
+            defer allocator.free(saved);
+            try std.testing.expectEqualStrings("EDIT one\n", saved);
+        }
     };
 }

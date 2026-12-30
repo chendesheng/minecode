@@ -213,15 +213,38 @@ pub const HighlightRecorder = struct {
 pub const CommandState = struct {
     last: ?[]const u8 = null,
     calls: usize = 0,
+    ids: [8][]const u8 = undefined,
+    count: usize = 0,
+    defer_completion: bool = false,
+    fail_completion: bool = false,
+    pending: ?modal_host.CommandCompletion = null,
 
     pub fn interface(self: *CommandState) modal_host.ICommandService {
-        return .{ .context = self, .execute_fn = execute };
+        return .{ .context = self, .execute_fn = execute, .execute_with_completion_fn = executeWithCompletion };
     }
     pub fn execute(context: *anyopaque, id: []const u8) anyerror!bool {
         const self: *CommandState = @ptrCast(@alignCast(context));
         self.last = id;
         self.calls += 1;
+        if (self.count < self.ids.len) {
+            self.ids[self.count] = id;
+            self.count += 1;
+        }
         return true;
+    }
+    pub fn executeWithCompletion(context: *anyopaque, id: []const u8, completion: modal_host.CommandCompletion) anyerror!void {
+        const self: *CommandState = @ptrCast(@alignCast(context));
+        self.last = id;
+        self.calls += 1;
+        if (self.count < self.ids.len) {
+            self.ids[self.count] = id;
+            self.count += 1;
+        }
+        if (self.defer_completion and self.pending == null) {
+            self.pending = completion;
+            return;
+        }
+        completion.finish(completion.context, if (self.fail_completion) error.SaveFailed else null);
     }
 };
 

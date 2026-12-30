@@ -254,8 +254,28 @@ test "Vim: window close commands target the group and :bd targets the buffer" {
     try saved_quit.sendChar(':');
     try saved_quit.sendText("wq");
     try saved_quit.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.files.save", saved_quit.commands.last.?);
-    try std.testing.expect(saved_quit.window.closed_group);
+    try std.testing.expectEqual(@as(usize, 2), saved_quit.commands.count);
+    try std.testing.expectEqualStrings("workbench.action.files.save", saved_quit.commands.ids[0]);
+    try std.testing.expectEqualStrings("vim.closeGroup", saved_quit.commands.ids[1]);
+
+    const deferred = try Harness.init(std.testing.allocator, "abc");
+    defer deferred.deinit();
+    deferred.commands.defer_completion = true;
+    try deferred.sendChar(':');
+    try deferred.sendText("wq");
+    try deferred.send(.enter);
+    try std.testing.expectEqual(@as(usize, 1), deferred.commands.count);
+    deferred.commands.pending.?.finish(deferred.commands.pending.?.context, null);
+    try std.testing.expectEqual(@as(usize, 2), deferred.commands.count);
+    try std.testing.expectEqualStrings("vim.closeGroup", deferred.commands.ids[1]);
+
+    const failed = try Harness.init(std.testing.allocator, "abc");
+    defer failed.deinit();
+    failed.commands.fail_completion = true;
+    try failed.sendChar(':');
+    try failed.sendText("wq");
+    try failed.send(.enter);
+    try std.testing.expectEqual(@as(usize, 1), failed.commands.count);
 
     const delete = try Harness.init(std.testing.allocator, "abc");
     defer delete.deinit();

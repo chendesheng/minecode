@@ -144,6 +144,7 @@ pub const BuiltinExtensionHost = struct {
                 .register_fn = registerCommand,
                 .execute_fn = executeCommand,
                 .execute_with_argument_fn = executeCommandWithArgument,
+                .execute_with_completion_fn = executeCommandWithCompletion,
                 .locations_fn = executeLocationProvider,
                 .request_locations_fn = requestLocationProvider,
             },
@@ -923,6 +924,14 @@ fn closeActiveGroup(context: *anyopaque) anyerror!void {
         self.allocator.destroy(request);
         return err;
     };
+}
+
+fn executeCommandWithCompletion(context: *anyopaque, id: []const u8, completion: commands.Completion) anyerror!void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const registered = self.services.commands.get(id) orelse return error.CommandNotFound;
+    if (registered.run_async) |handler| return handler(registered.context, &.{}, completion);
+    try registered.execute();
+    completion.finish(completion.context, null);
 }
 
 fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {

@@ -1,0 +1,24 @@
+# platforms: linux, macos, windows
+app.setSettings({"vim.enabled": true, "files.hotExit": "off"})
+file("other/notes.txt").write("alpha beta\n")
+app.launch("other/notes.txt", noWorkspace=true)
+expect screen(.status) contains "-- NORMAL --"
+app.type("iinserted ")
+expect screen(.status) contains "INSERT"
+expect screen(.editor) contains "inserted alpha beta"
+app.press("Escape")
+expect screen(.status) contains "-- NORMAL --"
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect app.stopped
+expect file("other/notes.txt").text == "inserted alpha beta\n"
+
+# A clean :wq also exits without prompting.
+app.launch("other/notes.txt", noWorkspace=true)
+expect screen(.status) contains "-- NORMAL --"
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect app.stopped
+expect file("other/notes.txt").text == "inserted alpha beta\n"

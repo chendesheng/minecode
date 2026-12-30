@@ -19,7 +19,7 @@ pub fn window(service: extension_api.IWindowService) modal_host.IWindowService {
 }
 
 pub fn commands(service: extension_api.ICommandService) modal_host.ICommandService {
-    return .{ .context = service.context, .execute_fn = service.execute_fn };
+    return .{ .context = service.context, .execute_fn = service.execute_fn, .execute_with_completion_fn = service.execute_with_completion_fn };
 }
 
 pub fn history(service: extension_api.IHistoryService) modal_host.IHistoryService {

@@ -251,12 +251,23 @@ pub const ITextEditor = struct {
 };
 
 /// Narrow command contract: modal engines only execute command ids.
+pub const CommandCompletion = @import("../../../../platform/commands/common/commands.zig").Completion;
+
 pub const ICommandService = struct {
     context: *anyopaque,
     execute_fn: *const fn (context: *anyopaque, command_id: []const u8) anyerror!bool,
+    execute_with_completion_fn: ?*const fn (context: *anyopaque, id: []const u8, completion: CommandCompletion) anyerror!void = null,
 
     pub fn execute(self: ICommandService, command_id: []const u8) !bool {
         return self.execute_fn(self.context, command_id);
+    }
+
+    /// Like `ICommandService.executeCommand` returning a Thenable: runs the
+    /// command and invokes `completion` once it settles.
+    pub fn executeWithCompletion(self: ICommandService, id: []const u8, completion: CommandCompletion) !void {
+        if (self.execute_with_completion_fn) |call| return call(self.context, id, completion);
+        _ = try self.execute(id);
+        completion.finish(completion.context, null);
     }
 };
 
@@ -300,6 +311,7 @@ pub const IWindowService = struct {
     pub fn closeActiveGroup(self: IWindowService) !void {
         return self.close_active_group_fn(self.context);
     }
+
     pub fn forceCloseActiveGroup(self: IWindowService) !void {
         return self.force_close_active_group_fn(self.context);
     }
