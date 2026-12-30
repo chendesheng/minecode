@@ -146,13 +146,34 @@ pub const Controller = struct {
             }},
             .context = self,
             .run_fn = showFocusHints,
+            .run_with_argument_fn = showFocusHintsWithArgument,
         };
     }
 
-    fn showFocusHints(context: *anyopaque, accessor: ServicesAccessor) !void {
+    fn showFocusHints(context: *anyopaque, _: ServicesAccessor) !void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        const context_keys = try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id);
-        self.word_mode = if (context_keys.contextMatchesRules(&.{ .Defined = "helix.active" })) .select else .jump;
+        self.word_mode = .jump;
+        try self.startFocusHints();
+    }
+
+    fn wordModeFromArgument(argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) ?[]const u8 {
+        if (argument.jsonArguments()) |values| {
+            if (values.len > 0 and values[0] == .string) return values[0].string;
+        }
+        if (argument.as(std.json.Value)) |value| {
+            if (value.* == .string) return value.string;
+        }
+        return null;
+    }
+
+    fn showFocusHintsWithArgument(context: *anyopaque, _: ServicesAccessor, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (wordModeFromArgument(argument)) |mode| {
+            if (std.mem.eql(u8, mode, "extend")) return self.startExtendWordHints();
+            self.word_mode = if (std.mem.eql(u8, mode, "select")) .select else .jump;
+        } else {
+            self.word_mode = .jump;
+        }
         try self.startFocusHints();
     }
 

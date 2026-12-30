@@ -58,7 +58,6 @@ const IConfigurationService = @import("../../../platform/configuration/common/co
 const LanguageFeaturesService = @import("../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
 const TerminalWindowController = @import("../../contrib/terminal/browser/terminalWindowController.zig").Controller;
-const FocusHintsController = @import("../../contrib/hints/browser/focusHintsController.zig").Controller;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
 const Tab = @import("../../browser/parts/editor/editorPane.zig").Tab;
 const time_compat = @import("../../../base/common/timeCompat.zig");
@@ -94,7 +93,6 @@ pub const Services = struct {
     history: *HistoryService,
     terminal_controller: *TerminalWindowController,
     scm_service: ?*const ?*@import("../../contrib/scm/common/scm.zig").ISCMService = null,
-    focus_hints: ?*?FocusHintsController = null,
     commands: *CommandRegistry,
     statusbar: *statusbar_part.StatusbarService,
     editor_status: *@import("../../browser/parts/editor/editorStatus.zig").EditorStatus,
@@ -172,7 +170,6 @@ pub const BuiltinExtensionHost = struct {
                 .io = services.io,
                 .working_directory_fn = workingDirectory,
                 .modal_action_fn = modalAction,
-                .extend_word_hints_fn = extendWordHints,
             },
             .workspace = .{
                 .update_user_configuration_fn = updateUserConfiguration,
@@ -968,12 +965,6 @@ fn workingDirectory(context: *anyopaque) ?[]const u8 {
 fn modalAction(context: *anyopaque, action: @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, repeat: bool) !?[]const u8 {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     return self.modal_actions.run(action, repeat);
-}
-
-fn extendWordHints(context: *anyopaque) !void {
-    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const slot = self.services.focus_hints orelse return;
-    if (slot.*) |*controller| try controller.startExtendWordHints();
 }
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {

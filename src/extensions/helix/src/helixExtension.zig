@@ -360,7 +360,8 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
                             !keys.contextMatchesRules(&.{ .Defined = "imagePreviewFocus" }) and
                             !keys.contextMatchesRules(&.{ .Defined = "emptyEditorGroupFocus" })) return;
                         if (command == .goto_word) {
-                            _ = try extension.context.commands.execute("minecode.action.focusHints");
+                            const mode = std.json.Value{ .string = "select" };
+                            _ = try extension.context.commands.executeWithArgument("minecode.action.focusHints", .from(std.json.Value, &mode));
                             return;
                         }
                         const window = extension.context.window;

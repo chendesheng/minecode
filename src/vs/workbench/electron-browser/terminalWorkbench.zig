@@ -1728,7 +1728,6 @@ pub const TerminalWorkbench = struct {
             .editor_opening = &self.editor_opening,
             .history = &self.history,
             .terminal_controller = &self.terminal_controller,
-            .focus_hints = &self.focus_hints,
             .scm_service = &self.scm.service_api,
             .commands = &self.commands,
             .statusbar = &self.statusbar,

@@ -251,15 +251,22 @@ pub const ITextEditor = struct {
 };
 
 /// Narrow command contract: modal engines only execute command ids.
+pub const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
 pub const CommandCompletion = @import("../../../../platform/commands/common/commands.zig").Completion;
 
 pub const ICommandService = struct {
     context: *anyopaque,
     execute_fn: *const fn (context: *anyopaque, command_id: []const u8) anyerror!bool,
+    execute_with_argument_fn: ?*const fn (context: *anyopaque, command_id: []const u8, argument: CommandArgument) anyerror!bool = null,
     execute_with_completion_fn: ?*const fn (context: *anyopaque, id: []const u8, completion: CommandCompletion) anyerror!void = null,
 
     pub fn execute(self: ICommandService, command_id: []const u8) !bool {
         return self.execute_fn(self.context, command_id);
+    }
+
+    pub fn executeWithArgument(self: ICommandService, command_id: []const u8, argument: CommandArgument) !bool {
+        if (self.execute_with_argument_fn) |call| return call(self.context, command_id, argument);
+        return self.execute(command_id);
     }
 
     /// Like `ICommandService.executeCommand` returning a Thenable: runs the
@@ -303,7 +310,6 @@ pub const IWindowService = struct {
     io: ?std.Io = null,
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
     modal_action_fn: ?*const fn (*anyopaque, WindowAction, bool) anyerror!?[]const u8 = null,
-    extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);

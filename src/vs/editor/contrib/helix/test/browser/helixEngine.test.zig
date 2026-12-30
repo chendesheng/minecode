@@ -2217,11 +2217,11 @@ test "Helix: modal actions separate scoped pickers and remember the last picker 
 test "Helix: extend_to_word retains the far edge of the primary selection in both directions" {
     const h = try Harness.init(std.testing.allocator, "one two three");
     defer h.deinit();
-    h.engine.window.extend_word_hints_fn = @import("helixTestHarness.zig").WindowState.startWordHints;
     try h.sendChar('v');
     try h.sendChar('g');
     try h.sendChar('w');
-    try std.testing.expectEqual(1, h.window.word_hint_requests);
+    try std.testing.expectEqualStrings("minecode.action.focusHints", h.commands.last.?);
+    try std.testing.expectEqualStrings("extend", h.commands.last_arg.?);
     const hints = @import("../../../hints/browser/wordHints.zig");
     try h.editor.setSelection(Range.init(1, 5, 1, 7));
     try hints.extendToWord(h.editor, Range.init(1, 9, 1, 14));

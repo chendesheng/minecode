@@ -135,7 +135,6 @@ pub const IWindowService = struct {
     io: ?std.Io = null,
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
     modal_action_fn: ?*const fn (*anyopaque, @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, bool) anyerror!?[]const u8 = null,
-    extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
     show_overlay_fn: ?*const fn (*anyopaque, WindowOverlay) anyerror!IDisposable = null,
 
     pub fn showOverlay(self: IWindowService, overlay: WindowOverlay) !IDisposable {

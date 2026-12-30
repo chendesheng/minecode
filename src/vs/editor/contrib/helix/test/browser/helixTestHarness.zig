@@ -212,6 +212,7 @@ pub const HighlightRecorder = struct {
 
 pub const CommandState = struct {
     last: ?[]const u8 = null,
+    last_arg: ?[]const u8 = null,
     calls: usize = 0,
     ids: [8][]const u8 = undefined,
     count: usize = 0,
@@ -220,15 +221,24 @@ pub const CommandState = struct {
     pending: ?modal_host.CommandCompletion = null,
 
     pub fn interface(self: *CommandState) modal_host.ICommandService {
-        return .{ .context = self, .execute_fn = execute, .execute_with_completion_fn = executeWithCompletion };
+        return .{ .context = self, .execute_fn = execute, .execute_with_argument_fn = executeWithArgument, .execute_with_completion_fn = executeWithCompletion };
     }
     pub fn execute(context: *anyopaque, id: []const u8) anyerror!bool {
         const self: *CommandState = @ptrCast(@alignCast(context));
         self.last = id;
+        self.last_arg = null;
         self.calls += 1;
         if (self.count < self.ids.len) {
             self.ids[self.count] = id;
             self.count += 1;
+        }
+        return true;
+    }
+    pub fn executeWithArgument(context: *anyopaque, id: []const u8, argument: modal_host.CommandArgument) anyerror!bool {
+        const self: *CommandState = @ptrCast(@alignCast(context));
+        _ = try execute(context, id);
+        if (argument.as(std.json.Value)) |value| {
+            if (value.* == .string) self.last_arg = value.string;
         }
         return true;
     }
@@ -285,7 +295,6 @@ pub const WindowState = struct {
     forced_group_close: bool = false,
     opened_path: ?[]u8 = null,
     tab_delta: isize = 0,
-    word_hint_requests: usize = 0,
 
     pub fn deinit(self: *WindowState) void {
         if (self.opened_path) |path| self.allocator.free(path);
@@ -318,10 +327,6 @@ pub const WindowState = struct {
         const self: *WindowState = @ptrCast(@alignCast(context));
         if (self.opened_path) |old| self.allocator.free(old);
         self.opened_path = try self.allocator.dupe(u8, path);
-    }
-    pub fn startWordHints(context: *anyopaque) anyerror!void {
-        const self: *WindowState = @ptrCast(@alignCast(context));
-        self.word_hint_requests += 1;
     }
     pub fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));

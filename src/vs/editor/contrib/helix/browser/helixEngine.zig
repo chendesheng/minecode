@@ -2482,8 +2482,10 @@ pub const HelixEngine = struct {
             },
             .select_references_to_symbol_under_cursor => try self.structural(.{ .action = .references }),
             .extend_to_word => {
-                const run = self.window.extend_word_hints_fn orelse return self.structureMessage("Helix: word hints unavailable");
-                try run(self.window.context);
+                const mode = std.json.Value{ .string = "extend" };
+                if (!try self.commands.executeWithArgument("minecode.action.focusHints", .from(std.json.Value, &mode))) {
+                    return self.structureMessage("Helix: word hints unavailable");
+                }
             },
             .no_op => {},
             .@"suspend" => _ = try self.commands.execute("workbench.action.suspend"),
@@ -2493,8 +2495,11 @@ pub const HelixEngine = struct {
             },
             .extend_to_line_end_newline => try self.gotoLineBoundary(.newline, true),
             .goto_next_paragraph, .goto_prev_paragraph => try self.paragraphMotion(command == .goto_next_paragraph, self.takeCount()),
-            .goto_word => if (!try self.commands.execute("minecode.action.focusHints")) {
-                self.window.setMessage("Helix: goto word unavailable");
+            .goto_word => {
+                const mode = std.json.Value{ .string = "select" };
+                if (!try self.commands.executeWithArgument("minecode.action.focusHints", .from(std.json.Value, &mode))) {
+                    self.window.setMessage("Helix: goto word unavailable");
+                }
             },
             .half_page_up, .half_page_down => try self.scrollView(self.editor.textHeight() / 2, command == .half_page_down, false, self.extendMode()),
             .page_cursor_up, .page_cursor_down => try self.scrollView(self.editor.textHeight(), command == .page_cursor_down, true, self.extendMode()),

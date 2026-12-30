@@ -14,12 +14,16 @@ pub fn window(service: extension_api.IWindowService) modal_host.IWindowService {
         .io = service.io,
         .working_directory_fn = service.working_directory_fn,
         .modal_action_fn = service.modal_action_fn,
-        .extend_word_hints_fn = service.extend_word_hints_fn,
     };
 }
 
 pub fn commands(service: extension_api.ICommandService) modal_host.ICommandService {
-    return .{ .context = service.context, .execute_fn = service.execute_fn, .execute_with_completion_fn = service.execute_with_completion_fn };
+    return .{
+        .context = service.context,
+        .execute_fn = service.execute_fn,
+        .execute_with_argument_fn = service.execute_with_argument_fn,
+        .execute_with_completion_fn = service.execute_with_completion_fn,
+    };
 }
 
 pub fn history(service: extension_api.IHistoryService) modal_host.IHistoryService {

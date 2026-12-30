@@ -87,7 +87,12 @@ pub const Preview = struct {
         inline for (comptime keymap.tabBindings(engine)) |tab| {
             try rules.append(ctx.allocator, .{ .key = "g " ++ (comptime keymap.key(tab[0])), .command = prefix ++ (if (tab[1] == 1) "nextTab" else "previousTab"), .when = when });
         }
-        for (common) |item| try rules.append(ctx.allocator, .{ .key = item[0], .command = item[1], .when = workbench_when });
+        for (common) |item| try rules.append(ctx.allocator, .{
+            .key = item[0],
+            .command = item[1],
+            .when = workbench_when,
+            .args = if (engine == .helix and std.mem.eql(u8, item[1], "minecode.action.focusHints")) .{ .string = "select" } else null,
+        });
         inline for ("0123456789") |ch| {
             const name = &[_]u8{ch};
             try rules.append(ctx.allocator, .{
