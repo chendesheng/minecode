@@ -197,11 +197,20 @@ pub const BuiltinExtensionHost = struct {
         return self;
     }
 
-    /// All compiled extensions in a window share the workbench keybinding
-    /// resolver. A child owns its command/content registrations and drops them
-    /// on disable before the window host releases them.
-    pub fn createChild(self: *BuiltinExtensionHost) !*BuiltinExtensionHost {
-        return init(self.allocator, self.services);
+    /// Registers and activates a single built-in extension on this host. If
+    /// activation fails, the entry is removed after rollback so the caller can
+    /// handle the error cleanly.
+    pub fn registerAndActivateBuiltin(self: *BuiltinExtensionHost, extension: builtin_extension.IBuiltinExtension) !void {
+        try self.extensions.register(extension);
+        self.extensions.activateExtension(extension.id, self.context) catch |err| {
+            _ = self.extensions.unregister(extension.id);
+            return err;
+        };
+    }
+
+    /// Deactivates and removes a single built-in extension by ID.
+    pub fn unregisterBuiltin(self: *BuiltinExtensionHost, id: []const u8) bool {
+        return self.extensions.unregister(id);
     }
 
     pub fn hasKeyHandlers(self: *const BuiltinExtensionHost) bool {

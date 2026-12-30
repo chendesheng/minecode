@@ -78,7 +78,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!runtime.isEnabled());
             try finishSettings(workbench);
             try std.testing.expect(!workbench.configuration.?.getBool("vim.enabled", true));
-            try std.testing.expect(runtime.host == null);
+            try std.testing.expect(workbench.builtin_host.extensions.get("minecode.vim") == null);
             try std.testing.expect(workbench.context_keys.getValue("vim.mode") == .undefined_value);
             try std.testing.expect(!workbench.builtin_host.hasKeyHandlers());
             try std.testing.expect(!workbench.builtin_host.dispatchKey(&insert));

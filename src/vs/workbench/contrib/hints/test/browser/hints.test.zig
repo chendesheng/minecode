@@ -76,12 +76,11 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try workbench.commands.execute("helix.enable");
             defer Helpers.finishSettings(workbench) catch {};
             try std.testing.expect(runtime.isEnabled());
-            try std.testing.expect(runtime.host != null);
 
             var g = ui.KeyEvent{ .key = .{ .char = 'g' } };
             var w = ui.KeyEvent{ .key = .{ .char = 'w' } };
-            try std.testing.expect(runtime.host.?.dispatchKey(&g));
-            try std.testing.expect(runtime.host.?.dispatchKey(&w));
+            try std.testing.expect(workbench.builtin_host.dispatchKey(&g));
+            try std.testing.expect(workbench.builtin_host.dispatchKey(&w));
 
             const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
@@ -92,8 +91,8 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
 
             g = .{ .key = .{ .char = 'g' } };
             w = .{ .key = .{ .char = 'w' } };
-            try std.testing.expect(runtime.host.?.dispatchKey(&g));
-            try std.testing.expect(runtime.host.?.dispatchKey(&w));
+            try std.testing.expect(workbench.builtin_host.dispatchKey(&g));
+            try std.testing.expect(workbench.builtin_host.dispatchKey(&w));
             try std.testing.expect(overlay.active);
             var word = for (overlay.level) |hint| {
                 if (hint.action == .word) break hint;

@@ -60,20 +60,50 @@ pub const BuiltinExtensionRegistry = struct {
     /// deactivating one cannot remove another's registrations.
     pub fn activateAll(self: *BuiltinExtensionRegistry, base: IExtensionContext) void {
         for (self.entries.items) |*entry| {
-            if (entry.activated) continue;
-            var context = base;
-            context.disposables = &entry.store;
-            entry.extension.activate(&context) catch |err| {
-                // Activation may have allocated extension-owned state before
-                // failing; deactivate runs before the store is disposed so the
-                // extension can release it.
+            self.activateEntry(entry, base) catch continue;
+        }
+    }
+
+    /// Activates a single registered extension by ID and propagates activation
+    /// errors after rolling back partial registrations.
+    pub fn activateExtension(self: *BuiltinExtensionRegistry, id: []const u8, base: IExtensionContext) !void {
+        for (self.entries.items) |*entry| {
+            if (!std.mem.eql(u8, entry.extension.id, id)) continue;
+            return self.activateEntry(entry, base);
+        }
+        return error.ExtensionNotFound;
+    }
+
+    fn activateEntry(self: *BuiltinExtensionRegistry, entry: *Entry, base: IExtensionContext) !void {
+        if (entry.activated) return;
+        var context = base;
+        context.disposables = &entry.store;
+        entry.extension.activate(&context) catch |err| {
+            // Activation may have allocated extension-owned state before
+            // failing; deactivate runs before the store is disposed so the
+            // extension can release it.
+            entry.extension.deactivate();
+            entry.store.dispose();
+            if (self.error_callback) |callback| callback.report(callback.context, entry.extension.id, err);
+            return err;
+        };
+        entry.activated = true;
+    }
+
+    /// Deactivates (if active) and removes a single registered extension.
+    pub fn unregister(self: *BuiltinExtensionRegistry, id: []const u8) bool {
+        for (self.entries.items, 0..) |*entry, index| {
+            if (!std.mem.eql(u8, entry.extension.id, id)) continue;
+            if (entry.activated) {
                 entry.extension.deactivate();
                 entry.store.dispose();
-                if (self.error_callback) |callback| callback.report(callback.context, entry.extension.id, err);
-                continue;
-            };
-            entry.activated = true;
+                entry.activated = false;
+            }
+            entry.store.deinit();
+            _ = self.entries.orderedRemove(index);
+            return true;
         }
+        return false;
     }
 
     pub fn deactivateAll(self: *BuiltinExtensionRegistry) void {
@@ -230,4 +260,12 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
 
     registry.deactivateAll();
     try std.testing.expect(!state.active);
+
+    // Single-extension activation and unregistration without touching siblings.
+    try registry.activateExtension("test.builtin", base);
+    try std.testing.expect(state.active);
+    try std.testing.expect(registry.unregister("test.builtin"));
+    try std.testing.expect(!state.active);
+    try std.testing.expect(registry.get("test.builtin") == null);
+    try std.testing.expect(!registry.unregister("test.builtin"));
 }

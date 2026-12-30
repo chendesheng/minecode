@@ -208,8 +208,8 @@ pub const ModalExtensions = struct {
         errdefer vim.deinit();
         const helix = try HelixRuntime.init(host.allocator, host);
         errdefer helix.deinit();
-        vim.setOnEnable(.{ .context = helix, .on_enable = HelixRuntime.disableOnVimEnable });
-        helix.setOnEnable(.{ .context = vim, .on_enable = VimRuntime.disableOnHelixEnable });
+        vim.setOnEnable(.{ .context = helix, .on_enable = HelixRuntime.disableOnPeerEnable });
+        helix.setOnEnable(.{ .context = vim, .on_enable = VimRuntime.disableOnPeerEnable });
 
         const workspace = host.context.workspace;
         const vim_enabled = workspace.getBool("vim.enabled", false);

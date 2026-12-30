@@ -163,7 +163,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!runtime.isEnabled());
             try finishSettings(workbench);
             try std.testing.expect(!workbench.configuration.?.getBool("helix.enabled", true));
-            try std.testing.expect(runtime.host == null);
+            try std.testing.expect(workbench.builtin_host.extensions.get("minecode.helix") == null);
             try std.testing.expect(!workbench.builtin_host.hasKeyHandlers());
             try std.testing.expect(!workbench.builtin_host.dispatchKey(&insert));
 

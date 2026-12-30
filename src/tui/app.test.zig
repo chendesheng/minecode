@@ -825,7 +825,7 @@ test "app: Helix mouse reset keeps wrapped sticky header and body click targets"
     try std.testing.expectEqual(@as(usize, 81), sticky.widget.getLineNumberAt(0).?);
     const top = editor.scrollTop();
     // Same modal reset that app invokes before the mouse-down is delivered.
-    helix.host.?.resetKeyInput();
+    workbench.builtin_host.resetKeyInput();
     try std.testing.expectEqual(top, editor.scrollTop());
     const x = editor.gutterWidth() + 12;
     var down = ui.MouseEvent{ .kind = .down, .x = x, .y = 0, .button = .left };
@@ -843,7 +843,7 @@ test "app: Helix mouse reset keeps wrapped sticky header and body click targets"
     const target = try view.mouseTargetAt(x, body_y);
     const expected = target.position.?;
     const body_top = editor.scrollTop();
-    helix.host.?.resetKeyInput();
+    workbench.builtin_host.resetKeyInput();
     try std.testing.expectEqual(body_top, editor.scrollTop());
     down = .{ .kind = .down, .x = x, .y = body_y, .button = .left };
     _ = try view.dispatchMouse(&down);
@@ -867,7 +867,7 @@ test "app: registering an activity preserves Vim prompt focus between frames" {
     const vim = try VimRuntime.init(allocator, workbench.builtin_host);
     defer vim.deinit();
     try vim.enable();
-    const host = vim.host.?;
+    const host = workbench.builtin_host;
     var out: Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try terminal_workbench.renderFrame(workbench, &out.writer);
@@ -904,7 +904,7 @@ test "app: Helix pattern prompts mount an editable status input and release focu
     const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
     defer helix.deinit();
     try helix.enable();
-    const host = helix.host.?;
+    const host = workbench.builtin_host;
     const part = workbench.statusbar.main_part;
     var out: Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -1018,7 +1018,7 @@ test "app: Helix and Vim modal runtimes disable each other" {
     // Disabling the extension while a prompt is mounted must release DOM
     // focus and restore the existing editor entry without a cursor motion.
     var open = ui.KeyEvent{ .key = .{ .char = ':' } };
-    try std.testing.expect(helix.host.?.dispatchKey(&open));
+    try std.testing.expect(workbench.builtin_host.dispatchKey(&open));
     var out: Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try terminal_workbench.renderFrame(workbench, &out.writer);
@@ -1026,7 +1026,7 @@ test "app: Helix and Vim modal runtimes disable each other" {
     const node = box.currentNode() orelse return error.MissingPromptNode;
     try std.testing.expect(node.ownerDocument().focusedElement() == node);
     var paste = ui.KeyEvent{ .key = .{ .text = "e 猫x" } };
-    try std.testing.expect(helix.host.?.dispatchKey(&paste));
+    try std.testing.expect(workbench.builtin_host.dispatchKey(&paste));
     try terminal_workbench.renderFrame(workbench, &out.writer);
     try std.testing.expectEqualStrings("e 猫x", box.getValue());
     const rect = box.currentNode().?.boundingRect();
