@@ -1,4 +1,4 @@
-pub const editorInterface = @import("../../../editor/contrib/modal/common/modalHost.zig").editorInterface;
+pub const editorInterface = @import("../../../editor/browser/widget/codeEditor/codeEditorTextEditorAdapter.zig").editorInterface;
 
 fn editorFrom(context: *anyopaque) *Editor {
     return @ptrCast(@alignCast(context));

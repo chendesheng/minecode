@@ -4,6 +4,7 @@ const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const editorInterface = @import("../../../../browser/widget/codeEditor/codeEditorTextEditorAdapter.zig").editorInterface;
 const modal_host = @import("../../../modal/common/modalHost.zig");
 const clipboard_mod = @import("../../../../../platform/clipboard/common/clipboardService.zig");
 const HelixEngine = @import("../../browser/helixEngine.zig").HelixEngine;
@@ -57,7 +58,7 @@ pub const Harness = struct {
         editor.setCursorOverride(self, .{ .style = .Block, .text_selection = HelixEngine.rawSelectionFromDisplay });
         self.engine = try HelixEngine.init(
             allocator,
-            modal_host.editorInterface(editor),
+            editorInterface(editor),
             self.window.interface(),
             self.commands.interface(),
             null,

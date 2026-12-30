@@ -4699,7 +4699,7 @@ pub const HelixEngine = struct {
             if (!whitespace) break;
         }
         if (whitespace) return self.editor.insertText("\t");
-        if (self.editor.in_snippet) {
+        if (self.editor.inSnippet()) {
             _ = try self.commands.execute("jumpToNextSnippetPlaceholder");
             return self.syncInsertRangesToCursor();
         }
