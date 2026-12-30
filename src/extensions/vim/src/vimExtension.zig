@@ -254,14 +254,16 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.pending = pending;
     api.disposables.add(pending.disposable());
     if (api.keybindings) |keybindings| {
-        for (vim_keybindings) |spec| {
-            api.disposables.add(try keybindings.register(.{
+        var rules: [vim_keybindings.len]extension_api.KeybindingRule = undefined;
+        for (vim_keybindings, 0..) |spec, index| {
+            rules[index] = .{
                 .command = "vim.key",
                 .key = spec.key,
                 .when = spec.when,
                 .args = .{ .string = spec.arg },
-            }));
+            };
         }
+        api.disposables.add(try keybindings.registerMany(state.allocator, &rules));
     }
     api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
         .context = state,

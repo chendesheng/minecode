@@ -169,14 +169,14 @@ const views_service = @import("../services/views/common/viewsService.zig");
 
 const ViewsService = @import("../services/views/browser/viewsService.zig").ViewsService;
 
-const BuiltinKeybindingRegistration = struct {
+const BuiltinKeybindingBatch = struct {
     workbench: *TerminalWorkbench,
     arena: std.heap.ArenaAllocator,
-    registration: keybindings_registry.KeybindingsRegistry.BuiltinExtensionRegistration,
+    registrations: []keybindings_registry.KeybindingsRegistry.BuiltinExtensionRegistration,
 
     fn dispose(self: *@This()) void {
         const allocator = self.workbench.allocator;
-        self.registration.dispose();
+        for (self.registrations) |*registration| registration.dispose();
         self.workbench.window_keybindings.updateResolver() catch {};
         self.arena.deinit();
         allocator.destroy(self);
@@ -192,7 +192,12 @@ fn cancelBuiltinChord(context: *anyopaque) void {
 
 fn registerBuiltinKeybinding(context: *anyopaque, rule: extension_api.KeybindingRule) anyerror!extension_api.IDisposable {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.registerBuiltinKeybindingRule(rule);
+    return self.registerBuiltinKeybindingRules(&.{rule});
+}
+
+fn registerBuiltinKeybindings(context: *anyopaque, rules: []const extension_api.KeybindingRule) anyerror!extension_api.IDisposable {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return self.registerBuiltinKeybindingRules(rules);
 }
 
 pub const TerminalWorkbench = struct {
@@ -1639,54 +1644,59 @@ pub const TerminalWorkbench = struct {
         });
     }
 
-    fn registerBuiltinKeybindingRule(self: *TerminalWorkbench, rule: extension_api.KeybindingRule) !extension_api.IDisposable {
+    fn registerBuiltinKeybindingRules(self: *TerminalWorkbench, rules: []const extension_api.KeybindingRule) !extension_api.IDisposable {
+        if (rules.len == 0) return .none;
         const allocator = self.allocator;
-        const holder = try allocator.create(BuiltinKeybindingRegistration);
+        const holder = try allocator.create(BuiltinKeybindingBatch);
         errdefer allocator.destroy(holder);
         holder.* = .{
             .workbench = self,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .registration = undefined,
+            .registrations = &.{},
         };
         errdefer holder.arena.deinit();
         const a = holder.arena.allocator();
-        const command = try a.dupe(u8, rule.command);
+        const registrations = try a.alloc(keybindings_registry.KeybindingsRegistry.BuiltinExtensionRegistration, rules.len);
+        var registered_count: usize = 0;
+        errdefer for (registrations[0..registered_count]) |*reg| reg.dispose();
         const chord_allocator = self.commands.bindings.allocator;
-        const keybinding = (try keybinding_parser.KeybindingParser.parseKeybinding(chord_allocator, rule.key)) orelse return error.InvalidKeybinding;
-        var owns_keybinding = true;
-        errdefer if (owns_keybinding) keybindings_base.freeChords(chord_allocator, keybinding);
-        var when: ?*const context_key_mod.Expr = null;
-        if (rule.when) |text| {
-            if (text.len > 0) {
-                const owned = try a.dupe(u8, text);
-                var parser = context_key_mod.Parser.init(a, .{});
-                defer parser.deinit();
-                when = parser.parse(owned) catch null;
+        for (rules, 0..) |rule, index| {
+            const command = try a.dupe(u8, rule.command);
+            const keybinding = (try keybinding_parser.KeybindingParser.parseKeybinding(chord_allocator, rule.key)) orelse return error.InvalidKeybinding;
+            var owns_keybinding = true;
+            errdefer if (owns_keybinding) keybindings_base.freeChords(chord_allocator, keybinding);
+            var when: ?*const context_key_mod.Expr = null;
+            if (rule.when) |text| {
+                if (text.len > 0) {
+                    const owned = try a.dupe(u8, text);
+                    var parser = context_key_mod.Parser.init(a, .{});
+                    defer parser.deinit();
+                    when = parser.parse(owned) catch null;
+                }
             }
+            var args: ?*const std.json.Value = null;
+            if (rule.args) |value| {
+                const copy = try a.create(std.json.Value);
+                copy.* = try configuration_values.cloneValue(a, value);
+                args = copy;
+            }
+            const weight = self.builtin_keybinding_next_weight;
+            self.builtin_keybinding_next_weight += 1;
+            registrations[index] = try self.commands.bindings.registerBuiltinExtensionKeybindingRule(.{
+                .keybinding = keybinding,
+                .id = command,
+                .args = args,
+                .weight = weight,
+                .when = when,
+                .extension_id = "builtin",
+                .is_builtin_extension = true,
+            });
+            owns_keybinding = false;
+            registered_count = index + 1;
         }
-        var args: ?*const std.json.Value = null;
-        if (rule.args) |value| {
-            const copy = try a.create(std.json.Value);
-            copy.* = try configuration_values.cloneValue(a, value);
-            args = copy;
-        }
-        const weight = self.builtin_keybinding_next_weight;
-        self.builtin_keybinding_next_weight += 1;
-        holder.registration = try self.commands.bindings.registerBuiltinExtensionKeybindingRule(.{
-            .keybinding = keybinding,
-            .id = command,
-            .args = args,
-            .weight = weight,
-            .when = when,
-            .extension_id = "builtin",
-            .is_builtin_extension = true,
-        });
-        owns_keybinding = false;
-        self.window_keybindings.updateResolver() catch |err| {
-            holder.registration.dispose();
-            return err;
-        };
-        return extension_api.IDisposable.from(BuiltinKeybindingRegistration, holder, BuiltinKeybindingRegistration.dispose);
+        holder.registrations = registrations;
+        try self.window_keybindings.updateResolver();
+        return extension_api.IDisposable.from(BuiltinKeybindingBatch, holder, BuiltinKeybindingBatch.dispose);
     }
 
     fn initKeybindingsExtensionPoint(self: *TerminalWorkbench) !void {
@@ -1726,6 +1736,7 @@ pub const TerminalWorkbench = struct {
             .keybindings = .{
                 .context = self,
                 .register_fn = registerBuiltinKeybinding,
+                .register_many_fn = registerBuiltinKeybindings,
                 .on_did_dispatch = &self.window_keybindings.on_did_dispatch,
                 .on_did_change_chords = &self.window_keybindings.on_did_change_chords,
                 .cancel_chord_fn = cancelBuiltinChord,

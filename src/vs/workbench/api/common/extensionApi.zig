@@ -295,9 +295,31 @@ pub const IKeybindingService = struct {
     cancel_chord_fn: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
     register_fn: *const fn (context: *anyopaque, rule: KeybindingRule) anyerror!IDisposable,
+    register_many_fn: ?*const fn (context: *anyopaque, rules: []const KeybindingRule) anyerror!IDisposable = null,
 
     pub fn register(self: IKeybindingService, rule: KeybindingRule) !IDisposable {
         return self.register_fn(self.context, rule);
+    }
+
+    pub fn registerMany(self: IKeybindingService, allocator: Allocator, rules: []const KeybindingRule) !IDisposable {
+        if (rules.len == 0) return .none;
+        if (self.register_many_fn) |register_many| return register_many(self.context, rules);
+        const Batch = struct {
+            allocator: Allocator,
+            store: DisposableStore,
+
+            fn dispose(ctx: *anyopaque) void {
+                const batch: *@This() = @ptrCast(@alignCast(ctx));
+                batch.store.deinit();
+                batch.allocator.destroy(batch);
+            }
+        };
+        const batch = try allocator.create(Batch);
+        errdefer allocator.destroy(batch);
+        batch.* = .{ .allocator = allocator, .store = DisposableStore.init(allocator) };
+        errdefer batch.store.deinit();
+        for (rules) |rule| batch.store.add(try self.register(rule));
+        return .{ .context = batch, .disposeFn = Batch.dispose };
     }
 };
 

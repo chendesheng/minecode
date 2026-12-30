@@ -78,37 +78,38 @@ pub const Preview = struct {
         inline for (.{ .{ "previewCommandLine", begin }, .{ "nextTab", next }, .{ "previousTab", previous }, .{ "closeGroup", close } }) |item| {
             ctx.disposables.add(try ctx.commands.register(prefix ++ item[0], "", .{ .context = self, .run = item[1], .show_in_palette = false }));
         }
+        const bindings = ctx.keybindings orelse return;
+        ctx.disposables.add(try ctx.commands.register(prefix ++ "previewCount", "", .{ .context = self, .run = clear, .run_with_argument = digit, .show_in_palette = false }));
+        var rules: std.ArrayList(api.KeybindingRule) = .empty;
+        defer rules.deinit(ctx.allocator);
         const workbench_when = if (engine == .helix) helix_workbench_when else when;
-        try bind(ctx, "shift+;", prefix ++ "previewCommandLine", workbench_when);
+        try rules.append(ctx.allocator, .{ .key = "shift+;", .command = prefix ++ "previewCommandLine", .when = workbench_when });
         inline for (comptime keymap.tabBindings(engine)) |tab| {
-            try bind(ctx, "g " ++ (comptime keymap.key(tab[0])), prefix ++ (if (tab[1] == 1) "nextTab" else "previousTab"), when);
+            try rules.append(ctx.allocator, .{ .key = "g " ++ (comptime keymap.key(tab[0])), .command = prefix ++ (if (tab[1] == 1) "nextTab" else "previousTab"), .when = when });
         }
-        for (common) |item| try bind(ctx, item[0], item[1], workbench_when);
-        if (ctx.keybindings) |bindings| {
-            ctx.disposables.add(try ctx.commands.register(prefix ++ "previewCount", "", .{ .context = self, .run = clear, .run_with_argument = digit, .show_in_palette = false }));
-            inline for ("0123456789") |ch| {
-                const name = &[_]u8{ch};
-                ctx.disposables.add(try bindings.register(.{
-                    .key = name,
-                    .command = prefix ++ "previewCount",
-                    .args = .{ .string = name },
-                    .when = if (ch == '0') when ++ " && previewScrollCount" else when,
-                }));
-            }
-            try bind(ctx, "escape", prefix ++ "previewCount", when ++ " && previewScrollCount");
+        for (common) |item| try rules.append(ctx.allocator, .{ .key = item[0], .command = item[1], .when = workbench_when });
+        inline for ("0123456789") |ch| {
+            const name = &[_]u8{ch};
+            try rules.append(ctx.allocator, .{
+                .key = name,
+                .command = prefix ++ "previewCount",
+                .args = .{ .string = name },
+                .when = if (ch == '0') when ++ " && previewScrollCount" else when,
+            });
         }
+        try rules.append(ctx.allocator, .{ .key = "escape", .command = prefix ++ "previewCount", .when = when ++ " && previewScrollCount" });
         inline for (.{ .{ "markdownPreviewFocus", "markdown.preview." }, .{ "imagePreviewFocus", "imagePreview." } }) |surface| {
             const focus = prefix ++ "active && " ++ surface[0] ++ " && !inputFocus && !webviewFindWidgetFocused";
-            inline for (scroll) |item| try bind(ctx, item[0], surface[1] ++ item[1], focus);
-            try bind(ctx, comptime if (engine == .helix) "g " ++ keymap.key(keymap.helix_end) else keymap.key(keymap.vim_end), surface[1] ++ "scrollToBottom", focus);
+            inline for (scroll) |item| try rules.append(ctx.allocator, .{ .key = item[0], .command = surface[1] ++ item[1], .when = focus });
+            try rules.append(ctx.allocator, .{ .key = comptime if (engine == .helix) "g " ++ keymap.key(keymap.helix_end) else keymap.key(keymap.vim_end), .command = surface[1] ++ "scrollToBottom", .when = focus });
             if (engine == .vim) {
-                try bind(ctx, comptime keymap.ctrl(keymap.control.vim_down), surface[1] ++ "scrollDown", focus);
-                try bind(ctx, comptime keymap.ctrl(keymap.control.vim_up), surface[1] ++ "scrollUp", focus);
+                try rules.append(ctx.allocator, .{ .key = comptime keymap.ctrl(keymap.control.vim_down), .command = surface[1] ++ "scrollDown", .when = focus });
+                try rules.append(ctx.allocator, .{ .key = comptime keymap.ctrl(keymap.control.vim_up), .command = surface[1] ++ "scrollUp", .when = focus });
             }
         }
         const image = prefix ++ "active && imagePreviewFocus && !inputFocus && !webviewFindWidgetFocused";
-        try bind(ctx, "h", "imagePreview.scrollLeft", image);
-        try bind(ctx, "l", "imagePreview.scrollRight", image);
+        try rules.append(ctx.allocator, .{ .key = "h", .command = "imagePreview.scrollLeft", .when = image });
+        try rules.append(ctx.allocator, .{ .key = "l", .command = "imagePreview.scrollRight", .when = image });
         inline for (.{ (comptime keymap.ctrl(keymap.control.window)) ++ " ", "space w " }, 0..) |leader, index| {
             if (engine == .vim and index == 1) continue;
             inline for (comptime keymap.windowBindings(engine)) |item| {
@@ -118,12 +119,13 @@ pub const Preview = struct {
                     .transpose_view => "helix.transpose_view",
                     else => action.command().?,
                 };
-                try bind(ctx, leader ++ (comptime keymap.key(item[0])), command, workbench_when);
+                try rules.append(ctx.allocator, .{ .key = leader ++ (comptime keymap.key(item[0])), .command = command, .when = workbench_when });
                 if (engine == .helix and comptime std.ascii.isLower(@intCast(item[0]))) {
-                    try bind(ctx, leader ++ "ctrl+" ++ (comptime keymap.key(item[0])), command, workbench_when);
+                    try rules.append(ctx.allocator, .{ .key = leader ++ "ctrl+" ++ (comptime keymap.key(item[0])), .command = command, .when = workbench_when });
                 }
             }
         }
+        ctx.disposables.add(try bindings.registerMany(ctx.allocator, rules.items));
     }
 
     fn focusChanged(event: contextkey.ContextKeyChangeEvent, ctx: *anyopaque) !void {

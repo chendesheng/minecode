@@ -401,32 +401,35 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.preview_commands = preview.Preview.init(.helix, api, status);
     try state.preview_commands.?.register(.helix, api);
     const preview_when = "helix.active && " ++ preview.when_focused;
-    try preview.bind(api, "ctrl+z", "workbench.action.suspend", preview.helix_workbench_when);
-    inline for (helix_engine.goto_workbench_keys) |item| {
-        try preview.bind(api, comptime "g " ++ keymap.key(item[0]), "helix." ++ @tagName(item[1]), preview_when);
-    }
-    inline for (helix_engine.space_bindings) |binding| {
-        if (binding.preview) {
-            const command = "helix." ++ @tagName(binding.command.?);
-            const when = if (binding.availableWithoutBuffer()) preview.helix_workbench_when else preview_when;
-            try preview.bind(api, comptime "space " ++ keymap.key(binding.key), command, when);
-            if (binding.alias) |alias| try preview.bind(api, comptime "space " ++ keymap.key(alias), command, when);
-        }
-    }
     const pending = try api.window.createStatusEntry("helix.pending", "Helix Pending Keys", .{ .priority = 49 });
     state.pending = pending;
     api.disposables.add(pending.disposable());
     api.disposables.add(try api.editors.registerSelectionFormatter(formatSelection));
     if (api.keybindings) |keybindings| {
         if (keybindings.on_did_change_chords) |event| state.chord_listener = try event.listen(state, HelixExtensionState.chordsChanged);
+        var rules: std.ArrayList(extension_api.KeybindingRule) = .empty;
+        defer rules.deinit(state.allocator);
+        try rules.append(state.allocator, .{ .key = "ctrl+z", .command = "workbench.action.suspend", .when = preview.helix_workbench_when });
+        inline for (helix_engine.goto_workbench_keys) |item| {
+            try rules.append(state.allocator, .{ .key = comptime "g " ++ keymap.key(item[0]), .command = "helix." ++ @tagName(item[1]), .when = preview_when });
+        }
+        inline for (helix_engine.space_bindings) |binding| {
+            if (binding.preview) {
+                const command = "helix." ++ @tagName(binding.command.?);
+                const when = if (binding.availableWithoutBuffer()) preview.helix_workbench_when else preview_when;
+                try rules.append(state.allocator, .{ .key = comptime "space " ++ keymap.key(binding.key), .command = command, .when = when });
+                if (binding.alias) |alias| try rules.append(state.allocator, .{ .key = comptime "space " ++ keymap.key(alias), .command = command, .when = when });
+            }
+        }
         for (helix_keybindings) |spec| {
-            api.disposables.add(try keybindings.register(.{
+            try rules.append(state.allocator, .{
                 .command = "helix.key",
                 .key = spec.key,
                 .when = spec.when,
                 .args = .{ .string = spec.arg },
-            }));
+            });
         }
+        api.disposables.add(try keybindings.registerMany(state.allocator, rules.items));
     }
     api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
         .context = state,
