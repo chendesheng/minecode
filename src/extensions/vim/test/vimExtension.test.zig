@@ -483,5 +483,77 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(saved);
             try std.testing.expectEqualStrings("export ADDED=1\nexport FOO=bar\n", saved);
         }
+
+        test "Vim extension: deactivating flushes open undo group and clears search highlights" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "hello world hello\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "a.txt", &path_buffer);
+            const path = path_buffer[0..path_len];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            const owner = tab.controllers.?.search_highlight_sink.owner;
+            // Trigger search highlights and enter Insert mode to open an undo group.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '/' } }));
+            for ("hello") |ch| try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = ch } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
+            {
+                const before = try tab.editor.model.getAllDecorations(owner, false);
+                defer tab.editor.model.getAllocator().free(before);
+                try std.testing.expect(before.len > 0);
+            }
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(tab.editor.undo_group_depth > 0);
+
+            host.extensions.deactivateAll();
+            try std.testing.expectEqual(@as(usize, 0), tab.editor.undo_group_depth);
+            {
+                const after = try tab.editor.model.getAllDecorations(owner, false);
+                defer tab.editor.model.getAllocator().free(after);
+                try std.testing.expectEqual(@as(usize, 0), after.len);
+            }
+        }
+
+        test "Vim extension: closing a file evicts its engine" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta\n" });
+            var a_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_path = a_buf[0..try tmp.dir.realPathFile(io, "a.txt", &a_buf)];
+            const b_path = b_buf[0..try tmp.dir.realPathFile(io, "b.txt", &b_buf)];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_path, b_path }, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            // Put b.txt into visual mode, then close and reopen it.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
+            try std.testing.expectEqualStrings("visual", workbench.context_keys.getValue("vim.mode").string);
+            try workbench.commands.execute("workbench.action.closeActiveEditor");
+            try workbench.openPath(b_path);
+            try std.testing.expectEqualStrings("normal", workbench.context_keys.getValue("vim.mode").string);
+        }
     };
 }

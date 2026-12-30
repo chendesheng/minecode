@@ -11,8 +11,20 @@ const modal_adapter = @import("../../../vs/workbench/api/browser/modalHostAdapte
 const vim_engine = @import("../../../vs/editor/contrib/vim/browser/vimEngine.zig");
 const VimEngine = vim_engine.VimEngine;
 const Registers = vim_engine.Registers;
+const TextModel = @import("../../../vs/editor/common/model/textModel.zig").TextModel;
 const IExtensionContext = extension_api.IExtensionContext;
 const ITextEditor = extension_api.ITextEditor;
+
+const EngineEntry = struct {
+    state: *VimExtensionState,
+    model: *TextModel,
+    engine: *VimEngine,
+    dispose_listener: usize = 0,
+
+    fn onModelWillDispose(_: void, self: *EngineEntry) !void {
+        self.state.evictEngine(self.model, false);
+    }
+};
 
 const VimExtensionState = struct {
     allocator: Allocator,
@@ -21,7 +33,7 @@ const VimExtensionState = struct {
     preview_commands: ?preview.Preview = null,
     pending: ?extension_api.IStatusEntry = null,
     prompt_engine: ?*VimEngine = null,
-    engines: std.AutoHashMap(*const anyopaque, *VimEngine),
+    engines: std.AutoHashMap(*const anyopaque, *EngineEntry),
     registers: Registers,
     active: bool = false,
     mode_key: ?extension_api.IContextKey = null,
@@ -31,14 +43,31 @@ const VimExtensionState = struct {
         return .{
             .allocator = allocator,
             .context = undefined,
-            .engines = std.AutoHashMap(*const anyopaque, *VimEngine).init(allocator),
+            .engines = std.AutoHashMap(*const anyopaque, *EngineEntry).init(allocator),
             .registers = Registers.init(allocator),
         };
+    }
+
+    fn evictEngine(self: *VimExtensionState, model: *TextModel, unlisten: bool) void {
+        const key: *const anyopaque = @ptrCast(model);
+        const removed = self.engines.fetchRemove(key) orelse return;
+        const entry = removed.value;
+        if (unlisten) entry.model.unlistenWillDispose(entry.dispose_listener);
+        if (self.prompt_engine == entry.engine) {
+            entry.engine.cancelCommandLine();
+            self.prompt_engine = null;
+        }
+        entry.engine.deinit();
+        self.allocator.destroy(entry);
     }
 
     fn deinit(self: *VimExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.context.editors.activeTextEditor()) |editor| {
+                editor.commitUndoGroup();
+                editor.setSearchHighlights(&.{}, null);
+            }
             if (self.preview_commands) |*controller| controller.deinit();
             if (self.mode_key) |key| {
                 key.reset();
@@ -52,8 +81,11 @@ const VimExtensionState = struct {
             self.context.editors.setActiveCursorStyle(null) catch {};
         }
         var iterator = self.engines.valueIterator();
-        while (iterator.next()) |engine| {
-            engine.*.deinit();
+        while (iterator.next()) |entry_ptr| {
+            const entry = entry_ptr.*;
+            entry.model.unlistenWillDispose(entry.dispose_listener);
+            entry.engine.deinit();
+            self.allocator.destroy(entry);
         }
         self.engines.deinit();
         self.registers.deinit();
@@ -62,15 +94,24 @@ const VimExtensionState = struct {
 
     fn engineFor(self: *VimExtensionState, editor: ITextEditor) !*VimEngine {
         const key: *const anyopaque = @ptrCast(editor.model);
-        if (self.engines.get(key)) |engine| {
-            engine.editor = editor;
-            return engine;
+        if (self.engines.get(key)) |entry| {
+            entry.engine.editor = editor;
+            return entry.engine;
         }
+        const entry = try self.allocator.create(EngineEntry);
+        errdefer self.allocator.destroy(entry);
         const engine = try VimEngine.init(self.allocator, editor, modal_adapter.window(self.context.window), modal_adapter.commands(self.context.commands), &self.registers);
         errdefer engine.deinit();
         engine.setHistoryService(modal_adapter.history(self.context.history));
         engine.setClipboardService(self.context.clipboard);
-        try self.engines.put(key, engine);
+        entry.* = .{
+            .state = self,
+            .model = editor.model,
+            .engine = engine,
+        };
+        entry.dispose_listener = try editor.model.listenWillDispose(entry, EngineEntry.onModelWillDispose);
+        errdefer editor.model.unlistenWillDispose(entry.dispose_listener);
+        try self.engines.put(key, entry);
         return engine;
     }
 
@@ -80,7 +121,7 @@ const VimExtensionState = struct {
         const pending = self.pending orelse return;
         const active_editor = self.context.editors.activeTextEditor();
         if (self.prompt_engine) |previous| {
-            if (active_editor == null or previous.editor.model != active_editor.?.model) previous.cancelCommandLine();
+            if (active_editor == null or previous.editor.context != active_editor.?.context) previous.cancelCommandLine();
             self.prompt_engine = null;
         }
         const editor = active_editor orelse {
@@ -93,7 +134,7 @@ const VimExtensionState = struct {
         };
         // Active-editor events can arrive while an engine is executing a
         // command that switches panes. Read its mode without rebinding it.
-        const engine = self.engines.get(@ptrCast(editor.model));
+        const engine = if (self.engines.get(@ptrCast(editor.model))) |entry| entry.engine else null;
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| @tagName(value.mode) else "normal" });
         if (self.capture_key) |key| key.set(.{ .boolean = if (engine) |value| value.isCommandPrefix() else false });
         self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {

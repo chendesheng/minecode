@@ -865,5 +865,41 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(saved);
             try std.testing.expectEqualStrings(expected_buffer, saved);
         }
+
+        test "Helix extension: deactivating flushes open undo group and closing evicts engine" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta\n" });
+            var a_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_path = a_buf[0..try tmp.dir.realPathFile(io, "a.txt", &a_buf)];
+            const b_path = b_buf[0..try tmp.dir.realPathFile(io, "b.txt", &b_buf)];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_path, b_path }, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            // Put b.txt into select mode, close and reopen -> starts fresh in normal mode.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
+            try std.testing.expectEqualStrings("select", workbench.context_keys.getValue("helix.mode").string);
+            try workbench.commands.execute("workbench.action.closeActiveEditor");
+            try workbench.openPath(b_path);
+            try std.testing.expectEqualStrings("normal", workbench.context_keys.getValue("helix.mode").string);
+
+            // Enter Insert mode and deactivate -> undo group is flushed.
+            const tab = workbench.activeTab().?;
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(tab.editor.undo_group_depth > 0);
+            host.extensions.deactivateAll();
+            try std.testing.expectEqual(@as(usize, 0), tab.editor.undo_group_depth);
+        }
     };
 }

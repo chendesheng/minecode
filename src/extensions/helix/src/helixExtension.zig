@@ -17,8 +17,20 @@ const helix_engine = @import("../../../vs/editor/contrib/helix/browser/helixEngi
 const helix_info = @import("helixInfo.zig");
 const HelixEngine = helix_engine.HelixEngine;
 const Registers = helix_engine.Registers;
+const TextModel = @import("../../../vs/editor/common/model/textModel.zig").TextModel;
 const IExtensionContext = extension_api.IExtensionContext;
 const ITextEditor = extension_api.ITextEditor;
+
+const EngineEntry = struct {
+    state: *HelixExtensionState,
+    model: *TextModel,
+    engine: *HelixEngine,
+    dispose_listener: usize = 0,
+
+    fn onModelWillDispose(_: void, self: *EngineEntry) !void {
+        self.state.evictEngine(self.model, false);
+    }
+};
 
 // Helix `runtime/themes/gruvbox.toml` (inherited by `gruvbox_dark_hard`):
 // `ui.cursor.primary.select` is fg bg1 (#3c3836) on bg orange1 (#fe8019);
@@ -44,7 +56,7 @@ const HelixExtensionState = struct {
     chord_listener: ?usize = null,
     prompt_engine: ?*HelixEngine = null,
     last_engine: ?*HelixEngine = null,
-    engines: std.AutoHashMap(*const anyopaque, *HelixEngine),
+    engines: std.AutoHashMap(*const anyopaque, *EngineEntry),
     registers: Registers,
     active: bool = false,
     mode_key: ?extension_api.IContextKey = null,
@@ -54,14 +66,31 @@ const HelixExtensionState = struct {
         return .{
             .allocator = allocator,
             .context = undefined,
-            .engines = std.AutoHashMap(*const anyopaque, *HelixEngine).init(allocator),
+            .engines = std.AutoHashMap(*const anyopaque, *EngineEntry).init(allocator),
             .registers = Registers.init(allocator),
         };
+    }
+
+    fn evictEngine(self: *HelixExtensionState, model: *TextModel, unlisten: bool) void {
+        const key: *const anyopaque = @ptrCast(model);
+        const removed = self.engines.fetchRemove(key) orelse return;
+        const entry = removed.value;
+        if (unlisten) entry.model.unlistenWillDispose(entry.dispose_listener);
+        if (self.prompt_engine == entry.engine) {
+            entry.engine.finishPrompt();
+            self.prompt_engine = null;
+        }
+        if (self.last_engine == entry.engine) self.last_engine = null;
+        entry.engine.deinit();
+        self.allocator.destroy(entry);
     }
 
     fn deinit(self: *HelixExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.context.editors.activeTextEditor()) |editor| {
+                editor.commitUndoGroup();
+            }
             if (self.chord_listener) |id| self.context.keybindings.?.on_did_change_chords.?.unlisten(id);
             self.updateInfo(null);
             if (self.preview_commands) |*controller| controller.deinit();
@@ -78,7 +107,12 @@ const HelixExtensionState = struct {
             self.context.editors.setActiveCursorColors(null) catch {};
         }
         var iterator = self.engines.valueIterator();
-        while (iterator.next()) |engine| engine.*.deinit();
+        while (iterator.next()) |entry_ptr| {
+            const entry = entry_ptr.*;
+            entry.model.unlistenWillDispose(entry.dispose_listener);
+            entry.engine.deinit();
+            self.allocator.destroy(entry);
+        }
         self.engines.deinit();
         self.registers.deinit();
         self.status = null;
@@ -86,17 +120,26 @@ const HelixExtensionState = struct {
 
     fn engineFor(self: *HelixExtensionState, editor: ITextEditor) !*HelixEngine {
         const key: *const anyopaque = @ptrCast(editor.model);
-        if (self.engines.get(key)) |engine| {
-            self.last_engine = engine;
-            engine.editor = editor;
-            return engine;
+        if (self.engines.get(key)) |entry| {
+            self.last_engine = entry.engine;
+            entry.engine.editor = editor;
+            return entry.engine;
         }
+        const entry = try self.allocator.create(EngineEntry);
+        errdefer self.allocator.destroy(entry);
         const engine = try HelixEngine.init(self.allocator, editor, modal_adapter.window(self.context.window), modal_adapter.commands(self.context.commands), &self.registers);
         errdefer engine.deinit();
         engine.setHistoryService(modal_adapter.history(self.context.history));
         engine.setClipboardService(self.context.clipboard);
         engine.on_structure_message = .{ .context = self, .show = showStructureMessage };
-        try self.engines.put(key, engine);
+        entry.* = .{
+            .state = self,
+            .model = editor.model,
+            .engine = engine,
+        };
+        entry.dispose_listener = try editor.model.listenWillDispose(entry, EngineEntry.onModelWillDispose);
+        errdefer editor.model.unlistenWillDispose(entry.dispose_listener);
+        try self.engines.put(key, entry);
         self.last_engine = engine;
         return engine;
     }
@@ -154,7 +197,7 @@ const HelixExtensionState = struct {
         };
         // Active-editor events can arrive while an engine is executing a
         // command that switches panes. Read its mode without rebinding it.
-        const engine = self.engines.get(@ptrCast(editor.model));
+        const engine = if (self.engines.get(@ptrCast(editor.model))) |entry| entry.engine else null;
         self.updateInfo(engine);
         const mode = if (engine) |value| value.mode else .normal;
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| value.keymapMode() else "normal" });
