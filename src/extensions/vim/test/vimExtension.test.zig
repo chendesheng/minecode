@@ -505,26 +505,29 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             const tab = workbench.activeTab().?;
             try tab.ensureControllers();
+            const countOwnerDecorations = struct {
+                fn count(model: anytype, target_owner: usize) !usize {
+                    const all = try model.getAllDecorations(target_owner, false);
+                    defer model.getAllocator().free(all);
+                    var n: usize = 0;
+                    for (all) |item| {
+                        if (item.ownerId == target_owner) n += 1;
+                    }
+                    return n;
+                }
+            }.count;
             const owner = tab.controllers.?.search_highlight_sink.owner;
             // Trigger search highlights and enter Insert mode to open an undo group.
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '/' } }));
             for ("hello") |ch| try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = ch } }));
             try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
-            {
-                const before = try tab.editor.model.getAllDecorations(owner, false);
-                defer tab.editor.model.getAllocator().free(before);
-                try std.testing.expect(before.len > 0);
-            }
+            try std.testing.expect((try countOwnerDecorations(tab.editor.model, owner)) > 0);
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
             try std.testing.expect(tab.editor.undo_group_depth > 0);
 
             host.extensions.deactivateAll();
             try std.testing.expectEqual(@as(usize, 0), tab.editor.undo_group_depth);
-            {
-                const after = try tab.editor.model.getAllDecorations(owner, false);
-                defer tab.editor.model.getAllocator().free(after);
-                try std.testing.expectEqual(@as(usize, 0), after.len);
-            }
+            try std.testing.expectEqual(@as(usize, 0), try countOwnerDecorations(tab.editor.model, owner));
         }
 
         test "Vim extension: closing a file evicts its engine" {

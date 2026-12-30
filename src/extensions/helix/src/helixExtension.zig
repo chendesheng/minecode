@@ -23,13 +23,25 @@ const IExtensionContext = extension_api.IExtensionContext;
 const ITextEditor = extension_api.ITextEditor;
 
 const EngineEntry = struct {
+    allocator: Allocator,
     state: *HelixExtensionState,
     model: *TextModel,
     engine: *HelixEngine,
     dispose_listener: usize = 0,
+    active_calls: usize = 0,
+    disposed: bool = false,
 
     fn onModelWillDispose(_: void, self: *EngineEntry) !void {
         self.state.evictEngine(self.model, false);
+    }
+
+    fn release(self: *EngineEntry) void {
+        self.active_calls -= 1;
+        if (self.active_calls == 0 and self.disposed) {
+            const allocator = self.allocator;
+            self.engine.deinit();
+            allocator.destroy(self);
+        }
     }
 };
 
@@ -82,8 +94,11 @@ const HelixExtensionState = struct {
             self.prompt_engine = null;
         }
         if (self.last_engine == entry.engine) self.last_engine = null;
-        entry.engine.deinit();
-        self.allocator.destroy(entry);
+        entry.disposed = true;
+        if (entry.active_calls == 0) {
+            entry.engine.deinit();
+            self.allocator.destroy(entry);
+        }
     }
 
     fn deinit(self: *HelixExtensionState) void {
@@ -110,8 +125,11 @@ const HelixExtensionState = struct {
         while (iterator.next()) |entry_ptr| {
             const entry = entry_ptr.*;
             entry.model.unlistenWillDispose(entry.dispose_listener);
-            entry.engine.deinit();
-            self.allocator.destroy(entry);
+            entry.disposed = true;
+            if (entry.active_calls == 0) {
+                entry.engine.deinit();
+                self.allocator.destroy(entry);
+            }
         }
         self.engines.deinit();
         self.registers.deinit();
@@ -127,12 +145,13 @@ const HelixExtensionState = struct {
         return window;
     }
 
-    fn engineFor(self: *HelixExtensionState, editor: ITextEditor) !*HelixEngine {
+    fn acquireEntry(self: *HelixExtensionState, editor: ITextEditor) !*EngineEntry {
         const key: *const anyopaque = @ptrCast(editor.model);
         if (self.engines.get(key)) |entry| {
             self.last_engine = entry.engine;
             entry.engine.editor = editor;
-            return entry.engine;
+            entry.active_calls += 1;
+            return entry;
         }
         const entry = try self.allocator.create(EngineEntry);
         errdefer self.allocator.destroy(entry);
@@ -142,6 +161,7 @@ const HelixExtensionState = struct {
         engine.setClipboardService(self.context.clipboard);
         engine.on_structure_message = .{ .context = self, .show = showStructureMessage };
         entry.* = .{
+            .allocator = self.allocator,
             .state = self,
             .model = editor.model,
             .engine = engine,
@@ -150,7 +170,8 @@ const HelixExtensionState = struct {
         errdefer editor.model.unlistenWillDispose(entry.dispose_listener);
         try self.engines.put(key, entry);
         self.last_engine = engine;
-        return engine;
+        entry.active_calls += 1;
+        return entry;
     }
 
     fn showStructureMessage(context: *anyopaque, message: []const u8) void {
@@ -387,9 +408,10 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
                         if (try HelixEngine.runWorkbench(&extension.registers, extension.modalWindow(), modal_adapter.commands(extension.context.commands), requested, command == .last_picker)) |message| window.setMessage(message);
                         return;
                     };
-                    const engine = try extension.engineFor(editor);
+                    const entry = try extension.acquireEntry(editor);
+                    defer entry.release();
                     defer extension.updateStatus();
-                    try engine.executeCommand(command);
+                    try entry.engine.executeCommand(command);
                 }
             }.run,
         }));
@@ -481,8 +503,9 @@ fn resetInteraction(context: *anyopaque) void {
     const state = stateFrom(context);
     if (state.preview_commands) |*controller| controller.cancel();
     const editor = state.context.editors.activeTextEditor() orelse return;
-    const engine = state.engineFor(editor) catch return;
-    engine.resetInteractionState();
+    const entry = state.acquireEntry(editor) catch return;
+    defer entry.release();
+    entry.engine.resetInteractionState();
     state.updateStatus();
 }
 
@@ -497,8 +520,9 @@ fn handleTypeCommand(context: *anyopaque, argument: extension_api.CommandArgumen
     else
         .{ .key = .{ .text = text } };
     const editor = state.context.editors.activeTextEditor() orelse return;
-    const engine = try state.engineFor(editor);
-    const consumed = engine.handleKey(&event) catch |err| {
+    const entry = try state.acquireEntry(editor);
+    defer entry.release();
+    const consumed = entry.engine.handleKey(&event) catch |err| {
         var buffer: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix error";
         state.context.window.setMessage(msg);
@@ -526,8 +550,9 @@ fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) any
         }
     }
     const editor = state.context.editors.activeTextEditor() orelse return false;
-    const engine = try state.engineFor(editor);
-    const consumed = engine.handleKey(event) catch |err| {
+    const entry = try state.acquireEntry(editor);
+    defer entry.release();
+    const consumed = entry.engine.handleKey(event) catch |err| {
         var buffer: [128]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix error";
         state.context.window.setMessage(text);

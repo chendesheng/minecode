@@ -16,13 +16,25 @@ const IExtensionContext = extension_api.IExtensionContext;
 const ITextEditor = extension_api.ITextEditor;
 
 const EngineEntry = struct {
+    allocator: Allocator,
     state: *VimExtensionState,
     model: *TextModel,
     engine: *VimEngine,
     dispose_listener: usize = 0,
+    active_calls: usize = 0,
+    disposed: bool = false,
 
     fn onModelWillDispose(_: void, self: *EngineEntry) !void {
         self.state.evictEngine(self.model, false);
+    }
+
+    fn release(self: *EngineEntry) void {
+        self.active_calls -= 1;
+        if (self.active_calls == 0 and self.disposed) {
+            const allocator = self.allocator;
+            self.engine.deinit();
+            allocator.destroy(self);
+        }
     }
 };
 
@@ -56,8 +68,11 @@ const VimExtensionState = struct {
             entry.engine.cancelCommandLine();
             self.prompt_engine = null;
         }
-        entry.engine.deinit();
-        self.allocator.destroy(entry);
+        entry.disposed = true;
+        if (entry.active_calls == 0) {
+            entry.engine.deinit();
+            self.allocator.destroy(entry);
+        }
     }
 
     fn deinit(self: *VimExtensionState) void {
@@ -80,19 +95,23 @@ const VimExtensionState = struct {
         while (iterator.next()) |entry_ptr| {
             const entry = entry_ptr.*;
             entry.model.unlistenWillDispose(entry.dispose_listener);
-            entry.engine.deinit();
-            self.allocator.destroy(entry);
+            entry.disposed = true;
+            if (entry.active_calls == 0) {
+                entry.engine.deinit();
+                self.allocator.destroy(entry);
+            }
         }
         self.engines.deinit();
         self.registers.deinit();
         self.status = null;
     }
 
-    fn engineFor(self: *VimExtensionState, editor: ITextEditor) !*VimEngine {
+    fn acquireEntry(self: *VimExtensionState, editor: ITextEditor) !*EngineEntry {
         const key: *const anyopaque = @ptrCast(editor.model);
         if (self.engines.get(key)) |entry| {
             entry.engine.editor = editor;
-            return entry.engine;
+            entry.active_calls += 1;
+            return entry;
         }
         const entry = try self.allocator.create(EngineEntry);
         errdefer self.allocator.destroy(entry);
@@ -101,6 +120,7 @@ const VimExtensionState = struct {
         engine.setHistoryService(modal_adapter.history(self.context.history));
         engine.setClipboardService(self.context.clipboard);
         entry.* = .{
+            .allocator = self.allocator,
             .state = self,
             .model = editor.model,
             .engine = engine,
@@ -108,7 +128,8 @@ const VimExtensionState = struct {
         entry.dispose_listener = try editor.model.listenWillDispose(entry, EngineEntry.onModelWillDispose);
         errdefer editor.model.unlistenWillDispose(entry.dispose_listener);
         try self.engines.put(key, entry);
-        return engine;
+        entry.active_calls += 1;
+        return entry;
     }
 
     fn updateStatus(self: *VimExtensionState) void {
@@ -286,8 +307,9 @@ fn resetInteraction(context: *anyopaque) void {
     const state = stateFrom(context);
     if (state.preview_commands) |*controller| controller.cancel();
     const editor = state.context.editors.activeTextEditor() orelse return;
-    const engine = state.engineFor(editor) catch return;
-    engine.resetInteractionState();
+    const entry = state.acquireEntry(editor) catch return;
+    defer entry.release();
+    entry.engine.resetInteractionState();
     state.updateStatus();
 }
 
@@ -302,8 +324,9 @@ fn handleTypeCommand(context: *anyopaque, argument: extension_api.CommandArgumen
     else
         .{ .key = .{ .text = text } };
     const editor = state.context.editors.activeTextEditor() orelse return;
-    const engine = try state.engineFor(editor);
-    const consumed = engine.handleKey(&event) catch |err| {
+    const entry = try state.acquireEntry(editor);
+    defer entry.release();
+    const consumed = entry.engine.handleKey(&event) catch |err| {
         var buffer: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buffer, "Vim: {s}", .{@errorName(err)}) catch "Vim error";
         state.context.window.setMessage(msg);
@@ -331,8 +354,9 @@ fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) any
         }
     }
     const editor = state.context.editors.activeTextEditor() orelse return false;
-    const engine = try state.engineFor(editor);
-    const consumed = engine.handleKey(event) catch |err| {
+    const entry = try state.acquireEntry(editor);
+    defer entry.release();
+    const consumed = entry.engine.handleKey(event) catch |err| {
         var buffer: [128]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "Vim: {s}", .{@errorName(err)}) catch "Vim error";
         state.context.window.setMessage(text);
