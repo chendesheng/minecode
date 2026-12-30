@@ -309,7 +309,13 @@ pub const IWindowService = struct {
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
     io: ?std.Io = null,
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
+    modal_action_context: ?*anyopaque = null,
     modal_action_fn: ?*const fn (*anyopaque, WindowAction, bool) anyerror!?[]const u8 = null,
+
+    pub fn runModalAction(self: IWindowService, action: WindowAction, repeat: bool) !?[]const u8 {
+        const run = self.modal_action_fn orelse return "Helix: command unavailable";
+        return run(self.modal_action_context orelse self.context, action, repeat);
+    }
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);

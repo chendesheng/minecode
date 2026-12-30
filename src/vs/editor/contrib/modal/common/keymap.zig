@@ -68,8 +68,7 @@ pub const WindowAction = enum {
         switch (self) {
             .wclose => try window.closeActiveGroup(),
             .transpose_view => {
-                const run = window.modal_action_fn orelse return window.setMessage("Helix: command unavailable");
-                if (try run(window.context, .transpose_view, false)) |message| window.setMessage(message);
+                if (try window.runModalAction(.transpose_view, false)) |message| window.setMessage(message);
             },
             else => _ = try commands.execute(self.command().?),
         }

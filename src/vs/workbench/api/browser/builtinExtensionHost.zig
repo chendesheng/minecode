@@ -109,7 +109,6 @@ pub const BuiltinExtensionHost = struct {
 
     allocator: Allocator,
     services: Services,
-    modal_actions: @import("modalHostAdapter.zig").ModalActions,
     reset_handlers: std.ArrayList(extension_api.StatusEntryKeyHandler) = .empty,
     key_editor_change: ?extension_api.IDisposable = null,
     key_mouse: ?Subscription = null,
@@ -129,7 +128,6 @@ pub const BuiltinExtensionHost = struct {
         self.* = .{
             .allocator = allocator,
             .services = services,
-            .modal_actions = .{ .allocator = allocator, .io = services.io, .quick_input = services.quick_input, .actions = services.group_actions, .opening = services.editor_opening, .history = services.history, .scm_service = services.scm_service },
             .extensions = builtin_extension.BuiltinExtensionRegistry.init(allocator),
             .context = undefined,
         };
@@ -169,13 +167,25 @@ pub const BuiltinExtensionHost = struct {
                 .switch_tab_fn = switchTab,
                 .io = services.io,
                 .working_directory_fn = workingDirectory,
-                .modal_action_fn = modalAction,
+                .show_quick_pick_fn = showQuickPick,
+                .hide_quick_pick_fn = hideQuickPick,
+                .has_active_group_fn = hasActiveGroup,
+                .has_active_buffer_fn = hasActiveBuffer,
+                .active_buffer_path_fn = activeBufferPath,
+                .transpose_active_group_fn = transposeActiveGroup,
+                .goto_last_accessed_buffer_fn = gotoLastAccessedBuffer,
+                .goto_last_modified_buffer_fn = gotoLastModifiedBuffer,
+                .list_open_buffers_fn = listOpenBuffers,
+                .activate_open_buffer_fn = activateOpenBuffer,
+                .active_diagnostics_fn = activeDiagnostics,
             },
             .workspace = .{
                 .update_user_configuration_fn = updateUserConfiguration,
                 .register_tunnel_provider = registerTunnelProvider,
                 .context = self,
                 .text_document_fn = getTextDocument,
+                .changed_files_fn = changedFiles,
+                .list_files_fn = listFiles,
                 .get_bool_fn = getBool,
                 .get_string_fn = getString,
             },
@@ -184,6 +194,8 @@ pub const BuiltinExtensionHost = struct {
                 .go_back_fn = historyGoBack,
                 .go_forward_fn = historyGoForward,
                 .record_navigation_fn = historyRecord,
+                .list_navigation_entries_fn = listNavigationEntries,
+                .restore_navigation_entry_fn = restoreNavigationEntry,
             },
             .clipboard = services.clipboard,
         };
@@ -215,7 +227,6 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
-        self.modal_actions.deinit();
         self.tunnel_provider.deinit();
         self.extensions.deinit();
         self.clearCursorOverride();
@@ -962,9 +973,240 @@ fn workingDirectory(context: *anyopaque) ?[]const u8 {
     return self.services.history.getLastActiveWorkspaceRoot(null, null);
 }
 
-fn modalAction(context: *anyopaque, action: @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, repeat: bool) !?[]const u8 {
+const QuickPickBinding = struct {
+    host: *BuiltinExtensionHost,
+    options: extension_api.QuickPickOptions,
+
+    fn accept(ctx: *anyopaque, picker: *@import("../../../platform/quickinput/browser/quickInput.zig").QuickPick) !void {
+        const self: *QuickPickBinding = @ptrCast(@alignCast(ctx));
+        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
+        try self.options.on_accept(self.options.context, item.id, picker.value.items);
+    }
+
+    fn cleanup(ctx: *anyopaque) void {
+        const self: *QuickPickBinding = @ptrCast(@alignCast(ctx));
+        const value = self.host.services.quick_input.pickerRef().value.items;
+        const on_cleanup = self.options.on_cleanup;
+        const user_ctx = self.options.context;
+        self.host.allocator.destroy(self);
+        on_cleanup(user_ctx, value);
+    }
+};
+
+fn showQuickPick(context: *anyopaque, items: []const extension_api.QuickPickItem, options: extension_api.QuickPickOptions) !void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    return self.modal_actions.run(action, repeat);
+    const Item = @import("../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
+    const translated = try self.allocator.alloc(Item, items.len);
+    defer self.allocator.free(translated);
+    for (items, translated) |item, *dest| {
+        dest.* = .{ .item = .{ .id = item.id, .label = item.label, .description = item.description } };
+    }
+    const binding = try self.allocator.create(QuickPickBinding);
+    errdefer self.allocator.destroy(binding);
+    binding.* = .{ .host = self, .options = options };
+    try self.services.quick_input.showPick(translated, .{
+        .placeholder = options.placeholder,
+        .no_results_label = options.no_results_label,
+        .session = .{ .match_on_description = options.match_on_description, .value = options.value },
+        .cleanup = QuickPickBinding.cleanup,
+        .cleanup_context = binding,
+    }, QuickPickBinding.accept, binding);
+}
+
+fn hideQuickPick(context: *anyopaque) void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    self.services.quick_input.hide();
+}
+
+// A dynamic Markdown panel follows the current source. Registered image
+// panes have an input resource but no text control.
+fn tabBufferPath(tab: *Tab) ?[]const u8 {
+    if (tab.markdown_panel) |panel| return panel.source.document.path;
+    if (tab.imagePath()) |path| return path;
+    if (tab.hasCustomControl() or tab.terminal_control != null) return null;
+    return tab.editor.path;
+}
+
+fn hasActiveGroup(context: *anyopaque) bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    return self.services.group_actions.part.activeView() != null;
+}
+
+fn hasActiveBuffer(context: *anyopaque) bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return false;
+    return pane.activeTab() != null;
+}
+
+fn activeBufferPath(context: *anyopaque) ?[]const u8 {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return null;
+    const tab = pane.activeTab() orelse return null;
+    return tabBufferPath(tab);
+}
+
+fn transposeActiveGroup(context: *anyopaque) bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return false;
+    self.services.group_actions.part.transposeGroup(pane);
+    return true;
+}
+
+fn gotoLastAccessedBuffer(context: *anyopaque) !bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return false;
+    const tab = pane.activeTab() orelse return false;
+    const inputs = try pane.group.model.getEditors(self.allocator, .MOST_RECENTLY_ACTIVE, false);
+    defer self.allocator.free(inputs);
+    for (inputs) |input| {
+        const previous = pane.tabForInput(input) orelse continue;
+        if (previous == tab or tabBufferPath(previous) == null) continue;
+        try pane.activateTab(previous);
+        return true;
+    }
+    return false;
+}
+
+fn gotoLastModifiedBuffer(context: *anyopaque) !bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return false;
+    const tab = pane.activeTab() orelse return false;
+    const entries = self.services.history.navigationEntries(.EDITS);
+    var i = entries.len;
+    while (i > 0) {
+        i -= 1;
+        const entry = entries[i];
+        for (pane.tabs.items) |candidate| {
+            if (candidate == tab) continue;
+            if (!std.mem.eql(u8, tabBufferPath(candidate) orelse continue, entry.path)) continue;
+            try pane.activateTab(candidate);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn listOpenBuffers(context: *anyopaque, arena: Allocator) ![]extension_api.OpenBuffer {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    var result: std.ArrayList(extension_api.OpenBuffer) = .empty;
+    for (self.services.group_actions.part.group_views.items) |pane| {
+        for (pane.tabs.items) |tab| {
+            const path = tabBufferPath(tab) orelse continue;
+            try result.append(arena, .{
+                .id = @intFromPtr(tab),
+                .label = try arena.dupe(u8, tab.editorInput().getName()),
+                .path = try arena.dupe(u8, path),
+            });
+        }
+    }
+    return result.toOwnedSlice(arena);
+}
+
+fn activateOpenBuffer(context: *anyopaque, id: usize) !void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    for (self.services.group_actions.part.group_views.items) |pane| {
+        for (pane.tabs.items) |tab| {
+            if (@intFromPtr(tab) != id) continue;
+            self.services.group_actions.part.service.activateGroup(pane.group);
+            try pane.activateTab(tab);
+            return;
+        }
+    }
+}
+
+fn activeDiagnostics(context: *anyopaque, arena: Allocator) ![]extension_api.ActiveDiagnostic {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const pane = self.services.group_actions.part.activeView() orelse return &.{};
+    const tab = pane.activeTab() orelse return &.{};
+    const service = tab.editor.marker_service orelse return &.{};
+    const markers = @import("../../../platform/markers/common/markers.zig");
+    var resource = try markers.Resource.fromUri(arena, tab.editor.model.uri());
+    defer resource.deinit(arena);
+    const all = try service.read(arena, .{ .resource = resource });
+    const result = try arena.alloc(extension_api.ActiveDiagnostic, all.len);
+    for (all, result) |marker, *dest| {
+        dest.* = .{
+            .message = try arena.dupe(u8, marker.message),
+            .range = Range.init(marker.start_line_number, marker.start_column, marker.end_line_number, marker.end_column),
+        };
+    }
+    return result;
+}
+
+fn listNavigationEntries(context: *anyopaque, arena: Allocator) ![]extension_api.NavigationEntry {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const entries = self.services.history.navigationEntries(.NONE);
+    var result: std.ArrayList(extension_api.NavigationEntry) = .empty;
+    var i = entries.len;
+    while (i > 0) {
+        i -= 1;
+        const entry = entries[i];
+        const sel = if (entry.selection) |s| s.restore(.{}).selection else null;
+        try result.append(arena, .{
+            .id = @intFromPtr(entry),
+            .path = try arena.dupe(u8, entry.path),
+            .line = if (sel) |s| s.positionLineNumber else null,
+            .column = if (sel) |s| s.positionColumn else null,
+        });
+    }
+    return result.toOwnedSlice(arena);
+}
+
+fn restoreNavigationEntry(context: *anyopaque, id: usize) void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    for (self.services.history.navigationEntries(.NONE)) |entry| {
+        if (@intFromPtr(entry) == id) {
+            self.services.history.restoreEntry(entry);
+            return;
+        }
+    }
+}
+
+fn changedFiles(context: *anyopaque, arena: Allocator) ![]extension_api.ChangedFile {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const service = (self.services.scm_service orelse return &.{}).* orelse return &.{};
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var result: std.ArrayList(extension_api.ChangedFile) = .empty;
+    for (service.repositories()) |repo| {
+        for (repo.provider.groups()) |group| {
+            for (group.resources()) |resource| {
+                const path = resource.source_path;
+                if ((try seen.getOrPut(arena, path)).found_existing) continue;
+                try result.append(arena, .{
+                    .path = try arena.dupe(u8, path),
+                    .letter = try arena.dupe(u8, resource.decorations.letter orelse ""),
+                });
+            }
+        }
+    }
+    return result.toOwnedSlice(arena);
+}
+
+fn scanDirectoryFiles(io: std.Io, root: []const u8) !@import("../../services/search/node/fileSearch.zig").WalkOutcome {
+    const a = std.heap.smp_allocator;
+    const search = @import("../../services/search/common/search.zig");
+    const FileWalker = @import("../../services/search/node/fileSearch.zig").FileWalker;
+    var query = try search.FileQuery.init(a, &.{.{ .resource = root, .name = std.fs.path.basename(root) }}, .{ .ignore_symlinks = true });
+    defer query.deinit();
+    var walker = try FileWalker.init(a, io, &query, @import("../../services/search/node/ripgrepFileSearch.zig").rg_executable);
+    defer walker.deinit();
+    return walker.walk();
+}
+
+fn listFiles(context: *anyopaque, arena: Allocator, root: []const u8) ![]extension_api.FileMatch {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const dispatch = @import("../../../base/common/windowDispatch.zig");
+    const path = try std.Io.Dir.cwd().realPathFileAlloc(self.services.io, root, arena);
+    var result = try dispatch.workerCall(self.services.io, scanDirectoryFiles, .{ dispatch.backingIo(self.services.io), path });
+    defer result.deinit();
+    const matches = try arena.alloc(extension_api.FileMatch, result.matches.len);
+    for (result.matches, matches) |match, *dest| {
+        dest.* = .{
+            .base = try arena.dupe(u8, match.base),
+            .relative_path = try arena.dupe(u8, match.relative_path),
+        };
+    }
+    return matches;
 }
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {

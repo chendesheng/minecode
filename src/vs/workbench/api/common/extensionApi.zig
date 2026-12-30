@@ -122,6 +122,33 @@ pub const WindowOverlay = struct {
     layout: *const fn (*ui.Node, Area) anyerror!void,
 };
 
+pub const QuickPickItem = struct {
+    id: []const u8,
+    label: []const u8,
+    description: []const u8 = "",
+};
+
+pub const QuickPickOptions = struct {
+    placeholder: []const u8 = "",
+    no_results_label: []const u8 = "No matching items",
+    match_on_description: bool = false,
+    value: []const u8 = "",
+    context: *anyopaque,
+    on_accept: *const fn (context: *anyopaque, item_id: []const u8, current_value: []const u8) anyerror!void,
+    on_cleanup: *const fn (context: *anyopaque, current_value: []const u8) void,
+};
+
+pub const OpenBuffer = struct {
+    id: usize,
+    label: []const u8,
+    path: []const u8,
+};
+
+pub const ActiveDiagnostic = struct {
+    message: []const u8,
+    range: Range,
+};
+
 pub const IWindowService = struct {
     terminals: ?TerminalCollection = null,
     context: *anyopaque,
@@ -134,8 +161,72 @@ pub const IWindowService = struct {
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
     io: ?std.Io = null,
     working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
-    modal_action_fn: ?*const fn (*anyopaque, @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, bool) anyerror!?[]const u8 = null,
     show_overlay_fn: ?*const fn (*anyopaque, WindowOverlay) anyerror!IDisposable = null,
+    show_quick_pick_fn: ?*const fn (*anyopaque, []const QuickPickItem, QuickPickOptions) anyerror!void = null,
+    hide_quick_pick_fn: ?*const fn (*anyopaque) void = null,
+    has_active_group_fn: ?*const fn (*anyopaque) bool = null,
+    active_buffer_path_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
+    has_active_buffer_fn: ?*const fn (*anyopaque) bool = null,
+    transpose_active_group_fn: ?*const fn (*anyopaque) bool = null,
+    goto_last_accessed_buffer_fn: ?*const fn (*anyopaque) anyerror!bool = null,
+    goto_last_modified_buffer_fn: ?*const fn (*anyopaque) anyerror!bool = null,
+    list_open_buffers_fn: ?*const fn (*anyopaque, Allocator) anyerror![]OpenBuffer = null,
+    activate_open_buffer_fn: ?*const fn (*anyopaque, usize) anyerror!void = null,
+    active_diagnostics_fn: ?*const fn (*anyopaque, Allocator) anyerror![]ActiveDiagnostic = null,
+
+    pub fn showQuickPick(self: IWindowService, items: []const QuickPickItem, options: QuickPickOptions) !void {
+        const show = self.show_quick_pick_fn orelse return error.Unsupported;
+        try show(self.context, items, options);
+    }
+
+    pub fn hideQuickPick(self: IWindowService) void {
+        if (self.hide_quick_pick_fn) |hide| hide(self.context);
+    }
+
+    pub fn hasActiveGroup(self: IWindowService) bool {
+        const check = self.has_active_group_fn orelse return false;
+        return check(self.context);
+    }
+
+    pub fn hasActiveBuffer(self: IWindowService) bool {
+        const check = self.has_active_buffer_fn orelse return false;
+        return check(self.context);
+    }
+
+    pub fn activeBufferPath(self: IWindowService) ?[]const u8 {
+        const read = self.active_buffer_path_fn orelse return null;
+        return read(self.context);
+    }
+
+    pub fn transposeActiveGroup(self: IWindowService) bool {
+        const transpose = self.transpose_active_group_fn orelse return false;
+        return transpose(self.context);
+    }
+
+    pub fn gotoLastAccessedBuffer(self: IWindowService) !bool {
+        const goto = self.goto_last_accessed_buffer_fn orelse return false;
+        return goto(self.context);
+    }
+
+    pub fn gotoLastModifiedBuffer(self: IWindowService) !bool {
+        const goto = self.goto_last_modified_buffer_fn orelse return false;
+        return goto(self.context);
+    }
+
+    pub fn listOpenBuffers(self: IWindowService, arena: Allocator) ![]OpenBuffer {
+        const list = self.list_open_buffers_fn orelse return &.{};
+        return list(self.context, arena);
+    }
+
+    pub fn activateOpenBuffer(self: IWindowService, id: usize) !void {
+        const activate = self.activate_open_buffer_fn orelse return;
+        try activate(self.context, id);
+    }
+
+    pub fn activeDiagnostics(self: IWindowService, arena: Allocator) ![]ActiveDiagnostic {
+        const list = self.active_diagnostics_fn orelse return &.{};
+        return list(self.context, arena);
+    }
 
     pub fn showOverlay(self: IWindowService, overlay: WindowOverlay) !IDisposable {
         const show = self.show_overlay_fn orelse return .none;
@@ -166,6 +257,13 @@ pub const IWindowService = struct {
     }
 };
 
+pub const NavigationEntry = struct {
+    id: usize,
+    path: []const u8,
+    line: ?usize = null,
+    column: ?usize = null,
+};
+
 /// Port of the workbench `IHistoryService` subset exposed to built-ins.
 /// `recordNavigation` is the TUI adapter for upstream `notifyNavigation`.
 pub const IHistoryService = struct {
@@ -173,6 +271,8 @@ pub const IHistoryService = struct {
     go_back_fn: *const fn (context: *anyopaque) anyerror!bool,
     go_forward_fn: *const fn (context: *anyopaque) anyerror!bool,
     record_navigation_fn: *const fn (context: *anyopaque) void,
+    list_navigation_entries_fn: ?*const fn (context: *anyopaque, arena: Allocator) anyerror![]NavigationEntry = null,
+    restore_navigation_entry_fn: ?*const fn (context: *anyopaque, id: usize) void = null,
 
     pub fn goBack(self: IHistoryService) !bool {
         return self.go_back_fn(self.context);
@@ -183,6 +283,23 @@ pub const IHistoryService = struct {
     pub fn recordNavigation(self: IHistoryService) void {
         self.record_navigation_fn(self.context);
     }
+    pub fn listNavigationEntries(self: IHistoryService, arena: Allocator) ![]NavigationEntry {
+        const list = self.list_navigation_entries_fn orelse return &.{};
+        return list(self.context, arena);
+    }
+    pub fn restoreNavigationEntry(self: IHistoryService, id: usize) void {
+        if (self.restore_navigation_entry_fn) |restore| restore(self.context, id);
+    }
+};
+
+pub const ChangedFile = struct {
+    path: []const u8,
+    letter: []const u8,
+};
+
+pub const FileMatch = struct {
+    base: []const u8,
+    relative_path: []const u8,
 };
 
 pub const IWorkspaceService = struct {
@@ -193,10 +310,22 @@ pub const IWorkspaceService = struct {
 
     /// Looks up a document already open in the editor, as in workspace.textDocuments.
     text_document_fn: ?*const fn (*anyopaque, []const u8) ?*TextModel = null,
+    changed_files_fn: ?*const fn (*anyopaque, Allocator) anyerror![]ChangedFile = null,
+    list_files_fn: ?*const fn (*anyopaque, Allocator, []const u8) anyerror![]FileMatch = null,
 
     context: *anyopaque,
     get_bool_fn: *const fn (context: *anyopaque, key: []const u8, default: bool) bool,
     get_string_fn: *const fn (context: *anyopaque, key: []const u8) ?[]const u8,
+
+    pub fn changedFiles(self: IWorkspaceService, arena: Allocator) ![]ChangedFile {
+        const list = self.changed_files_fn orelse return &.{};
+        return list(self.context, arena);
+    }
+
+    pub fn listFiles(self: IWorkspaceService, arena: Allocator, root: []const u8) ![]FileMatch {
+        const list = self.list_files_fn orelse return &.{};
+        return list(self.context, arena, root);
+    }
 
     pub fn updateUserConfiguration(self: IWorkspaceService, key: []const u8, value: ?std.json.Value) !void {
         const update = self.update_user_configuration_fn orelse return error.ConfigurationUnavailable;

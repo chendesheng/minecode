@@ -15,6 +15,7 @@ const modal_adapter = @import("../../../vs/workbench/api/browser/modalHostAdapte
 const keymap = @import("../../../vs/editor/contrib/modal/common/keymap.zig");
 const helix_engine = @import("../../../vs/editor/contrib/helix/browser/helixEngine.zig");
 const helix_info = @import("helixInfo.zig");
+const helix_pickers = @import("helixPickers.zig");
 const HelixEngine = helix_engine.HelixEngine;
 const Registers = helix_engine.Registers;
 const TextModel = @import("../../../vs/editor/common/model/textModel.zig").TextModel;
@@ -51,6 +52,7 @@ const HelixExtensionState = struct {
     context: IExtensionContext,
     status: ?extension_api.IStatusEntry = null,
     preview_commands: ?preview.Preview = null,
+    pickers: ?helix_pickers.HelixPickers = null,
     pending: ?extension_api.IStatusEntry = null,
     info: ?struct { menu: helix_info.Menu, overlay: extension_api.IDisposable } = null,
     chord_listener: ?usize = null,
@@ -93,6 +95,8 @@ const HelixExtensionState = struct {
             if (self.chord_listener) |id| self.context.keybindings.?.on_did_change_chords.?.unlisten(id);
             self.updateInfo(null);
             if (self.preview_commands) |*controller| controller.deinit();
+            if (self.pickers) |*pickers| pickers.deinit();
+            self.pickers = null;
             if (self.mode_key) |key| {
                 key.reset();
                 key.dispose();
@@ -114,6 +118,15 @@ const HelixExtensionState = struct {
         self.status = null;
     }
 
+    fn modalWindow(self: *HelixExtensionState) @import("../../../vs/editor/contrib/modal/common/modalHost.zig").IWindowService {
+        var window = modal_adapter.window(self.context.window);
+        if (self.pickers) |*pickers| {
+            window.modal_action_context = pickers;
+            window.modal_action_fn = helix_pickers.HelixPickers.runAction;
+        }
+        return window;
+    }
+
     fn engineFor(self: *HelixExtensionState, editor: ITextEditor) !*HelixEngine {
         const key: *const anyopaque = @ptrCast(editor.model);
         if (self.engines.get(key)) |entry| {
@@ -123,7 +136,7 @@ const HelixExtensionState = struct {
         }
         const entry = try self.allocator.create(EngineEntry);
         errdefer self.allocator.destroy(entry);
-        const engine = try HelixEngine.init(self.allocator, editor, modal_adapter.window(self.context.window), modal_adapter.commands(self.context.commands), &self.registers);
+        const engine = try HelixEngine.init(self.allocator, editor, self.modalWindow(), modal_adapter.commands(self.context.commands), &self.registers);
         errdefer engine.deinit();
         engine.setHistoryService(modal_adapter.history(self.context.history));
         engine.setClipboardService(self.context.clipboard);
@@ -344,6 +357,7 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
     state.active = true;
+    state.pickers = helix_pickers.HelixPickers.init(state.allocator, state.context);
     if (api.context_keys) |keys| {
         state.mode_key = try keys.createKey("helix.mode", null);
     }
@@ -368,9 +382,9 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
                         const requested = if (command == .last_picker) extension.registers.last_picker orelse return window.setMessage("Helix: no last picker") else command;
                         if (requested == .symbol_picker or requested == .diagnostics_picker) return window.setMessage("Helix: picker requires a text editor");
                         if (comptime std.meta.stringToEnum(keymap.WindowAction, @tagName(command))) |action| {
-                            return action.execute(modal_adapter.window(window), modal_adapter.commands(extension.context.commands));
+                            return action.execute(extension.modalWindow(), modal_adapter.commands(extension.context.commands));
                         }
-                        if (try HelixEngine.runWorkbench(&extension.registers, modal_adapter.window(window), modal_adapter.commands(extension.context.commands), requested, command == .last_picker)) |message| window.setMessage(message);
+                        if (try HelixEngine.runWorkbench(&extension.registers, extension.modalWindow(), modal_adapter.commands(extension.context.commands), requested, command == .last_picker)) |message| window.setMessage(message);
                         return;
                     };
                     const engine = try extension.engineFor(editor);

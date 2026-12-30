@@ -2450,9 +2450,8 @@ pub const HelixEngine = struct {
         }
         switch (command) {
             .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file => {
-                const run = window.modal_action_fn orelse return "Helix: command unavailable";
                 const action = std.meta.stringToEnum(modal_host.WindowAction, @tagName(command)) orelse unreachable;
-                return run(window.context, action, repeat);
+                return window.runModalAction(action, repeat);
             },
             .global_search => _ = try commands.execute("workbench.action.findInFiles"),
             .workspace_diagnostics_picker => _ = try commands.execute("workbench.actions.view.problems"),
