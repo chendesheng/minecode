@@ -1,0 +1,67 @@
+# platforms: linux, macos, windows
+app.setSettings({"helix.enabled": true, "files.hotExit": "off"})
+file("other/.zshrc").write("export FOO=bar\n")
+app.launch("other/.zshrc", noWorkspace=true)
+expect screen(.status) contains " NOR "
+app.type("iexport ADDED=1 ")
+expect screen(.status) contains " INS "
+expect screen(.editor) contains "export ADDED=1 export FOO=bar"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+
+# An external write while the buffer is dirty blocks the first save with Overwrite.
+file("other/.zshrc").write("external on disk that is longer than the buffer content\n")
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect screen() contains "Failed to save"
+expect screen(.editor.tabs) contains ".zshrc ●"
+expect file("other/.zshrc").text == "external on disk that is longer than the buffer content\n"
+screen().click("Overwrite")
+expect {
+    file("other/.zshrc").text == "export ADDED=1 export FOO=bar\n"
+    screen(.editor.tabs) contains ".zshrc ×"
+}
+
+screen(.editor).click("export")
+expect screen(.editor).cursor.visible
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect app.stopped
+expect file("other/.zshrc").text == "export ADDED=1 export FOO=bar\n"
+
+# A hot-exit backup restored after the file changed on disk can also be saved via Overwrite.
+app.setSettings({"helix.enabled": true, "files.hotExit": "onExit"})
+file("other/restore.txt").write("one two three four\n")
+app.launch("other/restore.txt", noWorkspace=true)
+expect screen(.status) contains " NOR "
+app.type("iLocal edit: ")
+expect screen(.status) contains " INS "
+expect screen(.editor) contains "Local edit: one two three four"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+expect file("logs/main.log").text contains "working copy backup completed"
+app.crash()
+file("other/restore.txt").write("changed externally while closed with more bytes\n")
+
+app.launch("other/restore.txt", noWorkspace=true)
+expect screen(.status) contains " NOR "
+expect screen(.editor) contains "Local edit: one two three four"
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect screen() contains "Failed to save"
+screen().click("Overwrite")
+expect {
+    file("other/restore.txt").text == "Local edit: one two three four\n"
+    screen(.editor.tabs) contains "restore.txt ×"
+}
+
+screen(.editor).click("Local")
+expect screen(.editor).cursor.visible
+app.type(":wq")
+expect screen(.status) contains ":wq"
+app.press("Enter")
+expect app.stopped
+expect file("other/restore.txt").text == "Local edit: one two three four\n"

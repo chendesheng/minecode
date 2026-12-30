@@ -767,5 +767,103 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(saved);
             try std.testing.expectEqualStrings("EDIT one\n", saved);
         }
+
+        test "Helix: :wq save conflict offers Overwrite then saves and exits" {
+            const IAction = @import("../../../vs/base/common/actions.zig").IAction;
+            const external_text = "external version on disk that is longer than buffer\n";
+            const expected_buffer = "EDIT alpha\n";
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "conflict.txt", .data = "alpha\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "conflict.txt", &path_buffer);
+            const path = path_buffer[0..path_len];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            try tab.editor.insertText("EDIT ");
+            try std.testing.expect(tab.editor.isDirty());
+
+            try tmp.dir.writeFile(io, .{ .sub_path = "conflict.txt", .data = external_text });
+            {
+                const file = try tmp.dir.openFile(io, "conflict.txt", .{ .mode = .read_write });
+                defer file.close(io);
+                try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_600_000_000 * std.time.ns_per_s } } });
+            }
+
+            try sendEx(host, "wq");
+            var overwrite: ?IAction = null;
+            var conflict_items: usize = 0;
+            const conflict_deadline = time_compat.milliTimestamp(io) + 5_000;
+            while (overwrite == null and time_compat.milliTimestamp(io) < conflict_deadline) {
+                try std.testing.expect(!workbench.isDialogOpen());
+                for (workbench.notification_service.model.notifications.items) |item| {
+                    for (item.actions.primary) |action| {
+                        if (std.mem.eql(u8, action.label(), "Overwrite")) {
+                            overwrite = action;
+                            conflict_items += 1;
+                            break;
+                        }
+                    }
+                }
+                if (overwrite != null) break;
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(overwrite != null);
+            try std.testing.expectEqual(@as(usize, 1), conflict_items);
+            try std.testing.expectEqualStrings("Overwrite", overwrite.?.label());
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expect(tab.editor.isDirty());
+            try std.testing.expect(tab.editor.hasConflict());
+            try std.testing.expect(std.mem.indexOf(u8, tab.editor.message(), "Conflict:") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tab.editor.message(), "Unable to save") == null);
+
+            const before_overwrite = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
+            defer allocator.free(before_overwrite);
+            try std.testing.expectEqualStrings(external_text, before_overwrite);
+
+            try overwrite.?.execute(null);
+            const overwrite_deadline = time_compat.milliTimestamp(io) + 5_000;
+            while ((tab.editor.isDirty() or tab.editor.document.hasPendingSave()) and time_compat.milliTimestamp(io) < overwrite_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            try std.testing.expect(!tab.editor.isDirty());
+            try std.testing.expect(!tab.editor.document.conflict);
+            try std.testing.expect(std.mem.indexOf(u8, tab.editor.message(), "Conflict:") == null);
+            for (workbench.notification_service.model.notifications.items) |item| {
+                for (item.actions.primary) |action| {
+                    try std.testing.expect(!std.mem.eql(u8, action.label(), "Overwrite"));
+                }
+            }
+
+            try sendEx(host, "wq");
+            const quit_deadline = time_compat.milliTimestamp(io) + 5_000;
+            while (!workbench.lifecycle.will_shutdown and time_compat.milliTimestamp(io) < quit_deadline) {
+                try std.testing.expect(!workbench.isDialogOpen());
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
+
+            const saved = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
+            defer allocator.free(saved);
+            try std.testing.expectEqualStrings(expected_buffer, saved);
+        }
     };
 }

@@ -42,6 +42,10 @@ pub const TextFileEditorModel = struct {
     saving: bool = false,
     saving_participants: bool = false,
     on_did_change_orphaned: event.Emitter(*TextFileEditorModel),
+    on_did_save: event.Emitter(*TextFileEditorModel),
+    on_did_revert: event.Emitter(*TextFileEditorModel),
+    on_did_save_error: event.Emitter(void),
+    save_error_handler: ?SaveErrorHandler = null,
     file_service: ?files.IFileService = null,
     file_listener: ?event.SignalSubscription = null,
     orphan_check: window_dispatch.Task = .{},
@@ -66,8 +70,16 @@ pub const TextFileEditorModel = struct {
             .document = document,
             .window = window,
             .on_did_change_orphaned = .init(allocator),
+            .on_did_save = .init(allocator),
+            .on_did_revert = .init(allocator),
+            .on_did_save_error = .init(allocator),
         };
-        errdefer self.on_did_change_orphaned.deinit();
+        errdefer {
+            self.on_did_change_orphaned.deinit();
+            self.on_did_save.deinit();
+            self.on_did_revert.deinit();
+            self.on_did_save_error.deinit();
+        }
         self.lifecycle = .{
             .context = self,
             .request_save = requestSaveCallback,
@@ -105,6 +117,9 @@ pub const TextFileEditorModel = struct {
         if (self.file_listener) |listener| listener.dispose();
         self.orphan_check.detach();
         self.on_did_change_orphaned.deinit();
+        self.on_did_save.deinit();
+        self.on_did_revert.deinit();
+        self.on_did_save_error.deinit();
         self.cancelPendingSave();
         self.allocator.destroy(self);
     }
@@ -171,10 +186,18 @@ pub const TextFileEditorModel = struct {
                 if (window.scheduler != null) return error.AsyncSaveRequired;
             }
         }
-        return self.saveWithIo(self.document.io);
+        return self.saveSync(.{});
     }
 
-    fn saveWithIo(self: *TextFileEditorModel, executor: Io) !void {
+    fn saveSync(self: *TextFileEditorModel, options: SaveOptions) !void {
+        self.saveWithIo(self.document.io, options) catch |err| {
+            self.handleSaveError(err, options);
+            return err;
+        };
+        self.on_did_save.fire(self) catch {};
+    }
+
+    fn saveWithIo(self: *TextFileEditorModel, executor: Io, options: SaveOptions) !void {
         try executor.checkCancel();
         if (self.saving) return error.SaveInProgress;
         self.saving = true;
@@ -195,26 +218,33 @@ pub const TextFileEditorModel = struct {
         defer self.allocator.free(path);
         const encoded = try encoding_mod.encode(self.allocator, value.items, self.currentEncoding());
         defer self.allocator.free(encoded);
-        self.document.disk_version = window_dispatch.workerCall(executor, writeSnapshot, .{
-            window_dispatch.backingIo(executor), path, encoded, self.document.disk_version, self.document.conflict,
-        }) catch |err| {
-            if (err == error.FileModifiedSince) {
-                self.document.markConflict();
-                if (self.text_files.notifications) |notifications| {
-                    const message = try std.fmt.allocPrint(self.allocator, "File changed on disk. Save blocked for '{s}'. Use Revert File to load the disk version.", .{std.fs.path.basename(path)});
-                    defer self.allocator.free(message);
-                    notifications.err(.{ .text = message });
-                }
-            }
-            return err;
-        };
+        self.document.disk_version = try window_dispatch.workerCall(executor, writeSnapshot, .{
+            window_dispatch.backingIo(executor), path, encoded, self.document.disk_version, options.ignore_modified_since,
+        });
 
         self.document.markSaved(version);
         self.setOrphaned(false);
         self.document.didSave();
+        self.on_did_save.fire(self) catch {};
     }
 
-    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8, expected: ?FileVersion, conflict: bool) !FileVersion {
+    /// Port of `handleSaveError`: mark dirty/conflict state, delegate to the
+    /// manager's `saveErrorHandler` (generic notification fallback when none
+    /// is installed), then emit `onDidSaveError`.
+    fn handleSaveError(self: *TextFileEditorModel, err: anyerror, options: SaveOptions) void {
+        self.setDirty(true);
+        if (err == error.FileModifiedSince) self.document.markConflict();
+        if (self.save_error_handler) |handler| {
+            handler.on_save_error(handler.context, err, self, options);
+        } else if (self.text_files.notifications) |notifications| {
+            const message = std.fmt.allocPrint(self.allocator, "Failed to save '{s}': {s}", .{ std.fs.path.basename(self.document.path), @errorName(err) }) catch return;
+            defer self.allocator.free(message);
+            notifications.err(.{ .text = message });
+        }
+        self.on_did_save_error.fire({}) catch {};
+    }
+
+    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8, expected: ?FileVersion, ignore_modified_since: bool) !FileVersion {
         const cwd = Io.Dir.cwd();
         var atomic = try cwd.createFileAtomic(io, path, .{ .replace = true });
         defer atomic.deinit(io);
@@ -234,7 +264,7 @@ pub const TextFileEditorModel = struct {
             else => return err,
         };
         if (current) |file| {
-            try validateWrite(io, file, expected, written, conflict);
+            try validateWrite(io, file, expected, written, ignore_modified_since);
             try atomic.replace(io);
         } else {
             atomic.link(io) catch |err| switch (err) {
@@ -245,16 +275,15 @@ pub const TextFileEditorModel = struct {
         return written;
     }
 
-    fn validateWrite(io: Io, file: Io.File, expected: ?FileVersion, written: FileVersion, conflict: bool) !void {
+    fn validateWrite(io: Io, file: Io.File, expected: ?FileVersion, written: FileVersion, ignore_modified_since: bool) !void {
         defer file.close(io);
+        if (ignore_modified_since) return;
         const stat = try file.stat(io);
-        if (!conflict) {
-            const base = expected orelse return;
-            if (base.size == stat.size and std.meta.eql(base.mtime, stat.mtime)) return;
-        }
+        const base = expected orelse return;
+        if (base.size == stat.size and std.meta.eql(base.mtime, stat.mtime)) return;
         // An external tool may only touch the file, or write exactly what the
         // editor is saving. Compare raw bytes in those ambiguous cases.
-        const could_match_base = if (expected) |base| base.mtime != null and base.size == stat.size else false;
+        const could_match_base = base.mtime != null and base.size == stat.size;
         if (!could_match_base and stat.size != written.size) return error.FileModifiedSince;
         var hash = std.hash.Wyhash.init(0);
         var buffer: [8192]u8 = undefined;
@@ -266,7 +295,7 @@ pub const TextFileEditorModel = struct {
             offset += count;
         }
         const actual = hash.final();
-        if (could_match_base and expected.?.content_hash == actual) return;
+        if (could_match_base and base.content_hash == actual) return;
         if (stat.size == written.size and written.content_hash == actual) return;
         return error.FileModifiedSince;
     }
@@ -275,6 +304,7 @@ pub const TextFileEditorModel = struct {
     const QueuedSave = struct {
         window: *window_dispatch.Queue,
         listeners: SaveListeners = .empty,
+        options: SaveOptions = .{},
     };
 
     const SaveRequest = struct {
@@ -283,18 +313,20 @@ pub const TextFileEditorModel = struct {
         window: *window_dispatch.Queue,
         listeners: SaveListeners,
         version: u32,
+        options: SaveOptions = .{},
         future: Io.Future(anyerror!void),
         completion: window_dispatch.Task,
 
         fn run(self: *SaveRequest) anyerror!void {
             defer self.completion.post();
-            try self.model.saveWithIo(self.window.io);
+            try self.model.saveWithIo(self.window.io, self.options);
         }
 
         fn complete(context: *anyopaque, _: i64, _: bool) bool {
             const self: *SaveRequest = @ptrCast(@alignCast(context));
             const model = self.model;
             const document = self.document;
+            const options = self.options;
             const result: anyerror!bool = if (self.future.await(self.window.io)) !document.isDirty() else |err| err;
             model.pending_save = null;
             const listeners = self.listeners;
@@ -303,8 +335,13 @@ pub const TextFileEditorModel = struct {
             // The request's retained document survives dirty-state disposal
             // and callbacks that close the final editor.
             defer document.release();
-            if (result) |_| {} else |err| {
-                document.notifyViews(.{ .save_failed = err });
+            // Handle completion on the window thread like upstream's post-await
+            // continuation; the write worker only performs I/O.
+            if (result) |_| {
+                model.on_did_save.fire(model) catch {};
+            } else |err| {
+                model.handleSaveError(err, options);
+                if (err != error.FileModifiedSince) document.notifyViews(.{ .save_failed = err });
             }
             const queued = model.queued_save;
             model.queued_save = null;
@@ -313,7 +350,7 @@ pub const TextFileEditorModel = struct {
                 if (result catch false) {
                     queued_result = true;
                 } else {
-                    model.startSave(value.window, value.listeners) catch |err| {
+                    model.startSave(value.window, value.listeners, value.options) catch |err| {
                         queued_result = err;
                     };
                 }
@@ -330,7 +367,7 @@ pub const TextFileEditorModel = struct {
         for (owned.items) |callback| callback.complete(callback.context, result);
     }
 
-    fn startSave(self: *TextFileEditorModel, queue: *window_dispatch.Queue, listeners: SaveListeners) !void {
+    fn startSave(self: *TextFileEditorModel, queue: *window_dispatch.Queue, listeners: SaveListeners, options: SaveOptions) !void {
         const request = try self.allocator.create(SaveRequest);
         errdefer self.allocator.destroy(request);
         request.* = .{
@@ -339,6 +376,7 @@ pub const TextFileEditorModel = struct {
             .window = queue,
             .listeners = listeners,
             .version = self.document.model.getVersionId(),
+            .options = options,
             .future = undefined,
             .completion = .{ .queue = queue, .context = request, .run = SaveRequest.complete, .progress = true },
         };
@@ -347,21 +385,35 @@ pub const TextFileEditorModel = struct {
         self.pending_save = request;
     }
 
+    pub const SaveOptions = struct {
+        ignore_modified_since: bool = false,
+    };
+
+    pub fn requestSave(self: *TextFileEditorModel, listener: ?editor_mod.SaveCompletion) !void {
+        return self.requestSaveWithOptions(.{}, listener);
+    }
+
     /// Port of `TextFileEditorModel.save`: coalesce a save of the current
     /// version with the pending write, queue a newer version behind it, and
-    /// refuse recursive saves from a save participant.
-    pub fn requestSave(self: *TextFileEditorModel, listener: ?editor_mod.SaveCompletion) !void {
+    /// refuse recursive saves from a save participant. `ignore_modified_since`
+    /// mirrors upstream `ITextFileSaveOptions.ignoreModifiedSince` (Overwrite).
+    pub fn requestSaveWithOptions(self: *TextFileEditorModel, options: SaveOptions, listener: ?editor_mod.SaveCompletion) !void {
         if (self.saving_participants) {
             if (listener) |callback| callback.complete(callback.context, !self.isDirty());
             return;
         }
         if (self.pending_save) |request| {
-            if (request.version == self.document.model.getVersionId()) {
+            if (request.version == self.document.model.getVersionId() and (!options.ignore_modified_since or request.options.ignore_modified_since)) {
                 if (listener) |callback| try request.listeners.append(self.allocator, callback);
                 return;
             }
-            // A changed version is saved after the current disk write.
-            if (self.queued_save == null) self.queued_save = .{ .window = request.window };
+            // A changed version (or an overwrite behind a non-overwrite write)
+            // is saved after the current disk write.
+            if (self.queued_save == null) {
+                self.queued_save = .{ .window = request.window, .options = options };
+            } else if (options.ignore_modified_since) {
+                self.queued_save.?.options.ignore_modified_since = true;
+            }
             if (listener) |callback| try self.queued_save.?.listeners.append(self.allocator, callback);
             return;
         }
@@ -371,10 +423,10 @@ pub const TextFileEditorModel = struct {
                 var listeners: SaveListeners = .empty;
                 errdefer listeners.deinit(self.allocator);
                 if (listener) |callback| try listeners.append(self.allocator, callback);
-                return self.startSave(queue, listeners);
+                return self.startSave(queue, listeners, options);
             }
         }
-        try self.save();
+        try self.saveSync(options);
         if (listener) |callback| callback.complete(callback.context, true);
     }
 
@@ -440,11 +492,16 @@ pub const TextFileEditorModel = struct {
     /// a successful read (or FileNotFound), so a failed read never changes
     /// the previous saved version or publishes a spurious dirty event.
     pub fn revert(self: *TextFileEditorModel, soft: bool) !void {
-        if (soft) return self.setDirty(false);
+        if (soft) {
+            self.setDirty(false);
+            self.on_did_revert.fire(self) catch {};
+            return;
+        }
         self.forceResolveFromFile() catch |err| switch (err) {
             error.FileNotFound => self.setDirty(false),
             else => return err,
         };
+        self.on_did_revert.fire(self) catch {};
     }
 
     fn requestSaveCallback(context: *anyopaque, listener: ?editor_mod.SaveCompletion) anyerror!void {
@@ -527,8 +584,14 @@ pub const BackupMeta = struct {
     encoding: []const u8 = "utf8",
     language: []const u8 = "plaintext",
     disk_version: ?FileVersion = null,
-    conflict: bool = false,
     orphaned: bool = false,
+};
+
+/// Port of upstream `ISaveErrorHandler` in
+/// `src/vs/workbench/services/textfile/common/textfiles.ts`.
+pub const SaveErrorHandler = struct {
+    context: *anyopaque,
+    on_save_error: *const fn (context: *anyopaque, err: anyerror, model: *TextFileEditorModel, options: TextFileEditorModel.SaveOptions) void,
 };
 
 pub const UNTITLED_BACKUP_TYPE = "untitled";
@@ -547,7 +610,6 @@ fn wcBackup(context: *anyopaque, a: Allocator) !working_copy.BackupContent {
         .encoding = document.encoding_name,
         .language = document.model.getLanguageId(),
         .disk_version = document.disk_version,
-        .conflict = document.conflict,
         .orphaned = document.orphaned,
     }, .{});
     return .{ .content = content, .meta = meta };
@@ -558,7 +620,10 @@ fn wcRestoreBackup(context: *anyopaque, value: @import("../../workingCopy/common
 }
 
 pub fn restoreBackup(document: *EditorDocument, backup: @import("../../workingCopy/common/workingCopyBackup.zig").WorkingCopyBackup) !void {
-    const parsed = if (backup.meta) |meta| try std.json.parseFromSlice(BackupMeta, document.allocator, meta, .{}) else null;
+    // Upstream `IBackupMetaData` has no `conflict` flag: conflict mode is only
+    // set by a failed save, never persisted or restored from backups. Older
+    // terminal backups may still carry `conflict`; ignore unknown fields.
+    const parsed = if (backup.meta) |meta| try std.json.parseFromSlice(BackupMeta, document.allocator, meta, .{ .ignore_unknown_fields = true }) else null;
     defer if (parsed) |metadata| metadata.deinit();
     try document.updateTextEditorModel(backup.content);
     if (parsed) |metadata| {
@@ -566,7 +631,6 @@ pub fn restoreBackup(document: *EditorDocument, backup: @import("../../workingCo
         document.setEncoding(@tagName(std.meta.stringToEnum(encoding_mod.Encoding, value.encoding) orelse .utf8));
         try document.setLanguage(value.language);
         document.disk_version = value.disk_version;
-        if (value.conflict) document.markConflict();
         if (value.orphaned) {
             if (TextFileEditorModel.fromDocument(document)) |model| {
                 model.setOrphaned(true);

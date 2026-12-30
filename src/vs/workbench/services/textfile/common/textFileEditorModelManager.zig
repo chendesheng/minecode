@@ -9,7 +9,8 @@ const working = @import("../../workingCopy/common/workingCopyFileService.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const IModelService = @import("../../../../editor/common/services/modelService.zig").IModelService;
 const ResolvedModel = @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
-const TextFileEditorModel = @import("textFileEditorModel.zig").TextFileEditorModel;
+const text_file_model = @import("textFileEditorModel.zig");
+const TextFileEditorModel = text_file_model.TextFileEditorModel;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
@@ -68,6 +69,12 @@ const OperationState = struct {
     }
 };
 
+const ModelSubscriptions = struct {
+    orphaned: SignalSubscription,
+    saved: SignalSubscription,
+    reverted: SignalSubscription,
+};
+
 pub const TextFileEditorModelManager = struct {
     allocator: Allocator,
     file_service: files.IFileService,
@@ -75,10 +82,13 @@ pub const TextFileEditorModelManager = struct {
     model_service: ?IModelService = null,
     model_added: ?SignalSubscription = null,
     model_removed: ?SignalSubscription = null,
-    model_listeners: std.AutoHashMapUnmanaged(*TextModel, SignalSubscription) = .empty,
+    model_listeners: std.AutoHashMapUnmanaged(*TextModel, ModelSubscriptions) = .empty,
     on_did_change_orphaned: Emitter(Uri),
     on_did_resolve: Emitter(*TextFileEditorModel),
     on_did_remove: Emitter(Uri),
+    on_did_save: Emitter(*TextFileEditorModel),
+    on_did_revert: Emitter(*TextFileEditorModel),
+    save_error_handler: ?text_file_model.SaveErrorHandler = null,
     operations: std.AutoHashMapUnmanaged(u64, OperationState) = .empty,
     subscriptions: [3]?SignalSubscription = .{ null, null, null },
 
@@ -90,7 +100,23 @@ pub const TextFileEditorModelManager = struct {
             .on_did_change_orphaned = .init(a),
             .on_did_resolve = .init(a),
             .on_did_remove = .init(a),
+            .on_did_save = .init(a),
+            .on_did_revert = .init(a),
         };
+    }
+
+    /// Installs or clears `saveErrorHandler` (upstream `ITextFileEditorModelManager`
+    /// `saveErrorHandler` field) and updates already-resolved models.
+    pub fn setSaveErrorHandler(self: *TextFileEditorModelManager, handler: ?text_file_model.SaveErrorHandler) void {
+        self.save_error_handler = handler;
+        const service = self.model_service orelse return;
+        const models = service.getModels(self.allocator) catch return;
+        defer self.allocator.free(models);
+        for (models) |resolved| {
+            const document = resolved.document orelse continue;
+            const model = TextFileEditorModel.fromDocument(document) orelse continue;
+            model.save_error_handler = handler;
+        }
     }
 
     /// The resolver owns the shared models. Observe registration once for
@@ -108,10 +134,19 @@ pub const TextFileEditorModelManager = struct {
 
     fn onModelAdded(resolved: ResolvedModel, self: *TextFileEditorModelManager) !void {
         const model = TextFileEditorModel.fromDocument(resolved.document orelse return) orelse return;
+        model.save_error_handler = self.save_error_handler;
         try model.bindFileService(self.file_service);
-        const listener = try model.on_did_change_orphaned.listenDisposable(self, onDidChangeOrphaned);
-        errdefer listener.dispose();
-        try self.model_listeners.put(self.allocator, resolved.textEditorModel, listener);
+        const orphaned_sub = try model.on_did_change_orphaned.listenDisposable(self, onDidChangeOrphaned);
+        errdefer orphaned_sub.dispose();
+        const saved_sub = try model.on_did_save.listenDisposable(self, onModelDidSave);
+        errdefer saved_sub.dispose();
+        const reverted_sub = try model.on_did_revert.listenDisposable(self, onModelDidRevert);
+        errdefer reverted_sub.dispose();
+        try self.model_listeners.put(self.allocator, resolved.textEditorModel, .{
+            .orphaned = orphaned_sub,
+            .saved = saved_sub,
+            .reverted = reverted_sub,
+        });
         self.on_did_resolve.fire(model) catch {};
     }
 
@@ -119,8 +154,16 @@ pub const TextFileEditorModelManager = struct {
         try self.on_did_change_orphaned.fire(model.document.model.uri());
     }
 
+    fn onModelDidSave(model: *TextFileEditorModel, self: *TextFileEditorModelManager) !void {
+        try self.on_did_save.fire(model);
+    }
+
+    fn onModelDidRevert(model: *TextFileEditorModel, self: *TextFileEditorModelManager) !void {
+        try self.on_did_revert.fire(model);
+    }
+
     fn onModelRemoved(resolved: ResolvedModel, self: *TextFileEditorModelManager) !void {
-        // Document disposal has already disposed the file model's emitter.
+        // Document disposal has already disposed the file model's emitters.
         if (self.model_listeners.remove(resolved.textEditorModel))
             try self.on_did_remove.fire(resolved.textEditorModel.uri());
     }
@@ -136,11 +179,17 @@ pub const TextFileEditorModelManager = struct {
         if (self.model_added) |listener| listener.dispose();
         if (self.model_removed) |listener| listener.dispose();
         var listeners = self.model_listeners.valueIterator();
-        while (listeners.next()) |listener| listener.dispose();
+        while (listeners.next()) |subs| {
+            subs.orphaned.dispose();
+            subs.saved.dispose();
+            subs.reverted.dispose();
+        }
         self.model_listeners.deinit(self.allocator);
         self.on_did_change_orphaned.deinit();
         self.on_did_resolve.deinit();
         self.on_did_remove.deinit();
+        self.on_did_save.deinit();
+        self.on_did_revert.deinit();
         for (self.subscriptions) |maybe| if (maybe) |subscription| subscription.dispose();
         var iterator = self.operations.valueIterator();
         while (iterator.next()) |state| {

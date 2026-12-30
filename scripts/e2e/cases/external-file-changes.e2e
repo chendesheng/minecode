@@ -54,7 +54,7 @@ expect {
 }
 app.press("Ctrl+S")
 expect {
-    screen() contains "File changed on disk. Save blocked"
+    screen() contains "Failed to save"
     screen(.editor) contains "local unchanged heading"
     screen(.editor) contains "first external edit"
     screen(.editor) contains "tracked.txt ●"

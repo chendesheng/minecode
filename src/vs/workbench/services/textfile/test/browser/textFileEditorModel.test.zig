@@ -586,3 +586,138 @@ test "TextFileEditorModel: working copy reference survives closing one of its sh
     try testing.expect(service.releaseWorkingCopy(second_copy));
     try testing.expectEqual(@as(usize, 0), service.registrations.items.len);
 }
+
+test "TextFileEditorModel overwrite ignores modified-since after a blocked save" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "overwrite.txt", .data = "hello" });
+    const path = try tempPath(allocator, &tmp, "overwrite.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
+    };
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
+
+    try editor.insertText("X");
+    try tmp.dir.writeFile(io, .{ .sub_path = "overwrite.txt", .data = "external disk version with different length" });
+    {
+        const file = try tmp.dir.openFile(io, "overwrite.txt", .{ .mode = .read_write });
+        defer file.close(io);
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_600_000_000 * std.time.ns_per_s } } });
+    }
+
+    try testing.expectError(error.FileModifiedSince, model.requestSave(null));
+    try testing.expect(editor.document.conflict);
+    try testing.expectError(error.FileModifiedSince, model.requestSave(null));
+    try testing.expect(model.isDirty());
+
+    const Probe = struct {
+        calls: usize = 0,
+        saved: bool = false,
+        fn complete(context: *anyopaque, result: anyerror!bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.saved = result catch false;
+        }
+    };
+    var probe: Probe = .{};
+    try model.requestSaveWithOptions(.{ .ignore_modified_since = true }, .{ .context = &probe, .complete = Probe.complete });
+    try testing.expectEqual(@as(usize, 1), probe.calls);
+    try testing.expect(probe.saved);
+    try testing.expect(!model.isDirty());
+    try testing.expect(!editor.document.conflict);
+
+    var buffer: [128]u8 = undefined;
+    try testing.expectEqualStrings("Xhello", try tmp.dir.readFile(io, "overwrite.txt", &buffer));
+    try model.save();
+}
+
+test "TextFileEditorModel backup meta ignores legacy conflict flag on restore" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "legacy-backup.txt", .data = "one\n" });
+    const path = try tempPath(allocator, &tmp, "legacy-backup.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
+    };
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
+
+    const LegacyMeta = struct {
+        encoding: []const u8,
+        language: []const u8,
+        disk_version: @import("../../../../../platform/files/common/files.zig").FileVersion,
+        conflict: bool,
+        orphaned: bool,
+    };
+    const meta_json = try std.json.Stringify.valueAlloc(allocator, LegacyMeta{
+        .encoding = "utf8",
+        .language = "plaintext",
+        .disk_version = resolved.disk_version,
+        .conflict = true,
+        .orphaned = false,
+    }, .{});
+    defer allocator.free(meta_json);
+
+    // Disk advanced after the backup was recorded.
+    try tmp.dir.writeFile(io, .{ .sub_path = "legacy-backup.txt", .data = "newer disk content with more bytes\n" });
+    {
+        const file = try tmp.dir.openFile(io, "legacy-backup.txt", .{ .mode = .read_write });
+        defer file.close(io);
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_600_000_000 * std.time.ns_per_s } } });
+    }
+
+    try text_file_model.restoreBackup(editor.document, .{ .content = "backup text\n", .meta = meta_json });
+    try testing.expect(!editor.document.conflict);
+    try testing.expect(model.isDirty());
+    try testing.expectError(error.FileModifiedSince, model.requestSave(null));
+    try testing.expect(editor.document.conflict);
+
+    // Saving once clears conflict on the next backup; meta never writes it.
+    try model.requestSaveWithOptions(.{ .ignore_modified_since = true }, null);
+    try testing.expect(!editor.document.conflict);
+    const copy = text_file_model.workingCopyInterface(editor.document);
+    var content = try copy.backup(allocator);
+    defer content.deinit(allocator);
+    try testing.expect(content.meta != null);
+    try testing.expect(std.mem.indexOf(u8, content.meta.?, "conflict") == null);
+
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("backup text\n", try tmp.dir.readFile(io, "legacy-backup.txt", &buffer));
+}

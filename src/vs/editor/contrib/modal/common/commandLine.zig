@@ -74,7 +74,12 @@ pub const CommandLine = struct {
             fn saveFinished(context: *anyopaque, failure: ?anyerror) void {
                 const self: *@This() = @ptrCast(@alignCast(context));
                 defer self.release();
-                if (failure) |err| return self.report("Unable to save", err);
+                if (failure) |err| {
+                    // Save-conflict feedback is owned by TextFileSaveErrorHandler;
+                    // keep its Conflict message and Overwrite notification intact.
+                    if (err == error.FileModifiedSince) return;
+                    return self.report("Unable to save", err);
+                }
                 self.refs += 1;
                 self.commands.executeWithCompletion(self.close_command, .{ .context = self, .finish = closeFinished }) catch |err| closeFinished(self, err);
             }

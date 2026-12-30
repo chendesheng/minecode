@@ -76,6 +76,7 @@ const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.z
 const BulkPreview = @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").BulkEditPreviewContribution;
 const SCMContribution = @import("contrib/scm/browser/scm.contribution.zig").SCMContribution;
 const ScmResolver = @import("contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmMultiDiffSourceResolverContribution;
+const TextFileSaveErrorHandler = @import("contrib/files/browser/editors/textFileSaveErrorHandler.zig").TextFileSaveErrorHandler;
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
@@ -87,10 +88,12 @@ pub const WorkbenchRegistration = struct {
     media_status: MediaStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
     scm_activity: SCMContribution.ActivityDependencies,
+    text_file_save_error: TextFileSaveErrorHandler.Dependencies,
 };
 
 pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
     try registry.registerWorkbenchContribution2(ScmResolver.ID, ScmResolver.createContribution, bindings.scm_resolver, .{ .phase = .block_startup });
+    try registry.registerWorkbenchContribution2(TextFileSaveErrorHandler.ID, TextFileSaveErrorHandler.createContribution, bindings.text_file_save_error, .{ .phase = .block_startup });
     try registry.registerWorkbenchContribution2(TrustHandler.ID, TrustHandler.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(BulkPreview.ID, BulkPreview.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
