@@ -58,7 +58,8 @@ pub const StorageDatabaseChannel = struct {
         errdefer a.free(inbox);
         // Subscribe before the storage cache is loaded. initial_version
         // bridges the interval until the native watcher starts.
-        const file = try dir.createFile(io, &name, .{ .exclusive = true });
+        // On Windows, stat needs read access to the inbox's attributes.
+        const file = try dir.createFile(io, &name, .{ .exclusive = true, .read = true });
         errdefer dir.deleteFile(io, &name) catch {};
         defer file.close(io);
         const stat = try file.stat(io);

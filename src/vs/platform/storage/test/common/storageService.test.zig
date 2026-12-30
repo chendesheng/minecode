@@ -392,6 +392,22 @@ test "Storage imports legacy JSON state into SQLite once" {
     try std.testing.expect(std.Io.Dir.cwd().access(io, legacy_path, .{}) == error.FileNotFound);
 }
 
+test "Storage channel: creates a subscription and removes its files on dispose" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "profile.vscdb", .data = "" });
+    const path = try tmp.dir.realPathFileAlloc(io, "profile.vscdb", a);
+    defer a.free(path);
+
+    // Exercise the factory directly so a setup error reaches the test instead
+    // of falling back to local storage and timing out waiting for an event.
+    const channel = try @import("../../electron-main/storageIpc.zig").StorageDatabaseChannel.create(a, io, path);
+    channel.dispose(channel.context);
+    try tmp.dir.deleteDir(io, "profile.vscdb.ipc");
+}
+
 test "Storage channel: coalesces live shared scopes, isolates workspaces and detaches on close" {
     const a = std.testing.allocator;
     const io = std.testing.io;
