@@ -689,13 +689,29 @@ pub const DisplayListRecorder = struct {
         if (self.viewport.mode != .gui) return false;
         const size_f: f32 = 14.0;
         const box_size = Unit.fromFloat(size_f);
-        const cx = content_rect.x;
+        const cx = content_rect.x.add(content_rect.w.sub(box_size).max(Unit.zero).mulFloat(0.5));
         const cy = content_rect.y.add(content_rect.h.sub(box_size).mulFloat(0.5));
         const box_rect = Rect{ .x = cx, .y = cy, .w = box_size, .h = box_size };
         if (Rect.intersect(box_rect, clip).isEmpty()) return true;
 
         const radii = CornerRadii.all(3.5);
-        if (owner.isChecked()) {
+        if (owner.isIndeterminate()) {
+            try self.list.append(.{ .fill_rect = .{
+                .rect = box_rect,
+                .color = Color{ .r = 47, .g = 129, .b = 247 },
+                .corner_radii = radii,
+            } });
+            try self.list.append(.{ .fill_rect = .{
+                .rect = .{
+                    .x = cx.add(Unit.fromFloat(3.0)),
+                    .y = cy.add(Unit.fromFloat(6.0)),
+                    .w = Unit.fromFloat(8.0),
+                    .h = Unit.fromFloat(2.0),
+                },
+                .color = Color{ .r = 255, .g = 255, .b = 255 },
+                .corner_radii = CornerRadii.all(1.0),
+            } });
+        } else if (owner.isChecked()) {
             try self.list.append(.{ .fill_rect = .{
                 .rect = box_rect,
                 .color = Color{ .r = 47, .g = 129, .b = 247 },

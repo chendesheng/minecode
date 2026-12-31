@@ -321,6 +321,13 @@ test "ContextMenu: outside up dismisses without a click and press mismatch does 
 
     const a = itemPoint(menu, 0, 0);
     const c = itemPoint(menu, 0, 3);
+    // An unmatched mouse-up (e.g. the right-button release of the click that
+    // opened the menu) must not close or activate the menu.
+    var opening_up = event.MouseEvent{ .kind = .up, .x = 0, .y = 0, .button = .right };
+    try std.testing.expectEqual(Action.none, menu.handleMouse(&opening_up));
+    try std.testing.expect(menu.isOpen());
+    try std.testing.expectEqual(@as(usize, 0), ctx.clicks);
+
     _ = sendMouse(menu, .down, a.x, a.y);
     _ = sendMouse(menu, .up, c.x, c.y);
     try std.testing.expect(menu.isOpen());

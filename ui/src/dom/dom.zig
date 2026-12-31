@@ -169,11 +169,13 @@ const empty_paint_style = style_mod.PaintStyle{};
 pub const CheckboxGlyphs = struct {
     checked: []const u8 = "☑",
     unchecked: []const u8 = "☐",
+    indeterminate: []const u8 = "⊟",
 };
 
 const CheckboxState = struct {
     // Null follows the checked content attribute until the live property is set.
     checked: ?bool = null,
+    indeterminate: bool = false,
     glyphs: CheckboxGlyphs = .{},
 };
 
@@ -1945,7 +1947,7 @@ pub const Node = struct {
                 }
             },
             .a => {
-                if (metrics.mode == .gui) result.pointer = .pointer;
+                result.pointer = .pointer;
             },
             .em => {
                 result.setItalic(true);
@@ -2545,12 +2547,26 @@ pub const Node = struct {
         self.updateCheckboxGlyph();
     }
 
+    pub fn isIndeterminate(self: *const Node) bool {
+        if (!self.isElement()) return false;
+        const checkbox = self.checkboxState() orelse return false;
+        return checkbox.indeterminate;
+    }
+
+    /// Sets the third (mixed/indeterminate) visual state without changing
+    /// `isChecked()`, matching HTML `HTMLInputElement.indeterminate`.
+    pub fn setIndeterminate(self: *Node, indeterminate: bool) void {
+        self.checkboxState().?.indeterminate = indeterminate;
+        self.updateCheckboxGlyph();
+    }
+
     pub fn setCheckboxGlyphs(self: *Node, glyphs: CheckboxGlyphs) !void {
         // A retained text child can outlive the control that supplied its glyphs.
         const arena = self.ownerDocument().arena.allocator();
         self.checkboxState().?.glyphs = .{
             .checked = try arena.dupe(u8, glyphs.checked),
             .unchecked = try arena.dupe(u8, glyphs.unchecked),
+            .indeterminate = try arena.dupe(u8, glyphs.indeterminate),
         };
         self.updateCheckboxGlyph();
     }
@@ -2562,7 +2578,12 @@ pub const Node = struct {
         const doc = self.ownerDocument();
         const text = text_node.asText();
         doc.releaseTextStorage(text_node, text);
-        const glyph = if (self.isChecked()) checkbox.glyphs.checked else checkbox.glyphs.unchecked;
+        const glyph = if (checkbox.indeterminate)
+            checkbox.glyphs.indeterminate
+        else if (self.isChecked())
+            checkbox.glyphs.checked
+        else
+            checkbox.glyphs.unchecked;
         text.storage_data = .{ .slice = .{ .ptr = glyph.ptr, .len = glyph.len } };
         doc.notifyMutation(text_node, .text);
     }

@@ -1086,3 +1086,356 @@ test "GuiHost(Headless): CSS border widths, styles (solid/dashed/dotted/double),
     }
     try std.testing.expect(seen_a and seen_b);
 }
+
+test "GuiHost(Headless): sink-backed images use intrinsic logical pixels without cell scaling or Kitty cap" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Image Sizing GUI", .width = 800, .height = 600 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(16),
+    });
+    doc.setRoot(root);
+
+    // 1x1 PNG must size to 1x1 logical pixels, not 1*cell_width x 1*cell_height.
+    const png_1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+    const tiny = try doc.createElement(.img);
+    try tiny.setSrc(png_1x1, std.testing.io);
+    _ = try root.appendChild(tiny);
+
+    var svg_icon: ?*ui.Node = null;
+    var large_img: ?*ui.Node = null;
+    var clamped_img: ?*ui.Node = null;
+    var tall_inline: ?*ui.Node = null;
+    var tall_label: ?*ui.Node = null;
+    if (ui.image_decode.magickwand_available) {
+        const p_icon = try doc.createElement(.p);
+        const icon = try doc.createElement(.img);
+        try icon.setSrc("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 32 32'><circle cx='16' cy='16' r='16' fill='blue'/></svg>", std.testing.io);
+        _ = try p_icon.appendChild(icon);
+        _ = try p_icon.appendText(" Linux");
+        _ = try root.appendChild(p_icon);
+        svg_icon = icon;
+
+        // Larger than Kitty's 297-cell placeholder table: must preserve full 400x200 size.
+        const large_src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'><rect width='400' height='200' fill='green'/></svg>";
+        const large = try doc.createElement(.img);
+        try large.setSrc(large_src, std.testing.io);
+        _ = try root.appendChild(large);
+        large_img = large;
+
+        // Constrained by max-width: 100% inside a 300px box: must scale to 300x150.
+        const narrow = try doc.createElement(.div);
+        try narrow.setStyle(.{ .width = .{ .px = 300 } });
+        const clamped = try doc.createElement(.img);
+        try clamped.setStyle(.{ .max_width = .{ .percent = 100 } });
+        try clamped.setSrc(large_src, std.testing.io);
+        _ = try narrow.appendChild(clamped);
+        _ = try root.appendChild(narrow);
+        clamped_img = clamped;
+
+        // Inline 40x40 image aligns its bottom with the following text's baseline.
+        const row = try doc.createElement(.p);
+        const tall = try doc.createElement(.img);
+        try tall.setSrc("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='red'/></svg>", std.testing.io);
+        _ = try row.appendChild(tall);
+        const label = try doc.createElement(.span);
+        _ = try label.appendText("aligned");
+        _ = try row.appendChild(label);
+        _ = try root.appendChild(row);
+        tall_inline = tall;
+        tall_label = label;
+    }
+
+    const list = try host.renderFrame();
+    const tiny_rect = tiny.boundingRect();
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), tiny_rect.floatW(), 0.01);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), tiny_rect.floatH(), 0.01);
+
+    if (ui.image_decode.magickwand_available) {
+        const icon_rect = svg_icon.?.boundingRect();
+        try std.testing.expectApproxEqAbs(@as(f64, 16.0), icon_rect.floatW(), 0.01);
+        try std.testing.expectApproxEqAbs(@as(f64, 16.0), icon_rect.floatH(), 0.01);
+
+        const large_rect = large_img.?.boundingRect();
+        try std.testing.expectApproxEqAbs(@as(f64, 400.0), large_rect.floatW(), 0.01);
+        try std.testing.expectApproxEqAbs(@as(f64, 200.0), large_rect.floatH(), 0.01);
+
+        const clamped_rect = clamped_img.?.boundingRect();
+        try std.testing.expectApproxEqAbs(@as(f64, 300.0), clamped_rect.floatW(), 0.01);
+        try std.testing.expectApproxEqAbs(@as(f64, 150.0), clamped_rect.floatH(), 0.01);
+
+        const tall_rect = tall_inline.?.boundingRect();
+        const label_rect = tall_label.?.boundingRect();
+        try std.testing.expectApproxEqAbs(@as(f64, 40.0), tall_rect.floatW(), 0.01);
+        try std.testing.expectApproxEqAbs(@as(f64, 40.0), tall_rect.floatH(), 0.01);
+        try std.testing.expect(label_rect.floatY() > tall_rect.floatY());
+
+        try std.testing.expectEqual(@as(usize, 5), list.countKind(.draw_image));
+    }
+}
+
+test "GuiHost(Headless): column flex card resolves px max_width in GUI pixels and box_shadow does not leak to anonymous text items" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Flex & Shadow GUI", .width = 960, .height = 600 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .flex_direction = .column,
+        .padding = ui.EdgeDecl.allPx(20),
+    });
+    doc.setRoot(root);
+
+    // Column flex item with px max_width (like inputbox/select Form cards).
+    const card = try doc.createElement(.div);
+    try card.setStyle(.{
+        .display = .flex,
+        .flex_direction = .column,
+        .max_width = .{ .px = 680 },
+        .padding = ui.EdgeDecl.allPx(20),
+        .border = ui.EdgeDecl.allPx(1),
+        .flex_shrink = 0,
+    });
+    _ = try card.appendText("Form");
+    _ = try root.appendChild(card);
+
+    // Flex container with box_shadow + direct text child (wrapped in anonymous_flex_item).
+    const pill = try doc.createElement(.div);
+    try pill.setStyle(.{
+        .width = .{ .px = 148 },
+        .height = .{ .px = 48 },
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .border = ui.EdgeDecl.allPx(1),
+        .border_radius = ui.CornerRadiiDecl.all(24),
+        .box_shadow = .{ .offset_y = 4, .blur_radius = 16, .color = .{ .r = 47, .g = 129, .b = 247, .a = 72 } },
+        .background = .{ .r = 28, .g = 30, .b = 38 },
+        .flex_shrink = 0,
+    });
+    _ = try pill.appendText("pill (24px)");
+    _ = try root.appendChild(pill);
+
+    const list = try host.renderFrame();
+
+    // Card content width = 680px, border-box = 680 + 40 + 2 = 722px (not 680/8 = 85px!).
+    const card_rect = card.boundingRect();
+    try std.testing.expectApproxEqAbs(@as(f64, 722.0), card_rect.floatW(), 0.5);
+
+    // Only the pill itself emits draw_shadow — never the anonymous flex item wrapping its text.
+    try std.testing.expectEqual(@as(usize, 1), list.countKind(.draw_shadow));
+    for (list.items()) |cmd| {
+        if (cmd == .draw_shadow) {
+            try std.testing.expectApproxEqAbs(@as(f64, 150.0), cmd.draw_shadow.rect.floatW(), 0.5);
+            try std.testing.expectApproxEqAbs(@as(f64, 50.0), cmd.draw_shadow.rect.floatH(), 0.5);
+        }
+    }
+}
+
+test "GuiHost(Headless): animated GIFs advance frames after presentation via WorkerIo" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const gif_bytes = @embedFile("testdata/loop.gif");
+    const encoded_len = std.base64.standard.Encoder.calcSize(gif_bytes.len);
+    const data_url = try allocator.alloc(u8, "data:image/gif;base64,".len + encoded_len);
+    defer allocator.free(data_url);
+    @memcpy(data_url[0.."data:image/gif;base64,".len], "data:image/gif;base64,");
+    _ = std.base64.standard.Encoder.encode(data_url["data:image/gif;base64,".len..], gif_bytes);
+
+    var worker = try ui.WorkerIo.init(allocator, std.testing.io, .{});
+    defer worker.deinit();
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Animated GIF GUI", .width = 320, .height = 240 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    try img.setSrc(data_url, worker.io());
+    _ = try root.appendChild(img);
+
+    // Wait for initial async decode to finish.
+    var spins: usize = 0;
+    while (doc.images.entryForSrc(data_url) == null and spins < 200) : (spins += 1) {
+        if (!worker.dispatch()) {
+            std.testing.io.sleep(.fromMilliseconds(5), .awake) catch {};
+        }
+    }
+    try std.testing.expect(doc.images.entryForSrc(data_url) != null);
+
+    // Present frame 0 -> schedules frame 1 decoding & timer in WorkerIo.
+    _ = try host.renderFrame();
+    try std.testing.expectEqual(@as(usize, 0), host.image_sink.frame_update_count);
+
+    // Drive WorkerIo timers and completions until frame 1 uploads, then present frame 1 and verify frame 2 uploads.
+    for ([_]usize{ 1, 2 }) |expected_updates| {
+        spins = 0;
+        while (host.image_sink.frame_update_count < expected_updates and spins < 200) : (spins += 1) {
+            if (!worker.dispatch()) {
+                const wait_ms = worker.nextTimeoutMs(25) orelse 5;
+                if (wait_ms > 0) std.testing.io.sleep(.fromMilliseconds(@intCast(wait_ms)), .awake) catch {};
+            }
+        }
+        try std.testing.expectEqual(expected_updates, host.image_sink.frame_update_count);
+        _ = try host.renderFrame();
+    }
+}
+
+test "GuiHost(Headless): hovering anywhere over an <a> link sets cursor to pointer" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Link Cursor GUI", .width = 480, .height = 200 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(16),
+        .pointer = .text,
+    });
+    doc.setRoot(root);
+
+    const p = try doc.createElement(.p);
+    _ = try p.appendText("Visit ");
+    const link = try doc.createElement(.a);
+    try link.setAttribute("href", "https://example.com");
+    _ = try link.appendText("Minecode");
+    _ = try p.appendChild(link);
+    _ = try p.appendText(" now.");
+    _ = try root.appendChild(p);
+
+    _ = try host.renderFrame();
+    const link_rect = link.boundingRect();
+    try std.testing.expect(link_rect.floatW() > 20.0);
+    try std.testing.expect(link_rect.floatH() > 10.0);
+
+    // Top, middle, and lower pixels of the link text all resolve to `.pointer`.
+    const mid_x: f32 = @floatCast(link_rect.floatX() + link_rect.floatW() * 0.5);
+    for ([_]f64{ 0.1, 0.5, 0.85 }) |frac| {
+        const y: f32 = @floatCast(link_rect.floatY() + link_rect.floatH() * frac);
+        host.dispatchOsEvent(.{ .mouse = .{
+            .kind = .move,
+            .client_x = mid_x,
+            .client_y = y,
+            .has_client_coords = true,
+        } });
+        try std.testing.expectEqual(ui.Pointer.pointer, host.native_window.cursor);
+    }
+
+    // Moving onto surrounding prose resolves back to `.text`.
+    host.dispatchOsEvent(.{ .mouse = .{
+        .kind = .move,
+        .client_x = @floatCast(link_rect.floatX() - 10.0),
+        .client_y = @floatCast(link_rect.floatY() + link_rect.floatH() * 0.5),
+        .has_client_coords = true,
+    } });
+    try std.testing.expectEqual(ui.Pointer.text, host.native_window.cursor);
+}
+
+test "GuiHost(Headless): Checkbox supports indeterminate third state, HTML click clearing, and GUI dash painting" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Checkbox Indeterminate", .width = 320, .height = 160 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(12),
+    });
+    doc.setRoot(root);
+
+    const cb = try ui.Checkbox.create(root, .{
+        .checked = false,
+        .indeterminate = true,
+        .theme = ui.Checkbox.plain_theme,
+        .style = .{ .display = .block, .width = .{ .px = 16 }, .height = .{ .px = 16 } },
+    });
+    try std.testing.expect(cb.isIndeterminate());
+    try std.testing.expect(!cb.isChecked());
+    try std.testing.expectEqualStrings("⊟", cb.firstChild().?.textData());
+
+    // Indeterminate paints blue filled rect + centered white dash fill_rect (no checkmark text).
+    const list = try host.renderFrame();
+    var blue_fills: usize = 0;
+    var white_dash_fills: usize = 0;
+    for (list.items()) |cmd| {
+        if (cmd == .fill_rect) {
+            const c = cmd.fill_rect.color;
+            if (c.r == 47 and c.g == 129 and c.b == 247) blue_fills += 1;
+            if (c.r == 255 and c.g == 255 and c.b == 255 and cmd.fill_rect.rect.floatW() == 8.0 and cmd.fill_rect.rect.floatH() == 2.0) {
+                white_dash_fills += 1;
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), blue_fills);
+    try std.testing.expectEqual(@as(usize, 1), white_dash_fills);
+    try std.testing.expectEqual(@as(usize, 0), list.countKind(.draw_text));
+
+    // Clicking clears indeterminate and toggles checked, matching HTML activation behavior.
+    const rect = cb.boundingRect();
+    const cx: f32 = @floatCast(rect.floatX() + rect.floatW() * 0.5);
+    const cy: f32 = @floatCast(rect.floatY() + rect.floatH() * 0.5);
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true } });
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true } });
+    try std.testing.expect(!cb.isIndeterminate());
+    try std.testing.expect(cb.isChecked());
+    try std.testing.expectEqualStrings("☑", cb.firstChild().?.textData());
+
+    // A checkbox with an explicit `id` still fires `click` when the DOM is
+    // rebuilt between mouseDown and mouseUp (as in `rebuild_after_event` scenes).
+    const RebuildState = struct {
+        clicks: usize = 0,
+        fn onClick(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.clicks += 1;
+        }
+        fn mount(d: *ui.Document, state: *@This()) !*ui.Node {
+            d.clear();
+            const r = try d.createElement(.div);
+            try r.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .padding = ui.EdgeDecl.allPx(12) });
+            d.setRoot(r);
+            const c = try ui.Checkbox.create(r, .{
+                .checked = false,
+                .style = .{ .display = .block, .width = .{ .px = 16 }, .height = .{ .px = 16 } },
+            });
+            try c.setAttribute("id", "todo-check-0");
+            try c.addEventListener(.{ .context = state, .click = onClick });
+            return c;
+        }
+    };
+    var rebuild_state = RebuildState{};
+    const c1 = try RebuildState.mount(doc, &rebuild_state);
+    _ = try host.renderFrame();
+    const c1_rect = c1.boundingRect();
+    const x1: f32 = @floatCast(c1_rect.floatX() + c1_rect.floatW() * 0.5);
+    const y1: f32 = @floatCast(c1_rect.floatY() + c1_rect.floatH() * 0.5);
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = x1, .client_y = y1, .has_client_coords = true } });
+    // Simulate rebuild_after_event tearing down and recreating the DOM before mouseUp.
+    _ = try RebuildState.mount(doc, &rebuild_state);
+    _ = try host.renderFrame();
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = x1, .client_y = y1, .has_client_coords = true } });
+    try std.testing.expectEqual(@as(usize, 1), rebuild_state.clicks);
+}

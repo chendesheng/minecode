@@ -12,11 +12,16 @@ const style_mod = @import("../style/style.zig");
 
 pub const Checkbox = struct {
     pub const Theme = dom.CheckboxGlyphs;
-    pub const nerd_theme: Theme = .{ .checked = "\u{f0135}", .unchecked = "\u{f0131}" };
+    pub const nerd_theme: Theme = .{
+        .checked = "\u{f0135}",
+        .unchecked = "\u{f0131}",
+        .indeterminate = "\u{f0374}",
+    };
     pub const plain_theme: Theme = .{};
 
     pub const Options = struct {
         checked: bool = false,
+        indeterminate: bool = false,
         disabled: bool = false,
         theme: Theme = nerd_theme,
         /// Accessible name and tooltip. Upstream Toggle sets both attributes.
@@ -39,6 +44,7 @@ pub const Checkbox = struct {
         try node.setAttribute("type", "checkbox");
         if (options.checked) try node.setAttribute("checked", "");
         try node.setCheckboxGlyphs(options.theme);
+        if (options.indeterminate) node.setIndeterminate(true);
         if (options.title) |title| {
             try node.setAttribute("title", title);
             try node.setAttribute("aria-label", title);

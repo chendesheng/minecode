@@ -1442,18 +1442,26 @@ fn dispatchMouseImpl(document: *dom.Document, target: *dom.Node, event: *MouseEv
     if (document.text_selection.beforeMouse(target, event)) return;
 
     // Checkbox click listeners see the tentative value. Canceling the click
-    // restores it; a successful activation sends input followed by change.
+    // restores it; a successful activation clears indeterminate and sends
+    // input followed by change, matching HTML's checkbox activation steps.
     const checkbox = if (event.kind == .click and event.button == .left and target.isCheckbox()) target else null;
     const previous = if (checkbox) |input| input.isChecked() else false;
+    const previous_indeterminate = if (checkbox) |input| input.isIndeterminate() else false;
     if (checkbox) |input| {
         if (input.isDisabled()) return;
+        input.setIndeterminate(false);
         input.setChecked(!previous);
     }
     dispatchMousePath(document, target, event, lifetime);
     if (!lifetime.isCurrent()) return;
     if (checkbox) |input| {
         if (input.isCheckbox()) {
-            if (event.default_prevented) input.setChecked(previous) else if (input.isChecked() != previous) dispatchInputChange(input);
+            if (event.default_prevented) {
+                input.setChecked(previous);
+                input.setIndeterminate(previous_indeterminate);
+            } else if (input.isChecked() != previous or input.isIndeterminate() != previous_indeterminate) {
+                dispatchInputChange(input);
+            }
         }
     } else if (!event.default_prevented) {
         if (event.kind == .click and event.button == .left) {

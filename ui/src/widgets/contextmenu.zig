@@ -873,6 +873,10 @@ pub const ContextMenu = struct {
                 return .none;
             },
             .up => {
+                // Ignore a release that had no matching press inside/outside
+                // this menu (such as the right-mouse-up from the click that
+                // opened the menu, or a press on a separator/disabled row).
+                if (self.pressed == .none) return .none;
                 const hit = if (use_gui)
                     self.hitItemGui(mouse_event.client_x, mouse_event.client_y)
                 else
