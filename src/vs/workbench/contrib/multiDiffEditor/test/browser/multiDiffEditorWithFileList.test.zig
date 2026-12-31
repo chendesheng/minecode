@@ -211,6 +211,50 @@ pub fn Tests(comptime View: type) type {
             try diffNames(pane.widget.getViewModel().?, &.{ "c.png", "d.png", "b.png", "a.png" });
         }
 
+        test "View: MultiDiffEditorWithFileList keeps a text preamble above sorted files and folders" {
+            const a = testing.allocator;
+            const TextResource = @import("../../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
+            const body = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+            const text = "subject\n\n" ++ body ++ body ++ body ++ body ++ "trailer";
+            const left = try TextResource.init(a, testing.io, "Message", "Original", text, file("/Message"));
+            defer left.destroy();
+            const right = try TextResource.init(a, testing.io, "Message", "Modified", text, .{ .scheme = "git", .path = .{ .raw = "/Message" } });
+            defer right.destroy();
+            const input = try input_mod.MultiDiffEditorInput.create(a, "multi-diff-editor:preamble", "Commit", true);
+            defer input.destroy();
+            try input.setResolvedItems(&.{
+                .{
+                    .is_preamble = true,
+                    .original = .{ .uri = left.document.model.uri(), .input = .{ .resource = left } },
+                    .modified = .{ .uri = right.document.model.uri(), .input = .{ .resource = right } },
+                },
+                .{ .modified = .{ .uri = file("/src/a.png") } },
+                .{ .modified = .{ .uri = file("/b.png") } },
+            });
+            try input.setResourceOrder(.list);
+            var f: Fixture = .{};
+            try f.init(&.{ input.entries[0].item, input.entries[1].item, input.entries[2].item }, true, .list, 120, 50, null, null);
+            defer f.deinit();
+            try fileNames(f.list(), &.{ "Message", "b.png", "a.png" });
+            const message = f.vm.items()[0];
+            try testing.expect(!message.collapsed());
+            try testing.expect(!message.options.hide_unchanged_regions);
+            try testing.expect(!message.options.render_side_by_side);
+            const grid = try f.draw();
+            const trailer = try grid.rowText(a, 35);
+            defer a.free(trailer);
+            try testing.expectEqual(@as(usize, 1), std.mem.count(u8, trailer, "trailer"));
+            const status_column = f.composite.listX() + (f.composite.current_list_width -| 2);
+            try testing.expect(grid.cluster[grid.index(status_column, 0)] != 'M');
+            try input.setResourceOrder(.tree);
+            try testing.expectEqualStrings("Commit (2 files)", input.base.getName());
+            try testing.expectEqual(message.documentDiffItem, input.entries[0].item);
+            try f.composite.setPreferences(true, .tree, .right);
+            try fileNames(f.list(), &.{ "Message", "a.png", "b.png" });
+            try rowName(f.list(), 0, "Message");
+            try rowName(f.list(), 1, "src");
+        }
+
         test "View: MultiDiffEditorWithFileList follows the visible item and opens single/double clicked files" {
             const added = try binaryItem(null, file("/repo/added.png"));
             defer added.release();

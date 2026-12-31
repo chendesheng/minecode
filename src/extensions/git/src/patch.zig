@@ -320,8 +320,12 @@ fn materializeComparison(
 }
 
 pub const Patch = struct {
+    pub const Commit = struct {
+        label: []const u8,
+        preamble: []const u8,
+    };
     files: []const Comparison,
-    commit_label: ?[]const u8,
+    commit: ?Commit,
 };
 
 fn commitId(line: []const u8) ?[]const u8 {
@@ -375,16 +379,17 @@ fn pureRename(section: []const u8) bool {
 pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
     var parsed_files: std.ArrayList(ParsedFile) = .empty;
     var rest = patch;
-    var label: ?[]const u8 = null;
+    var commit: ?Patch.Commit = null;
     if (std.mem.startsWith(u8, rest, "commit ")) {
         const end = std.mem.indexOf(u8, rest, "\ndiff --git ") orelse return error.InvalidPatch;
-        label = try commitLabel(a, rest[0..end]);
+        const preamble = rest[0..end];
+        commit = .{ .label = try commitLabel(a, preamble), .preamble = preamble };
         rest = rest[end + 1 ..];
     }
     while (rest.len > 0) {
         const end = if (std.mem.indexOf(u8, rest, "\ndiff --git ")) |i| i + 1 else rest.len;
         const section = rest[0..end];
-        if (label == null or !pureRename(section)) try parsed_files.append(a, try parseFileHeaderAndHunks(a, section));
+        if (commit == null or !pureRename(section)) try parsed_files.append(a, try parseFileHeaderAndHunks(a, section));
         rest = rest[end..];
     }
 
@@ -406,7 +411,7 @@ pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
     for (parsed_files.items) |parsed| {
         files.appendAssumeCapacity(try materializeComparison(a, parsed, &blobs));
     }
-    return .{ .files = files.items, .commit_label = label };
+    return .{ .files = files.items, .commit = commit };
 }
 
 test "git patch: applies zero-context hunks to the original object without guessing the working file" {
@@ -449,7 +454,7 @@ test "git patch: parses Git labels, context, additions, deletions and missing fi
         \\
     ;
     const result = try parse(arena.allocator(), null, patch);
-    try std.testing.expect(result.commit_label == null);
+    try std.testing.expect(result.commit == null);
     const files = result.files;
     try std.testing.expectEqual(3, files.len);
     try std.testing.expectEqualStrings("東.txt", files[0].modified_path);
@@ -475,12 +480,15 @@ test "git patch: recognizes a single git show with a decorated header and pure r
         \\
         \\    diff --git a/example b/example
         \\
+        \\    Reviewed-by: 東
+        \\
         \\
     ;
     const file = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
     const moved = "diff --git a/y b/z\nsimilarity index 100%\nrename from y\nrename to z\n";
     const result = try parse(a, null, header ++ moved ++ file ++ moved);
-    try std.testing.expectEqualStrings("aeeaa57 - extract packages", result.commit_label.?);
+    try std.testing.expectEqualStrings("aeeaa57 - extract packages", result.commit.?.label);
+    try std.testing.expectEqualStrings(header[0 .. header.len - 1], result.commit.?.preamble);
     const files = result.files;
     try std.testing.expectEqual(1, files.len);
     try std.testing.expectEqualStrings("x", files[0].modified_path);

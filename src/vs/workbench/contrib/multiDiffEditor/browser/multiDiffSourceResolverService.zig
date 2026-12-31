@@ -12,6 +12,7 @@ const instantiation = @import("../../../../platform/instantiation/common/instant
 pub const multi_diff_source_resolver_service_id = instantiation.ServiceIdentifier(IMultiDiffSourceResolverService, "multiDiffSourceResolverService");
 
 pub const MultiDiffEditorItem = struct {
+    is_preamble: bool = false,
     originalUri: ?std.Uri = null,
     modifiedUri: ?std.Uri = null,
     goToFileUri: ?std.Uri = null,
@@ -155,6 +156,7 @@ pub const StaticResolvedMultiDiffSource = struct {
         for (copy, items) |*dst, src| {
             try src.validate();
             dst.* = .{
+                .is_preamble = src.is_preamble,
                 .originalUri = try cloneUri(arena, src.originalUri),
                 .modifiedUri = try cloneUri(arena, src.modifiedUri),
                 .goToFileUri = try cloneUri(arena, src.goToFileUri),

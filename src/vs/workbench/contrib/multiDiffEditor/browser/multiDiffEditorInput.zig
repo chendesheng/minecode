@@ -27,6 +27,7 @@ pub const ResolvedSide = struct {
     input: ?SideInput = null,
 };
 pub const ResolvedItem = struct {
+    is_preamble: bool = false,
     original: ?ResolvedSide = null,
     modified: ?ResolvedSide = null,
     go_to_file_uri: ?std.Uri = null,
@@ -238,7 +239,7 @@ pub const MultiDiffEditorInput = struct {
             errdefer releaseResolvedSide(modified);
             const uri = value.resource.modifiedUri orelse value.resource.originalUri orelse continue;
             const options = try adapter.compute_options(adapter.context, uri, original, modified);
-            try items.append(a, .{ .original = original, .modified = modified, .go_to_file_uri = value.resource.goToFileUri orelse uri, .go_to_file_title = value.resource.goToFileEditorTitle, .options = options, .context_keys = value.resource.contextKeys });
+            try items.append(a, .{ .is_preamble = value.resource.is_preamble, .original = original, .modified = modified, .go_to_file_uri = value.resource.goToFileUri orelse uri, .go_to_file_title = value.resource.goToFileEditorTitle, .options = options, .context_keys = value.resource.contextKeys });
         }
         try self.setResolvedItems(items.items);
     }
@@ -315,7 +316,8 @@ pub const MultiDiffEditorInput = struct {
     fn updateSourceName(self: *MultiDiffEditorInput) !void {
         const source = self.resolved_source orelse return;
         if (!source.isReady()) return;
-        const count = source.resources(source.context).len;
+        const declared = source.resources(source.context);
+        const count = declared.len - preambleLength(declared);
         const label = if (source.label) |get| try self.allocator.dupe(u8, get(source.context)) else null;
         errdefer if (label) |name| self.allocator.free(name);
         const name = try self.formatName(label orelse self.label, count);
@@ -502,6 +504,7 @@ pub const MultiDiffEditorInput = struct {
         options.read_only = if (b) |input| input.interface().isReadonly() else true;
         const item = if (existing) |previous| previous.retain() else try model.IDocumentDiffItem.create(self.allocator, diffSource(value.original), diffSource(value.modified), options);
         errdefer item.release();
+        item.is_preamble = value.is_preamble;
         const go_to = if (value.go_to_file_uri) |uri| try std_uri.encodedResource(self.allocator, uri) else null;
         errdefer if (go_to) |key| self.allocator.free(key);
         const title = if (value.go_to_file_title) |name| try self.allocator.dupe(u8, name) else null;
@@ -536,6 +539,9 @@ pub const MultiDiffEditorInput = struct {
     fn getResolvedItemUri(item: ResolvedItem) std.Uri {
         return (item.modified orelse item.original.?).uri;
     }
+    fn preambleLength(items: anytype) usize {
+        return @intFromBool(items.len != 0 and items[0].is_preamble);
+    }
 
     /// The composite owns the order of resources, not the viewport.
     /// Reordering retains the already-resolved text models and diff state.
@@ -547,6 +553,7 @@ pub const MultiDiffEditorInput = struct {
         defer self.allocator.free(values);
         for (self.entries, values) |entry, *value| {
             value.* = .{
+                .is_preamble = entry.item.is_preamble,
                 .original = if (entry.item.original) |source| .{ .uri = source.uri, .input = entry.original } else null,
                 .modified = if (entry.item.modified) |source| .{ .uri = source.uri, .input = entry.modified } else null,
                 .go_to_file_uri = if (entry.go_to_file_uri) |uri| try std.Uri.parse(uri) else null,
@@ -573,7 +580,8 @@ pub const MultiDiffEditorInput = struct {
 
     fn publishResolvedItems(self: *MultiDiffEditorInput, unsorted_values: []const ResolvedItem) !void {
         for (unsorted_values) |value| if (value.original == null and value.modified == null) return error.MissingDiffResources;
-        const sorted = if (self.resource_order) |mode| try workbench_multi.sortMultiDiffEditorFileListItems(ResolvedItem, self.allocator, unsorted_values, getResolvedItemUri, mode) else null;
+        const preamble_len = preambleLength(unsorted_values);
+        const sorted = if (self.resource_order) |mode| try workbench_multi.sortMultiDiffEditorFileListItems(ResolvedItem, self.allocator, unsorted_values, preamble_len, getResolvedItemUri, mode) else null;
         defer if (sorted) |values| self.allocator.free(values);
         const values = sorted orelse unsorted_values;
         const entries = try self.allocator.alloc(Entry, values.len);
@@ -601,7 +609,7 @@ pub const MultiDiffEditorInput = struct {
             const modified = diffSource(value.modified);
             if (cache.getPtr(try itemKey(a, original, modified))) |bucket| {
                 for (bucket.items, 0..) |previous, index| {
-                    if (sameDocument(previous.original, original) and sameDocument(previous.modified, modified)) {
+                    if (previous.is_preamble == value.is_preamble and sameDocument(previous.original, original) and sameDocument(previous.modified, modified)) {
                         existing = previous;
                         _ = bucket.orderedRemove(index);
                         break;
@@ -612,7 +620,7 @@ pub const MultiDiffEditorInput = struct {
             count += 1;
             document.* = entry.item;
         }
-        const name = try self.formatName(self.resolved_label orelse self.label, self.resolved_resource_count orelse entries.len);
+        const name = try self.formatName(self.resolved_label orelse self.label, self.resolved_resource_count orelse (entries.len - preamble_len));
         const previous = self.entries;
         const name_changed = !std.mem.eql(u8, name, self.currentName());
         self.entries = entries;
@@ -702,6 +710,7 @@ pub const MultiDiffEditorInput = struct {
     pub fn getResourceItems(self: *MultiDiffEditorInput, allocator: Allocator) ![]source_mod.MultiDiffEditorItem {
         const result = try allocator.alloc(source_mod.MultiDiffEditorItem, self.entries.len);
         for (self.entries, result) |entry, *value| value.* = .{
+            .is_preamble = entry.item.is_preamble,
             .originalUri = if (entry.item.original) |source| source.uri else null,
             .modifiedUri = if (entry.item.modified) |source| source.uri else null,
         };

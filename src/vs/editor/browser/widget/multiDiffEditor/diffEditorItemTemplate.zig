@@ -71,10 +71,16 @@ pub const Configuration = struct {
         options.variant = if (self.variant.diffEditorVariant != null) .compact else .normal;
         options.hide_original_line_numbers = self.hide_original_line_numbers orelse item.documentDiffItem.hideOriginalLineNumbers orelse self.variant.hideOriginalLineNumbers;
         options.render_overview_ruler = false;
-        options.hide_unchanged_regions = true;
         if (self.render_side_by_side) |value| options.render_side_by_side = value;
         if (self.use_inline_when_limited) |value| options.use_inline_view_when_space_is_limited = value;
         if (self.word_wrap) |value| options.diff_word_wrap = value;
+        // A Minecode text preamble stays full-width in every diff layout.
+        if (item.documentDiffItem.is_preamble) {
+            options.render_side_by_side = false;
+            options.hide_original_line_numbers = true;
+            // Equal snapshots leave the indicator gutter blank, separating
+            // the line numbers from the text without any change markers.
+        }
         return options;
     }
 };

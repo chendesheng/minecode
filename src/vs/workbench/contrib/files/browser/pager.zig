@@ -401,7 +401,7 @@ pub const Page = struct {
             }
             if (pf.parsed) |parsed| {
                 if (parsed.files.len > 0) {
-                    if (parsed.commit_label == null) {
+                    if (parsed.commit == null) {
                         var page: Page = .{
                             .allocator = a,
                             .io = io,
@@ -504,7 +504,7 @@ pub const Page = struct {
         } else {
             try self.editors.openMultiDiffResources(.{
                 .multiDiffSource = try std.Uri.parse(multi_source),
-                .label = parsed.commit_label orelse "Git Diff",
+                .label = "Git Diff",
                 .resources = resources,
                 .isTransient = true,
             });
@@ -649,29 +649,41 @@ pub const Page = struct {
     // The single-diff service computes its comparison asynchronously.
     fn openComparison(self: *Page, parsed: patch.Patch, attach_listener: bool) !void {
         const files = parsed.files;
-        self.keep_stream = parsed.commit_label != null;
-        const resources = try self.scratch.allocator().alloc(@import("../../../common/editor.zig").IMultiDiffEditorResource, files.len);
-        try self.refs.ensureUnusedCapacity(self.allocator, files.len * 2);
-        for (files, resources) |file, *resource| {
+        self.keep_stream = parsed.commit != null;
+        const offset = @intFromBool(parsed.commit != null);
+        const resources = try self.scratch.allocator().alloc(@import("../../../common/editor.zig").IMultiDiffEditorResource, files.len + offset);
+        try self.refs.ensureUnusedCapacity(self.allocator, resources.len * 2);
+        if (parsed.commit) |commit| {
+            // Keep raw hunk bytes for reconstruction, but apply the same
+            // terminal control filtering as the retained stdin editor here.
+            var text: Text = .{};
+            const preamble = try text.decode(self.scratch.allocator(), commit.preamble);
+            resources[0] = .{
+                .original = try self.snapshot("Commit Message", preamble),
+                .modified = try self.snapshot("Commit Message", preamble),
+                .is_preamble = true,
+            };
+        }
+        for (files, resources[offset..]) |file, *resource| {
             resource.* = .{
                 .original = try self.snapshot(file.original_path, file.original),
                 .modified = try self.snapshot(file.modified_path, file.modified),
             };
         }
         const multi_source = "multi-diff-editor:git-pager";
-        self.target = if (files.len == 1)
+        self.target = if (resources.len == 1)
             try @import("../../../../base/common/stdUri.zig").resourceKey(self.allocator, resources[0].modified.?)
         else
             try self.allocator.dupe(u8, multi_source);
         if (attach_listener) {
             self.activation = try self.editors.on_did_active_editor_change.listenDisposable(self, onActive);
         }
-        if (files.len == 1) {
+        if (resources.len == 1) {
             try self.editors.openDiff(.{ .resource = resources[0].original.? }, .{ .resource = resources[0].modified.? });
         } else {
             try self.editors.openMultiDiffResources(.{
                 .multiDiffSource = try std.Uri.parse(multi_source),
-                .label = parsed.commit_label orelse "Git Diff",
+                .label = if (parsed.commit) |commit| commit.label else "Git Diff",
                 .resources = resources,
                 .isTransient = true,
             });

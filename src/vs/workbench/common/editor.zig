@@ -29,6 +29,8 @@ pub const IResourceMergeEditorInput = struct {
 /// Port of IResourceMultiDiffEditorInput. The source is optional for
 /// caller-supplied resource pairs; the concrete input owns a generated URI.
 pub const IMultiDiffEditorResource = struct {
+    /// Minecode extension for read-only text preceding the changed files.
+    is_preamble: bool = false,
     original: ?std.Uri = null,
     modified: ?std.Uri = null,
     goToFileResource: ?std.Uri = null,

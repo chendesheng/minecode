@@ -72,15 +72,22 @@ expect app.stopped
 expect app.children.stopped
 
 # A pure rename must not send the whole commit back to the text pager.
-sh("git mv original.txt renamed.txt && git commit -qam PagerCommit")
+sh("git mv original.txt renamed.txt && git commit -qam PagerCommit -m 'Body of the commit' -m 'Reviewed-by: Pager Tester'")
 # The comparison must use the committed snapshot even after another edit.
 file("alpha.txt").write("uncommitted\n")
-app.launch(gitPager="show", cols=160)
+app.launch(gitPager="show", cols=160, rows=42)
 # The retained stream and the comparison share the tab strip.
 expect {
     screen(.editor.tabs) contains "stdin"
     screen(.editor.tabs) contains "PagerCommit (2 files)"
-    screen(.editor, onRow="▾") contains "alpha.txt"
+    screen(.editor, onRow="▾") contains "Commit Message"
+    screen(.editor) contains "commit "
+    screen(.editor) contains "Author: E2E Fixture"
+    screen(.editor) contains "Date:"
+    screen(.editor) contains "PagerCommit"
+    screen(.editor) contains "Body of the commit"
+    screen(.editor) contains "Reviewed-by: Pager Tester"
+    screen(.editor, onRow="alpha.txt") contains "▾"
     screen(.editor, onRow="beta.txt") contains "▾"
     screen(.editor, onRow="+alphaNew") contains "-alphaOld"
     screen(.editor, onRow="-alphaOld").col("+alphaNew") > screen(.editor, onRow="-alphaOld").col("-alphaOld")
@@ -90,6 +97,14 @@ expect {
     screen() not contains "diff --git"
 }
 expect process("--pager").running
+screen().click("Commit Message")
+expect {
+    screen(.editor, onRow="Commit Message") contains "▸"
+    screen(.editor) not contains "Body of the commit"
+    screen(.editor, onRow="alphaOld") contains "alphaNew"
+}
+screen().click("Commit Message")
+expect screen(.editor) contains "Body of the commit"
 # Helix must follow focus across both sides of the same comparison.
 screen().click("betaOld")
 expect screen(text="betaOld").cursor.shape == "block"
@@ -119,6 +134,21 @@ expect {
     screen() contains "PagerCommit"
     screen() contains "rename from original.txt"
     screen() contains "rename to renamed.txt"
+}
+app.press("Alt+Q")
+expect app.stopped
+expect app.children.stopped
+
+# Even one changed file gets an expanded message followed by its comparison.
+sh("git commit -qam SingleCommit -m 'A single file changed'")
+app.launch(gitPager="show", cols=160)
+expect {
+    screen(.editor.tabs) contains "SingleCommit (1 file)"
+    screen(.editor, onRow="▾") contains "Commit Message"
+    screen(.editor) contains "A single file changed"
+    screen(.editor, onRow="alpha.txt") contains "▾"
+    screen(.editor, onRow="-anchor") contains "+uncommitted"
+    screen(.editor) contains "-alphaNew"
 }
 app.press("Alt+Q")
 expect app.stopped

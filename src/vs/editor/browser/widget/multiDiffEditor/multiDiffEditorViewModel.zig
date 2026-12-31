@@ -50,9 +50,10 @@ pub const DocumentDiffItemViewModel = struct {
         selections: ?[]Selection = null,
     };
 
-    fn effectiveOptions(options: Options) Options {
-        var result = options.normalize();
-        result.hide_unchanged_regions = true;
+    fn effectiveOptions(document: *model.IDocumentDiffItem) Options {
+        var result = document.options.normalize();
+        result.hide_unchanged_regions = !document.is_preamble;
+        if (document.is_preamble) result.render_side_by_side = false;
         return result;
     }
     fn computationOptions(options: Options) diff.Options {
@@ -88,7 +89,7 @@ pub const DocumentDiffItemViewModel = struct {
         errdefer original.release();
         const modified = try getDocument(owner, document.modified, key, "modified");
         errdefer modified.release();
-        const options = effectiveOptions(document.options);
+        const options = effectiveOptions(document);
         const options_changed = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.optionsChanged", null);
         errdefer options_changed.destroy();
         const change = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.changed", null);
@@ -256,7 +257,7 @@ pub const DocumentDiffItemViewModel = struct {
         return true;
     }
     fn onOptionsChanged(_: void, self: *DocumentDiffItemViewModel) !void {
-        const options = effectiveOptions(self.documentDiffItem.options);
+        const options = effectiveOptions(self.documentDiffItem);
         if (std.meta.eql(self.options, options)) {
             self.on_did_change_options.trigger(null, null);
             return;

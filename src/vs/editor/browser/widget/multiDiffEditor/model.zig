@@ -80,6 +80,8 @@ pub const DiffItemSource = struct {
 };
 
 pub const IDocumentDiffItem = struct {
+    /// Minecode preambles display equal snapshots once, before all diffs.
+    is_preamble: bool = false,
     allocator: Allocator,
     refs: usize = 1,
     arena: std.heap.ArenaAllocator,

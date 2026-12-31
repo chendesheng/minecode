@@ -150,12 +150,16 @@ pub const Preferences = struct {
 
 /// Stable order of the changed files, including multiple resources at the
 /// same path and a file that is also a parent of another resource.
-pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, items: []const T, getUri: *const fn (T) std.Uri, view_mode: MultiDiffEditorFileListViewMode) ![]T {
+pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, resources: []const T, preamble_len: usize, getUri: *const fn (T) std.Uri, view_mode: MultiDiffEditorFileListViewMode) ![]T {
     var scratch = std.heap.ArenaAllocator.init(allocator);
     defer scratch.deinit();
     const a = scratch.allocator();
-    const result = try allocator.alloc(T, items.len);
-    errdefer allocator.free(result);
+    const sorted = try allocator.alloc(T, resources.len);
+    errdefer allocator.free(sorted);
+    // A leading text preamble belongs outside the file hierarchy.
+    @memcpy(sorted[0..preamble_len], resources[0..preamble_len]);
+    const items = resources[preamble_len..];
+    const result = sorted[preamble_len..];
     if (view_mode == .list) {
         const Entry = struct { item: T, path: []const u8, index: usize };
         const entries = try a.alloc(Entry, items.len);
@@ -205,5 +209,5 @@ pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, 
         Collector.collect(tree.root, result, &offset);
         std.debug.assert(offset == result.len);
     }
-    return result;
+    return sorted;
 }

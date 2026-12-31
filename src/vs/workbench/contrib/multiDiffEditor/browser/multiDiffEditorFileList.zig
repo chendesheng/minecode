@@ -415,7 +415,8 @@ pub const MultiDiffEditorFileList = struct {
         var collapsed: std.StringHashMap(bool) = .init(a);
         for (self.folders) |folder| try collapsed.put(folder.path, self.tree.isCollapsed(&folder.element));
         const items = if (self.model_value) |vm| vm.items() else &.{};
-        const sorted = try common.sortMultiDiffEditorFileListItems(*model.DocumentDiffItemViewModel, a, items, getItemUri, self.mode);
+        const preamble_len: usize = @intFromBool(items.len != 0 and items[0].documentDiffItem.is_preamble);
+        const sorted = try common.sortMultiDiffEditorFileListItems(*model.DocumentDiffItemViewModel, a, items, preamble_len, getItemUri, self.mode);
         const files = try a.alloc(*FileRow, sorted.len);
         const paths = try a.alloc([]const u8, sorted.len);
         for (sorted, files, paths) |item, *file, *path| {
@@ -425,13 +426,14 @@ pub const MultiDiffEditorFileList = struct {
         }
         var folders: std.ArrayList(*FolderRow) = .empty;
         var elements: std.ArrayList(Tree.Element) = .empty;
-        if (self.mode == .list or files.len == 0) {
+        if (self.mode == .list or files.len == preamble_len) {
             for (files) |file| try elements.append(a, .{ .element = &file.element, .incompressible = true });
         } else {
-            const root = try self.workspaceRoot(a, getCommonFolderPath(paths));
+            for (files[0..preamble_len]) |file| try elements.append(a, .{ .element = &file.element, .incompressible = true });
+            const root = try self.workspaceRoot(a, getCommonFolderPath(paths[preamble_len..]));
             var path_tree = try PathTree.init(a, {}, root);
             defer path_tree.deinit();
-            for (files) |file| {
+            for (files[preamble_len..]) |file| {
                 if (path_tree.getNode(file.path)) |node| {
                     if (node.element) |*bucket| {
                         try bucket.append(a, file);
@@ -653,7 +655,7 @@ pub const MultiDiffEditorFileList = struct {
                     .deleted => self.color(css.deleted_foreground, .{ .r = 241, .g = 76, .b = 76 }),
                     .modified, .renamed => self.color(css.modified_foreground, .{ .r = 226, .g = 192, .b = 141 }),
                 };
-                try setFlexGlyph(template.status, file.status.letter(), 1, css.status_gap, status_color, true);
+                if (!file.item.documentDiffItem.is_preamble) try setFlexGlyph(template.status, file.status.letter(), 1, css.status_gap, status_color, true);
             },
             .folder => |folder| {
                 if (self.file_icons.forFolder(folder.name, !node.collapsed)) |icon| {
@@ -749,7 +751,7 @@ pub const MultiDiffEditorFileList = struct {
         _ = self;
         return switch (element.*) {
             .folder => |folder| allocator.dupe(u8, std.mem.trimStart(u8, folder.path, "/")),
-            .file => |file| std.fmt.allocPrint(allocator, "{s}, {s}, {s}", .{ file.name, file.status.label(), file.description }),
+            .file => |file| if (file.item.documentDiffItem.is_preamble) allocator.dupe(u8, file.name) else std.fmt.allocPrint(allocator, "{s}, {s}, {s}", .{ file.name, file.status.label(), file.description }),
         };
     }
     fn color(self: *Self, name: []const u8, fallback: ui.Color) ui.Color {

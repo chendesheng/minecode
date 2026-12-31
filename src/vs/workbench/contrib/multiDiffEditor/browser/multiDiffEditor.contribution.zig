@@ -292,6 +292,7 @@ pub const MultiDiffEditorOpening = struct {
             const items = try self.opening.allocator.alloc(multi_source.MultiDiffEditorItem, resources.len);
             defer self.opening.allocator.free(items);
             for (resources, items) |resource, *item| item.* = .{
+                .is_preamble = resource.is_preamble,
                 .originalUri = resource.original,
                 .modifiedUri = resource.modified,
                 .goToFileUri = resource.goToFileResource,
