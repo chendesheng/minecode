@@ -818,17 +818,35 @@ pub const CustomTreeView = struct {
             try hideFlexSpan(template.guides);
         }
 
-        try template.twistie.setStyle(.{
-            .width = .{ .cells = 2 },
-            .flex_shrink = 0,
-            .white_space = .pre,
-            .overflow = .hidden,
-            .color = tree_row_foreground,
-        });
-        try template.twistie.setTextContent(if (leaf.has_children)
-            icon_presentation.disclosureGlyph(self.icons, !row_data.collapsed)
-        else
-            " ");
+        if (doc.viewport.mode == .gui) {
+            try template.twistie.setStyle(.{
+                .width = .{ .cells = 2 },
+                .height = .{ .percent = 100 },
+                .flex_shrink = 0,
+                .display = .inline_flex,
+                .align_items = .center,
+                .justify_content = .center,
+                .color = tree_row_foreground,
+            });
+            if (leaf.has_children) {
+                const svg_glyph = if (!row_data.collapsed) "\u{eab4}" else "\u{eab6}";
+                _ = try ui.Icon.setContent(template.twistie, svg_glyph, tree_row_foreground, 13);
+            } else {
+                template.twistie.clearChildren();
+            }
+        } else {
+            try template.twistie.setStyle(.{
+                .width = .{ .cells = 2 },
+                .flex_shrink = 0,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = tree_row_foreground,
+            });
+            try template.twistie.setTextContent(if (leaf.has_children)
+                icon_presentation.disclosureGlyph(self.icons, !row_data.collapsed)
+            else
+                " ");
+        }
 
         if (item.data.checked) |checked| {
             try template.checkbox.setStyle(.{

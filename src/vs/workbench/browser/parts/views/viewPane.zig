@@ -171,7 +171,20 @@ pub const Header = struct {
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
             const twistie_icon = icon_presentation.disclosureIcon(!self.collapsed);
-            _ = try twistie.appendText(if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback);
+            const twistie_glyph = if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback;
+            const twistie_svg = icon_presentation.codiconText(twistie_icon) orelse twistie_glyph;
+            if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, twistie_svg)) {
+                try twistie.setStyle(.{
+                    .display = .inline_flex,
+                    .align_items = .center,
+                    .justify_content = .center,
+                    .padding = .{ .left = 1 },
+                    .flex_shrink = 0,
+                });
+                _ = try ui.Icon.appendSvg(twistie, twistie_svg, colors.foreground, 14);
+            } else {
+                _ = try twistie.appendText(twistie_glyph);
+            }
             _ = try root.appendChild(twistie);
             try self.nodes.append(self.allocator, .{ .id = "", .node = twistie, .toggle = true });
 
@@ -247,7 +260,19 @@ pub fn titleActionButton(doc: *ui.Document, tag: ui.dom.Tag, action: views.Title
     });
     const icon_node = try doc.createElement(.span);
     try icon_node.addClass(css.Class.action_icon);
-    _ = try icon_node.appendText(glyph);
+    const svg_glyph = if (action.icon) |icon| icon_presentation.codiconText(icon) orelse glyph else glyph;
+    const icon_fg = if (palette) |colors| colors.colorOr("icon.foreground", colors.text()) else ui.Color{ .r = 204, .g = 204, .b = 204 };
+    if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, svg_glyph)) {
+        try icon_node.setStyle(.{
+            .display = .inline_flex,
+            .align_items = .center,
+            .justify_content = .center,
+            .flex_shrink = 0,
+        });
+        _ = try ui.Icon.appendSvg(icon_node, svg_glyph, icon_fg, 14);
+    } else {
+        _ = try icon_node.appendText(glyph);
+    }
     _ = try button.appendChild(icon_node);
     if (named) {
         const name = try doc.createElement(.span);

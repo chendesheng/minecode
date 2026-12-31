@@ -1043,11 +1043,18 @@ pub fn renderCompositeBar(
             .background = if (active) colors.bar_active_background else null,
             .color = if (active) colors.bar_foreground else colors.bar_inactive_foreground,
         });
+        const icon_color = if (active) colors.bar_foreground else colors.bar_inactive_foreground;
         const glyph = if (descriptor.icon) |icon|
             (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
         else
             "?";
-        _ = try button.appendText(glyph);
+        const svg_glyph = if (descriptor.icon) |icon|
+            @import("../../../../platform/theme/common/iconPresentation.zig").codiconText(icon) orelse glyph
+        else
+            glyph;
+        if (!try ui.Icon.appendSvg(button, svg_glyph, icon_color, 16)) {
+            _ = try button.appendText(glyph);
+        }
         const text = item.badge();
         if (text.len != 0) {
             const badge_node = try doc.createElement(.span);

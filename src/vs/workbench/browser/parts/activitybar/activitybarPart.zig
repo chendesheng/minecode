@@ -662,17 +662,25 @@ fn buildActivityRows(
             (if (palette) |colors_palette| colors_palette.icon(icon) else icon.fallback)
         else
             "?";
-        try appendGlyph(
-            doc,
-            action,
-            (width -| doc.measureText(glyph)) / 2,
-            0,
-            glyph,
-            foreground,
-            background,
-            false,
-            if (is_active) null else colors.active_foreground,
-        );
+        const svg_glyph = if (activity.icon) |icon|
+            terminal_icon.codiconText(icon) orelse glyph
+        else
+            glyph;
+        if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, svg_glyph)) {
+            try appendSvgCentered(doc, action, svg_glyph, foreground, 16);
+        } else {
+            try appendGlyph(
+                doc,
+                action,
+                (width -| doc.measureText(glyph)) / 2,
+                0,
+                glyph,
+                foreground,
+                background,
+                false,
+                if (is_active) null else colors.active_foreground,
+            );
+        }
         if (activity.activity_action) |activity_action| {
             const description = activity_action.description.items;
             if (description.len > 0 and width > 0) {
@@ -697,33 +705,64 @@ fn buildActivityRows(
         const row = height - 1;
         const overflow_icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…");
         const overflow_text = if (palette) |colors_palette| colors_palette.icon(overflow_icon) else overflow_icon.fallback;
-        try appendGlyph(
-            doc,
-            try appendAction(part, root, row, width, "More", false, null),
-            (width -| doc.measureText(overflow_text)) / 2,
-            0,
-            overflow_text,
-            colors.foreground,
-            colors.background,
-            false,
-            null,
-        );
+        const action = try appendAction(part, root, row, width, "More", false, null);
+        const svg_text = terminal_icon.codiconText(overflow_icon) orelse overflow_text;
+        if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, svg_text)) {
+            try appendSvgCentered(doc, action, svg_text, colors.foreground, 16);
+        } else {
+            try appendGlyph(
+                doc,
+                action,
+                (width -| doc.measureText(overflow_text)) / 2,
+                0,
+                overflow_text,
+                colors.foreground,
+                colors.background,
+                false,
+                null,
+            );
+        }
     }
     if (gearRow(part, rect)) |gear_row| {
         const gear_icon = terminal_icon.codicon(codicons.Codicon.gear, "⚙");
         const gear_text = if (palette) |colors_palette| colors_palette.icon(gear_icon) else gear_icon.fallback;
-        try appendGlyph(
-            doc,
-            try appendAction(part, root, gear_row - rect.y.snap(), width, "Manage", true, null),
-            (width -| doc.measureText(gear_text)) / 2,
-            0,
-            gear_text,
-            colors.foreground,
-            colors.background,
-            false,
-            colors.active_foreground,
-        );
+        const action = try appendAction(part, root, gear_row - rect.y.snap(), width, "Manage", true, null);
+        const svg_text = terminal_icon.codiconText(gear_icon) orelse gear_text;
+        if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, svg_text)) {
+            try appendSvgCentered(doc, action, svg_text, colors.foreground, 16);
+        } else {
+            try appendGlyph(
+                doc,
+                action,
+                (width -| doc.measureText(gear_text)) / 2,
+                0,
+                gear_text,
+                colors.foreground,
+                colors.background,
+                false,
+                colors.active_foreground,
+            );
+        }
     }
+}
+
+fn appendSvgCentered(doc: *ui.Document, parent: *ui.Node, glyph: []const u8, color: ui.Color, icon_px: f32) !void {
+    const holder = try doc.createElement(.span);
+    try holder.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .pointer_events = .none,
+    });
+    if (!try ui.Icon.appendSvg(holder, glyph, color, icon_px)) {
+        _ = try holder.appendText(glyph);
+    }
+    _ = try parent.appendChild(holder);
 }
 
 fn appendGlyph(

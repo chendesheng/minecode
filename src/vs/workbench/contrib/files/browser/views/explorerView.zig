@@ -2363,9 +2363,43 @@ pub const Sidebar = struct {
             icons.forFolder(name, !collapsed)
         else
             icons.forFile(name, null);
+        const doc = template.icon_box.ownerDocument();
         if (resolved_icon) |icon| {
             var icon_buf: [4]u8 = undefined;
             const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
+            if (doc.viewport.mode == .gui and icon_len > 0) {
+                const svg_text = if (stat.is_directory and !collapsed)
+                    "\u{eaf7}" // codicon folder-opened
+                else if (stat.is_directory)
+                    "\u{ea83}" // codicon folder
+                else
+                    icon_buf[0..icon_len];
+                if (try ui.Icon.setContent(template.icon_box, svg_text, icon.color, 14)) {
+                    try template.icon_box.setStyle(.{
+                        .width = .{ .px = 16 },
+                        .height = .{ .percent = 100 },
+                        .flex_shrink = 0,
+                        .display = .inline_flex,
+                        .align_items = .center,
+                        .justify_content = .center,
+                        .color = icon.color,
+                    });
+                    try template.gap_after_icon.setStyle(.{ .width = .{ .px = 4 }, .flex_shrink = 0, .display = .block });
+                    return true;
+                }
+                // Non-SVG language icon (e.g. Seti Nerd Font glyph): keep glyph centered.
+                try template.icon_box.setStyle(.{
+                    .width = .{ .px = 16 },
+                    .height = .{ .percent = 100 },
+                    .flex_shrink = 0,
+                    .display = .inline_flex,
+                    .align_items = .center,
+                    .justify_content = .center,
+                    .color = icon.color,
+                });
+                try template.gap_after_icon.setStyle(.{ .width = .{ .px = 4 }, .flex_shrink = 0, .display = .block });
+                return true;
+            }
             if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
             try template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
             try template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
@@ -2522,11 +2556,28 @@ pub const Sidebar = struct {
 
         // The twistie belongs to the row's final element; an editable stat may
         // be an earlier segment of a compressed chain.
-        const glyph = if (last_item.is_directory)
-            theme_colors_mod.treeTwistie(self.theme, !row_data.collapsed)
-        else
-            " ";
-        try template.twistie.setTextContent(glyph);
+        if (doc.viewport.mode == .gui) {
+            try template.twistie.setStyle(.{
+                .width = .{ .cells = 1 },
+                .height = .{ .percent = 100 },
+                .flex_shrink = 0,
+                .display = .inline_flex,
+                .align_items = .center,
+                .justify_content = .center,
+            });
+            if (last_item.is_directory) {
+                const svg_glyph = if (!row_data.collapsed) "\u{eab4}" else "\u{eab6}";
+                _ = try ui.Icon.setContent(template.twistie, svg_glyph, fg, 13);
+            } else {
+                template.twistie.clearChildren();
+            }
+        } else {
+            const glyph = if (last_item.is_directory)
+                theme_colors_mod.treeTwistie(self.theme, !row_data.collapsed)
+            else
+                " ";
+            try template.twistie.setTextContent(glyph);
+        }
 
         const label_style: ui.Style = .{
             .flex_shrink = 1,

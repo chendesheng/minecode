@@ -748,6 +748,33 @@ pub const TabDom = struct {
         _ = try self.root.appendChild(span);
     }
 
+    /// Renders a mapped Codicon/fallback glyph as a crisp 2x Retina SVG in GUI
+    /// mode (centered in `width_cells`), falling back to `label` in TUI mode.
+    fn iconCell(self: *TabDom, col: usize, width_cells: usize, text: []const u8, svg_hint: ?[]const u8, paint: ui.Style, icon_px: f32) !void {
+        if (self.height == 0 or col >= self.width or width_cells == 0) return;
+        if (self.doc.viewport.mode == .gui) {
+            const candidate = svg_hint orelse text;
+            if (ui.Icon.canRenderSvg(self.doc, candidate)) {
+                const holder = try self.doc.createElement(.span);
+                try holder.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(col - self.origin) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(@min(width_cells, self.width - col)) },
+                    .height = .{ .percent = 100 },
+                    .display = .flex,
+                    .align_items = .center,
+                    .justify_content = .center,
+                    .pointer_events = .none,
+                });
+                _ = try ui.Icon.appendSvg(holder, candidate, paint.color, icon_px);
+                _ = try self.root.appendChild(holder);
+                return;
+            }
+        }
+        _ = try self.label(col, text, width_cells, paint);
+    }
+
     /// One inline label line clipped at `max_cells`; returns the cells the
     /// text occupies, like the cell painter's `drawLabel`. The shared text
     /// ellipsis draws the trailing marker; a one-cell line clips its grapheme.
@@ -1046,18 +1073,22 @@ pub const TabDom = struct {
             if (cursor + iconSpace(tab) <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
                 if (tab.icon_text) |text| {
                     const cells = textWidth(text);
-                    _ = try tab_view.label(cursor, text, cells, .{
+                    try tab_view.iconCell(cursor, @max(cells, 1), text, null, .{
                         .color = tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 },
                         .background = paint.background,
-                    });
+                    }, 14);
                     cursor += cells;
                     try tab_view.glyph(cursor, ' ', paint);
                     cursor += 1;
                 } else if (tab.icon) |icon| {
-                    try tab_view.glyph(cursor, icon.glyph, .{
-                        .color = icon.color,
-                        .background = paint.background,
-                    });
+                    var icon_buf: [4]u8 = undefined;
+                    const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
+                    if (icon_len > 0) {
+                        try tab_view.iconCell(cursor, 1, icon_buf[0..icon_len], null, .{
+                            .color = icon.color,
+                            .background = paint.background,
+                        }, 14);
+                    }
                     cursor += 1;
                     try tab_view.glyph(cursor, ' ', paint);
                     cursor += 1;
@@ -1096,7 +1127,7 @@ pub const TabDom = struct {
                     var close = try tab_view.item(close_col, 1, "button");
                     try close.root.setAttribute("data-close", "");
                     try close.root.setAttribute("aria-label", "Close");
-                    _ = try close.label(close_col, close_text, 1, close_paint);
+                    try close.iconCell(close_col, 1, close_text, icon_presentation.codiconText(close_icon), close_paint, if (tab.dirty and !hovered) 10 else 13);
                     try hits.append(allocator, .{
                         .start = self.x + col,
                         .end = self.x + col + tab_width,
@@ -1143,12 +1174,13 @@ pub const TabDom = struct {
                 try control.fill(start, width, paint);
                 const action_icon = title_control.EditorTitleControl.glyphIcon(action);
                 const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
-                _ = try control.label(start + 1, action_text, 2, paint);
+                try control.iconCell(start + 1, 1, action_text, icon_presentation.codiconText(action_icon), paint, 15);
                 if (dropdown) {
                     var arrow = try control.item(start + 3, 2, "button");
                     try arrow.root.setAttribute("data-dropdown", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
-                    const chevron = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
-                    _ = try arrow.label(start + 4, chevron, 1, paint);
+                    const chevron_icon = icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+                    const chevron = resolvedIconText(palette, chevron_icon);
+                    try arrow.iconCell(start + 4, 1, chevron, icon_presentation.codiconText(chevron_icon), paint, 12);
                 }
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(allocator, .{
                     .start = self.x + start,
@@ -1167,7 +1199,7 @@ pub const TabDom = struct {
                 var slot_buf: [32]u8 = undefined;
                 try control.root.setAttribute("data-toolbar", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
                 try control.fill(start, 3, paint);
-                try control.glyph(start + 1, 0x2026, paint);
+                try control.iconCell(start + 1, 1, "\u{2026}", "\u{ea7c}", paint, 14);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(allocator, .{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
             }
         }

@@ -400,7 +400,24 @@ pub const BreadcrumbsWidget = struct {
                         if (length > 0) {
                             var glyph_style = style.icon;
                             glyph_style.color = icon.color;
-                            _ = try textSpan(doc, item_node, 0, buffer[0..length], glyph_style, null);
+                            if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, buffer[0..length])) {
+                                const holder = try doc.createElement(.span);
+                                try holder.setStyle(.{
+                                    .position = .absolute,
+                                    .left = .{ .cells = 0 },
+                                    .top = .{ .cells = 0 },
+                                    .width = .{ .cells = 1 },
+                                    .height = .{ .percent = 100 },
+                                    .display = .flex,
+                                    .align_items = .center,
+                                    .justify_content = .center,
+                                    .pointer_events = .none,
+                                });
+                                _ = try ui.Icon.appendSvg(holder, buffer[0..length], icon.color, 14);
+                                _ = try item_node.appendChild(holder);
+                            } else {
+                                _ = try textSpan(doc, item_node, 0, buffer[0..length], glyph_style, null);
+                            }
                             icon_width = 1;
                         }
                     }
@@ -409,7 +426,24 @@ pub const BreadcrumbsWidget = struct {
                     if (text.len > 0 and icon_fits) {
                         var icon_style = style.icon;
                         if (item.icon_color) |color| icon_style.color = color;
-                        _ = try textSpan(doc, item_node, 0, text, icon_style, null);
+                        if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, text)) {
+                            const holder = try doc.createElement(.span);
+                            try holder.setStyle(.{
+                                .position = .absolute,
+                                .left = .{ .cells = 0 },
+                                .top = .{ .cells = 0 },
+                                .width = .{ .cells = @floatFromInt(@max(textWidth(text), 1)) },
+                                .height = .{ .percent = 100 },
+                                .display = .flex,
+                                .align_items = .center,
+                                .justify_content = .center,
+                                .pointer_events = .none,
+                            });
+                            _ = try ui.Icon.appendSvg(holder, text, icon_style.color, 14);
+                            _ = try item_node.appendChild(holder);
+                        } else {
+                            _ = try textSpan(doc, item_node, 0, text, icon_style, null);
+                        }
                         icon_width = textWidth(text);
                     }
                 },
@@ -432,7 +466,24 @@ pub const BreadcrumbsWidget = struct {
                 // item's focused/selected/hovered color in upstream CSS.
                 var separator_paint = style.separator;
                 separator_paint.color = paint.color;
-                _ = try textSpan(doc, item_node, separator_x, style.separator_text, separator_paint, null);
+                if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, "\u{eab6}")) {
+                    const sep_holder = try doc.createElement(.span);
+                    try sep_holder.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = @floatFromInt(item_width) },
+                        .top = .{ .cells = 0 },
+                        .width = .{ .cells = @floatFromInt(separator_width) },
+                        .height = .{ .percent = 100 },
+                        .display = .flex,
+                        .align_items = .center,
+                        .justify_content = .center,
+                        .pointer_events = .none,
+                    });
+                    _ = try ui.Icon.appendSvg(sep_holder, "\u{eab6}", separator_paint.color, 13);
+                    _ = try item_node.appendChild(sep_holder);
+                } else {
+                    _ = try textSpan(doc, item_node, separator_x, style.separator_text, separator_paint, null);
+                }
             }
             col += self.itemSpanWidthAt(index);
         }

@@ -299,9 +299,11 @@ pub const StatusbarItem = struct {
         // The label content is one inline line: the leading glyph and the
         // entry text flow together and clip with the shared text ellipsis at
         // the item's width.
+        const is_gui = doc.viewport.mode == .gui;
         const content = try doc.createElement(.span);
         try content.setStyle(.{
-            .display = .block,
+            .display = if (is_gui) .flex else .block,
+            .align_items = if (is_gui) .center else null,
             .flex_shrink = 1,
             .min_width = .{ .cells = 0 },
             .height = .{ .percent = 100 },
@@ -318,6 +320,7 @@ pub const StatusbarItem = struct {
                 null,
         });
 
+        const item_fg = self.foreground(state.hovered);
         var scratch = std.heap.ArenaAllocator.init(doc.allocator);
         defer scratch.deinit();
         const scratch_allocator = scratch.allocator();
@@ -328,12 +331,16 @@ pub const StatusbarItem = struct {
             try spinner.setAnimate(true);
             _ = try content.appendChild(try doc.createText(" "));
         } else if (self.leadingGlyph()) |value| {
-            _ = try content.appendChild(try doc.createText(value));
-            _ = try content.appendChild(try doc.createText(" "));
+            if (is_gui and try ui.Icon.appendSvg(content, value, item_fg, 13)) {
+                _ = try content.appendChild(try doc.createText(" "));
+            } else {
+                _ = try content.appendChild(try doc.createText(value));
+                _ = try content.appendChild(try doc.createText(" "));
+            }
         }
 
         var text_node: ?*ui.Node = null;
-        try self.appendLabelNodes(doc, content, scratch_allocator, &text_node);
+        try self.appendLabelNodes(doc, content, scratch_allocator, &text_node, item_fg);
         const label_text_node = text_node orelse blk: {
             const trailing = try doc.createText("");
             _ = try content.appendChild(trailing);
@@ -366,8 +373,10 @@ pub const StatusbarItem = struct {
         parent: *ui.Node,
         scratch: Allocator,
         last_text: *?*ui.Node,
+        icon_color: ?ui.Color,
     ) !void {
         const raw = self.entry.text;
+        const is_gui = doc.viewport.mode == .gui;
         var pending: std.ArrayList(u8) = .empty;
         defer pending.deinit(scratch);
 
@@ -403,6 +412,15 @@ pub const StatusbarItem = struct {
             }
 
             const resolved = self.resolveInlineIcon(parsed.name);
+            if (is_gui) {
+                const svg_text = icon_presentation.codiconTextForId(parsed.name) orelse resolved;
+                if (ui.Icon.canRenderSvg(doc, svg_text)) {
+                    if (pending.items.len > 0) try appendLabelText(doc, parent, scratch, &pending, last_text);
+                    _ = try ui.Icon.appendSvg(parent, svg_text, icon_color, 13);
+                    offset = close + 1;
+                    continue;
+                }
+            }
             if (resolved.len != 0) {
                 try pending.appendSlice(scratch, resolved);
             } else if (close + 1 < raw.len and raw[close + 1] == ' ') {

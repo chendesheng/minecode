@@ -13,8 +13,10 @@
 // product icon theme definition always wins, which is what makes a Refactor
 // Preview override independent from the editor lightbulb.
 
+const std = @import("std");
 const themables = @import("../../../base/common/themables.zig");
-const codicons = @import("../../../base/common/codicons.zig").Codicon;
+const codicons_mod = @import("../../../base/common/codicons.zig");
+const codicons = codicons_mod.Codicon;
 
 pub const ThemeIcon = themables.ThemeIcon;
 
@@ -54,6 +56,20 @@ pub fn codicon(value: ThemeIcon, fallback: []const u8) Icon {
 /// Convenience constructor for a registered icon ID with plain fallback text.
 pub fn icon(id: []const u8, fallback: []const u8) Icon {
     return .init(.{ .id = id }, fallback);
+}
+
+/// Resolves a VS Code Codicon ID to its canonical UTF-8 codepoint string,
+/// independent of terminal Nerd Font settings, so GUI SVG rendering always
+/// resolves the upstream Codicon even when plain terminal fallbacks are active.
+pub fn codiconTextForId(id: []const u8) ?[]const u8 {
+    for (codicons_mod.getCodiconFontCharacters()) |entry| {
+        if (std.mem.eql(u8, entry.id, id)) return entry.text;
+    }
+    return null;
+}
+
+pub fn codiconText(value: Icon) ?[]const u8 {
+    return codiconTextForId(value.theme_icon.id);
 }
 
 /// Shared right/down disclosure artwork, matching the Explorer's twisties.
@@ -96,7 +112,6 @@ pub const IIconPresenter = struct {
 };
 
 test "disclosure glyphs share right and down codicons and plain fallbacks" {
-    const std = @import("std");
     const Presenter = struct {
         fn resolve(_: *anyopaque, value: Icon) []const u8 {
             if (std.mem.eql(u8, value.theme_icon.id, codicons.chevronDown.id)) return "\u{eab4}";

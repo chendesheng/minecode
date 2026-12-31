@@ -537,11 +537,21 @@ pub const BreadcrumbsControl = struct {
                     _ = try label_line.appendChild(try doc.createText(label));
                     _ = try btn.appendChild(label_line);
                 }
-                const suffix = try std.fmt.allocPrint(self.allocator, " {s} ", .{chevron});
-                defer self.allocator.free(suffix);
-                const tail = try doc.createText(suffix);
-                try tail.setStyle(.{ .color = btn_color });
-                _ = try btn.appendChild(tail);
+                if (doc.viewport.mode == .gui and ui.Icon.canRenderSvg(doc, "\u{eab4}")) {
+                    const space = try doc.createText(" ");
+                    try space.setStyle(.{ .color = btn_color });
+                    _ = try btn.appendChild(space);
+                    _ = try ui.Icon.appendSvg(btn, "\u{eab4}", btn_color, 13);
+                    const pad_right = try doc.createText(" ");
+                    try pad_right.setStyle(.{ .color = btn_color });
+                    _ = try btn.appendChild(pad_right);
+                } else {
+                    const suffix = try std.fmt.allocPrint(self.allocator, " {s} ", .{chevron});
+                    defer self.allocator.free(suffix);
+                    const tail = try doc.createText(suffix);
+                    try tail.setStyle(.{ .color = btn_color });
+                    _ = try btn.appendChild(tail);
+                }
                 _ = try row.appendChild(btn);
                 return;
             }
