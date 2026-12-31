@@ -128,21 +128,6 @@ test "quick access: resolves picker styles and themed/fallback file icons" {
     try std.testing.expect(fileIconFor(.{ .disabled = true }, "Program.cs") == null);
 }
 
-fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
-    const labels = @import("../../../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../../../services/keybinding/browser/keybindingService.zig").bindingOS());
-    var keys: std.ArrayList([]const u8) = .empty;
-    for (binding.getChords()) |chord| {
-        if (chord.ctrl_key) try keys.append(arena, labels.ctrl_key);
-        if (chord.shift_key) try keys.append(arena, labels.shift_key);
-        if (chord.alt_key) try keys.append(arena, labels.alt_key);
-        if (chord.meta_key) try keys.append(arena, labels.meta_key);
-        if (chord.key_label) |key| {
-            if (key.len != 0) try keys.append(arena, try arena.dupe(u8, key));
-        }
-    }
-    return keys.items;
-}
-
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 
 pub const Host = struct {
@@ -263,7 +248,7 @@ pub const QuickAccessService = struct {
             .executor = .{
                 .context = self,
                 .execute = executeCommand,
-                .lookup_keycaps = lookupKeycaps,
+                .lookup_keybinding = lookupKeybinding,
                 .on_error = reportError,
             },
         };
@@ -789,11 +774,17 @@ pub const QuickAccessService = struct {
         if (self.host.open_file) |open| return open(self.host.context, path);
     }
 
-    fn lookupKeycaps(context: *anyopaque, arena: Allocator, id: []const u8) anyerror![]const []const u8 {
+    fn lookupKeybinding(context: *anyopaque, arena: Allocator, id: []const u8) anyerror!?quick_input.Keybinding {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        const bindings = self.host.keybindings orelse return &.{};
-        const binding = try bindings.lookupKeybinding(arena, id) orelse return &.{};
-        return keycaps(arena, binding);
+        const bindings = self.host.keybindings orelse return null;
+        const binding = try bindings.lookupKeybinding(arena, id) orelse return null;
+        const ResolvedChord = @import("../../../../base/common/keybindings.zig").ResolvedChord;
+        const chords = try arena.dupe(ResolvedChord, binding.getChords());
+        for (chords) |*chord| {
+            if (chord.key_label) |key| chord.key_label = try arena.dupe(u8, key);
+            if (chord.key_aria_label) |key| chord.key_aria_label = try arena.dupe(u8, key);
+        }
+        return .{ .chords = chords, .aria_label = try arena.dupe(u8, binding.getAriaLabel() orelse "") };
     }
 
     fn triggerAction(context: *anyopaque, picker: *QuickPick, index: usize, action: widget_mod.ItemAction) void {

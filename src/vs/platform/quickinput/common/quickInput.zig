@@ -3,7 +3,7 @@
 // Exposes quick access and one-shot pick results and visibility events through
 // IQuickInputService. The quick-pick data model
 // includes items, separators, activation modes and pick ownership options.
-// Items can also carry row actions and resolved shortcut keycaps.
+// Items can also carry row actions and resolved shortcut chords.
 
 const std = @import("std");
 
@@ -140,12 +140,19 @@ pub const Highlights = struct {
 
 pub const ItemAction = enum { open_side, configure_keybinding, remove_history };
 
+/// The picker can outlive the resolver that supplied its binding. Borrow
+/// the display fields from the provider's pick arena, like the item label.
+pub const Keybinding = struct {
+    chords: []const @import("../../../base/common/keybindings.zig").ResolvedChord,
+    aria_label: []const u8,
+};
+
 pub const Item = struct {
     actions: []const ItemAction = &.{},
     buttons: []const Button = &.{},
     file_icon: bool = false,
     icon: ?@import("../../theme/common/iconPresentation.zig").Icon = null,
-    keycaps: []const []const u8 = &.{},
+    keybinding: ?Keybinding = null,
     id: []const u8 = "",
     label: []const u8,
     description: []const u8 = "",

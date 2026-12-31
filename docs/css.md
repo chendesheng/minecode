@@ -213,6 +213,7 @@ Rules:
   | Extensions `extensionEditor.css` | `0x0320`–`0x032b` | Detail header, icon, title, subtitle entries, action area and navbar. Cells replace pixel sizing, fonts and radii. Explicit classes, uppercase labels and theme colors replace selectors, text transforms and CSS variables. |
   | Markdown `markdown_css.zig` | `0x0330`–`0x033c` | Semantic Markdown preview/hover blocks: body, headings, paragraphs, code blocks, blockquotes, lists, task items, links, tables and Mermaid zoom wrappers/controls. |
   | Testing `testing.css` | 0x0340–0x0343 | Test Explorer labels, descriptions, action buttons and guides. Cells replace pixel margins and transforms. Hover and focus select the visible actions without animations. |
+  | Base `keybindingLabel.css` | `0x0350`–`0x0353` | Quick input uses centered keys, a one-cell gap and a separate chord spacer. Cell padding and gaps replace pixel margins and first/last-child selectors. The terminal omits borders, rounding, font sizing and shadows. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream

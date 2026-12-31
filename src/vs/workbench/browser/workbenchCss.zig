@@ -184,6 +184,7 @@ test "workbench css: shared class ranges are disjoint" {
         @import("../contrib/extensions/browser/media/extensionEditor_css.zig"),
         editor_css.markdown,
         @import("../contrib/testing/browser/media/testing_css.zig"),
+        @import("../../base/browser/ui/keybindingLabel/keybindingLabel_css.zig"),
     };
     var next: usize = 0;
     inline for (modules) |module| {

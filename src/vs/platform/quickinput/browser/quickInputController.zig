@@ -15,6 +15,7 @@ pub const QuickInputController = struct {
         }
         const doc = parent.ownerDocument();
         _ = try doc.registerSheet(css.sheet);
+        _ = try doc.registerSheet(@import("../../../base/browser/ui/keybindingLabel/keybindingLabel_css.zig").sheet);
         const container = try doc.createElement(.div);
         errdefer container.remove();
         try container.setStyle(.{ .display = .none });

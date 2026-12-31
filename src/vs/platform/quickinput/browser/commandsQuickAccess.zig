@@ -31,10 +31,10 @@ pub const CommandPick = struct {
     description: []const u8 = "",
 };
 
-pub const LookupKeycaps = *const fn (*anyopaque, Allocator, []const u8) anyerror![]const []const u8;
+pub const LookupKeybinding = *const fn (*anyopaque, Allocator, []const u8) anyerror!?quick_input.Keybinding;
 
 pub const CommandExecutor = struct {
-    lookup_keycaps: ?LookupKeycaps = null,
+    lookup_keybinding: ?LookupKeybinding = null,
     context: *anyopaque,
     execute: *const fn (context: *anyopaque, command_id: []const u8) anyerror!void,
     on_error: ?*const fn (context: *anyopaque, message: []const u8) void = null,
@@ -273,7 +273,7 @@ pub const CommandsQuickAccessProvider = struct {
             try items.append(arena, .{ .item = .{
                 .id = command.command_id,
                 .actions = if (has_history) &.{ .configure_keybinding, .remove_history } else &.{.configure_keybinding},
-                .keycaps = if (self.executor.lookup_keycaps) |lookup| try lookup(self.executor.context, arena, command.command_id) else &.{},
+                .keybinding = if (self.executor.lookup_keybinding) |lookup| try lookup(self.executor.context, arena, command.command_id) else null,
                 .label = command.label,
                 .description = command.description,
                 .highlights = .{ .label = highlight },

@@ -27,7 +27,6 @@ pub const Class = enum(u16) {
     action_bar,
     action,
     checkbox,
-    keycap,
     text,
     widget,
     overlay_label,
@@ -148,14 +147,6 @@ const styles = [_]ui.Style{
         .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
-    },
-    // Keybinding chip: one-cell inset plus the label, background painted inline.
-    .{
-        .display = .flex,
-        .align_items = .center,
-        .flex_shrink = 0,
-        .height = .{ .cells = 1 },
-        .overflow = .hidden,
     },
     // The label name runs: inline inside the icon label, so the name and the
     // description share one clipped line like the browser's label container.

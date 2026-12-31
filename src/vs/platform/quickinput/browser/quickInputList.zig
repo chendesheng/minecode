@@ -9,7 +9,7 @@
 // `media/quickInput_css.zig` sheet:
 //
 //   row > entry > label > rows > row > icon + label/description/detail
-//         entry > separator, entry > action bar
+//         row > keybinding > KeybindingLabel, entry > separator, entry > action bar
 //
 // `renderDom` rebuilds that subtree only when a state/theme/size fingerprint
 // changes. The input element and the retained `ui.ScrollView` that owns the
@@ -31,6 +31,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
+const KeybindingLabel = @import("../../../base/browser/ui/keybindingLabel/keybindingLabel.zig").KeybindingLabel;
+const OS = @import("../../../base/common/platform.zig").OS;
 const list_service = @import("../../list/browser/listService.zig");
 const list_widget_mod = @import("../../../base/browser/ui/list/listWidget.zig");
 const codicons = @import("../../../base/common/codicons.zig");
@@ -812,39 +814,16 @@ pub const QuickPickWidget = struct {
                 try node.setAttribute("data-part", "detail");
         }
 
-        if (entry.keycaps.len > 0) {
-            const key_bg = self.styles.keybinding_background;
-            const key_fg = self.styles.keybinding_foreground;
-            const keybinding = try doc.createElement(.div);
-            try keybinding.addClass(css.Class.keybinding);
-            _ = try rows.appendChild(keybinding);
-            for (entry.keycaps) |key| {
-                const key_width = textWidth(key);
-                const chip = try doc.createElement(.div);
-                try chip.addClass(css.Class.keycap);
-                try chip.setStyle(.{
-                    .display = .flex,
-                    .align_items = .center,
-                    .flex_shrink = 0,
-                    .height = .{ .cells = 1 },
-                    .width = .{ .cells = @floatFromInt(key_width + 1) },
-                    .padding = .{ .left = 1 },
-                    .background = key_bg,
-                });
-                _ = try keybinding.appendChild(chip);
-                const text_span = try doc.createElement(.span);
-                try text_span.setStyle(.{
-                    .display = .block,
-                    .flex_shrink = 0,
-                    .height = .{ .cells = 1 },
-                    .white_space = .pre,
-                    .overflow = .hidden,
-                    .color = key_fg,
-                });
-                _ = try text_span.appendChild(try doc.createText(key));
-                _ = try chip.appendChild(text_span);
-                try text_span.setAttribute("data-part", "keycap");
-            }
+        if (entry.keybinding) |binding| {
+            const container = try doc.createElement(.div);
+            try container.addClass(css.Class.keybinding);
+            _ = try line.appendChild(container);
+            const label = KeybindingLabel{
+                .os = OS,
+                .foreground = if (is_active) row_fg else self.styles.keybinding_foreground,
+                .background = if (is_active or is_hover) null else self.styles.keybinding_background,
+            };
+            try label.render(container, binding.chords, binding.aria_label);
         }
 
         if (index > 0 and picker.items.items[index - 1] == .separator) {
@@ -1006,8 +985,17 @@ pub const QuickPickWidget = struct {
                     fp.addStr(entry.detail);
                     fp.addBool(entry.file_icon);
                     if (entry.icon) |icon| fp.addStr(self.iconText(icon));
-                    fp.addInt(entry.keycaps.len);
-                    for (entry.keycaps) |key| fp.addStr(key);
+                    if (entry.keybinding) |binding| {
+                        fp.addStr(binding.aria_label);
+                        fp.addInt(binding.chords.len);
+                        for (binding.chords) |chord| {
+                            fp.addBool(chord.ctrl_key);
+                            fp.addBool(chord.shift_key);
+                            fp.addBool(chord.alt_key);
+                            fp.addBool(chord.meta_key);
+                            fp.addStr(chord.key_label orelse "");
+                        }
+                    } else fp.addInt(0);
                     fp.addInt(entry.actions.len);
                     for (entry.actions) |action| fp.addU64(@backingInt(action));
                     fp.addInt(entry.buttons.len);
@@ -2215,18 +2203,64 @@ test "QuickPickWidget: item buttons are hidden until their row is active" {
     try std.testing.expectEqual(@as(usize, 3), countPart(root, "button"));
 }
 
+test "QuickPickWidget: separate modifier keys and consecutive chords on the grid" {
+    const allocator = std.testing.allocator;
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    try picker.setItems(&.{
+        .{ .item = .{ .label = "active" } },
+        .{ .item = .{ .label = "history", .keybinding = .{
+            .chords = &.{.{ .ctrl_key = false, .shift_key = true, .alt_key = true, .meta_key = false, .key_label = "H", .key_aria_label = "H" }},
+            .aria_label = "Shift+Option+H",
+        } } },
+        .{ .item = .{ .label = "theme", .keybinding = .{
+            .chords = &.{
+                .{ .ctrl_key = false, .shift_key = false, .alt_key = false, .meta_key = true, .key_label = "K", .key_aria_label = "K" },
+                .{ .ctrl_key = false, .shift_key = false, .alt_key = false, .meta_key = true, .key_label = "T", .key_aria_label = "T" },
+            },
+            .aria_label = "Command+K Command+T",
+        } } },
+    });
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 16 });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    const key = findPart(window.document().root.?, "keycap").?;
+    try std.testing.expect(key.hasClass(@import("../../../base/browser/ui/keybindingLabel/keybindingLabel_css.zig").Class.monaco_keybinding_key));
+    const rect = key.boundingRect();
+    const grid = window.grid();
+    const history = try grid.rowText(allocator, rect.y.snap());
+    defer allocator.free(history);
+    try std.testing.expect(std.mem.indexOf(u8, history, if (OS == .Macintosh) "⇧   ⌥   H" else "Shift  +  Alt  +  H") != null);
+    const theme = try grid.rowText(allocator, rect.y.snap() + 1);
+    defer allocator.free(theme);
+    const expected = switch (OS) {
+        .Macintosh => "⌘   K     ⌘   T",
+        .Linux => "Super  +  K     Super  +  T",
+        .Windows => "Windows  +  K     Windows  +  T",
+    };
+    try std.testing.expect(std.mem.indexOf(u8, theme, expected) != null);
+    const x = ui.cell.snap(rect.floatX() + rect.floatW());
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.keybinding_background), grid.bg[grid.index(x - 1, rect.y.snap())]);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.background), grid.bg[grid.index(x, rect.y.snap())]);
+}
+
 test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const allocator = std.testing.allocator;
     var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
-    const keys = [_][]const u8{"Ctrl+P"};
     var items: [20]model.QuickPickItem = undefined;
     items[0] = .{ .separator = .{ .label = "Group" } };
     items[1] = .{ .item = .{
         .id = "a",
         .label = "alpha",
         .description = "src",
-        .keycaps = &keys,
+        .keybinding = .{
+            .chords = &.{.{ .ctrl_key = true, .shift_key = false, .alt_key = false, .meta_key = false, .key_label = "P", .key_aria_label = "P" }},
+            .aria_label = "Control+P",
+        },
         .file_icon = true,
         .actions = &.{.open_side},
         .buttons = &.{.{ .handle = 2, .tooltip = "Configure", .glyph = '⚙' }},
@@ -2306,7 +2340,10 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const keycap = findPart(root, "keycap").?;
     const keycap_text = try keycap.textContentAlloc(allocator);
     defer allocator.free(keycap_text);
-    try std.testing.expectEqualStrings("Ctrl+P", keycap_text);
+    try std.testing.expectEqualStrings(if (OS == .Macintosh) "⌃" else "Ctrl", keycap_text);
+    try std.testing.expectEqual(@as(usize, 2), countPart(root, "keycap"));
+    try std.testing.expectEqualStrings("Control+P", keycap.parent.?.getAttribute("aria-label").?);
+    try std.testing.expect(std.mem.indexOf(u8, surface_row, if (OS == .Macintosh) "⌃   P" else "Ctrl  +  P") != null);
 
     // Pointer shapes still come from the widget hit geometry over the DOM rows.
     try std.testing.expectEqual(ui.Pointer.pointer, widget.pointerAt(&picker, layout.x + 2, layout.inputContent().y + 1));

@@ -11,6 +11,7 @@ const ui = @import("ui");
 const block_decorations_css = @import("viewParts/blockDecorations/blockDecorations_css.zig");
 const view_lines_css = @import("viewParts/viewLines/viewLines_css.zig");
 const overlay_widgets_css = @import("viewParts/overlayWidgets/overlayWidgets_css.zig");
+const keybinding_label = @import("../../base/browser/ui/keybindingLabel/keybindingLabel_css.zig");
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 // Core view parts (the margin) paint folding decorations, so this sheet stays
 // with the core registry; the other contribution sheets live in
@@ -37,6 +38,7 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(overlay_widgets_css.sheet);
     _ = try doc.registerSheet(folding_css.sheet);
     _ = try doc.registerSheet(sash_css.sheet);
+    _ = try doc.registerSheet(keybinding_label.sheet);
     _ = try doc.registerSheet(code_editor.sheet);
     _ = try doc.registerSheet(diff_editor.sheet);
     _ = try doc.registerSheet(accessible_diff_viewer.sheet);
@@ -96,6 +98,9 @@ test "editor css: sheets register into disjoint class ranges" {
 
     const overlays = doc.classStyle(@backingInt(overlay_widgets_css.Class.overlay_widgets)).?;
     try std.testing.expectEqual(ui.Position.absolute, overlays.position.?);
+
+    const key = doc.classStyle(@backingInt(keybinding_label.Class.monaco_keybinding_key)).?;
+    try std.testing.expectEqual(ui.TextAlign.center, key.text_align.?);
 
     const vertical_sash = doc.classStyle(@backingInt(sash_css.Class.vertical)).?;
     try std.testing.expectEqual(ui.Pointer.ew_resize, vertical_sash.pointer.?);
