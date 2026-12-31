@@ -216,6 +216,11 @@ fn build(
     const app: *App = @ptrCast(@alignCast(context orelse return));
     app.changes = 0;
     app.last_label = "none";
+    const is_gui = doc.viewport.mode == .gui;
+    if (is_gui) {
+        try buildGui(app, doc, parent);
+        return;
+    }
 
     const root = try common.addBox(doc, parent, .{
         .position = .absolute,
@@ -270,9 +275,11 @@ fn build(
         _ = try common.addLabel(doc, root, field.label, .{
             .position = .absolute,
             .left = .{ .cells = 4 },
-            .top = .{ .cells = @floatFromInt(top + 1) },
+            .top = .{ .cells = @floatFromInt(if (is_gui) top else top + 1) },
             .width = .{ .cells = 12 },
-            .height = .{ .cells = 1 },
+            .height = if (is_gui) .{ .px = 28 } else .{ .cells = 1 },
+            .display = if (is_gui) .flex else .block,
+            .align_items = if (is_gui) .center else .stretch,
         }, .{
             .color = if (field.select.enabled) foreground else disabled_color,
         });
@@ -296,9 +303,11 @@ fn build(
     _ = try common.addLabel(doc, root, "Sync", .{
         .position = .absolute,
         .left = .{ .cells = 4 },
-        .top = .{ .cells = @floatFromInt(form_top + app.fields.len * 3 + 1) },
+        .top = .{ .cells = @floatFromInt(if (is_gui) form_top + app.fields.len * 3 else form_top + app.fields.len * 3 + 1) },
         .width = .{ .cells = 12 },
-        .height = .{ .cells = 1 },
+        .height = if (is_gui) .{ .px = 28 } else .{ .cells = 1 },
+        .display = if (is_gui) .flex else .block,
+        .align_items = if (is_gui) .center else .stretch,
     }, .{ .color = disabled_color });
 
     const sync_element = try app.sync.build(doc, select_width);
@@ -316,12 +325,14 @@ fn build(
         .left = .{ .cells = 4 },
         .top = .{ .cells = 4 },
         .width = .{ .cells = 12 },
-        .height = .{ .cells = 1 },
+        .height = if (is_gui) .{ .px = 22 } else .{ .cells = 1 },
+        .display = if (is_gui) .flex else .block,
+        .align_items = if (is_gui) .center else .stretch,
     }, .{ .color = foreground });
 
     // The borderless control adds no border cells, so two extra content cells
     // keep its outer width aligned with the bordered selects above.
-    const density_element = try app.density.build(doc, select_width + 2);
+    const density_element = try app.density.build(doc, if (is_gui) select_width else select_width + 2);
     try density_element.setStyle(density_element.style().merge(.{
         .position = .absolute,
         .left = .{ .cells = 18 },
@@ -350,4 +361,162 @@ fn build(
     // Start on the first field so a keyboard user can drive the form at once.
     app.fields[0].select.focused = true;
     _ = doc.focus(app.fields[0].select.currentElement() orelse return);
+}
+
+fn buildGui(
+    app: *App,
+    doc: *ui.Document,
+    parent: *ui.Node,
+) !void {
+    const root = try common.addBox(doc, parent, .{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .flex_direction = .column,
+        .background = common.rgb(18, 18, 22),
+        .font_family = .system_ui,
+        .font_size = 13.5,
+        .overflow = .hidden,
+    });
+
+    const page = try common.addBox(doc, root, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .flex_grow = 1,
+        .padding = .{ .top = 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
+        .overflow = .hidden,
+    });
+
+    const title = try common.addBox(doc, page, .{
+        .margin = .{ .bottom = .{ .px = 16 } },
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, title, "Select", .{
+        .color = common.rgb(242, 242, 248),
+        .bold = true,
+        .font_family = .system_ui,
+        .font_size = 22.0,
+    });
+
+    const card = try common.addBox(doc, page, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .max_width = .{ .px = 560 },
+        .padding = .{ .top = 20, .right = 22, .bottom = 20, .left = 22, .unit = .px },
+        .border = ui.EdgeDecl.allPx(1),
+        .border_style = .rounded,
+        .border_color = common.rgb(46, 46, 56),
+        .border_radius = ui.style.CornerRadiiDecl.all(10),
+        .box_shadow = .{
+            .offset_y = 4.0,
+            .blur_radius = 18.0,
+            .color = .{ .r = 0, .g = 0, .b = 0, .a = 90 },
+        },
+        .background = common.rgb(24, 24, 30),
+        .flex_shrink = 0,
+    });
+
+    const sec = try common.addBox(doc, card, .{
+        .margin = .{ .bottom = .{ .px = 14 } },
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, sec, "Preferences", .{
+        .color = common.rgb(236, 236, 244),
+        .bold = true,
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+
+    // Compact borderless toolbar select
+    try appendGuiSelectRow(doc, card, "Density", &app.density, &app.density_field, true, "Compact borderless control for toolbars and dense rows.");
+
+    _ = try common.addBox(doc, card, .{
+        .height = .{ .px = 1 },
+        .background = common.rgb(42, 42, 52),
+        .margin = .{ .top = .{ .px = 4 }, .bottom = .{ .px = 14 } },
+        .flex_shrink = 0,
+    });
+
+    for (&app.fields) |*field| {
+        try appendGuiSelectRow(doc, card, field.label, field.select, field, false, null);
+    }
+
+    try appendGuiSelectRow(doc, card, "Sync", &app.sync, null, false, "Disabled control ignores pointer and keyboard focus.");
+
+    const status_bar = try common.addBox(doc, root, .{
+        .height = .{ .px = 28 },
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .padding = .{ .left = 16, .right = 16, .unit = .px },
+        .border = .{ .top = 1, .unit = .px },
+        .border_color = common.rgb(42, 42, 52),
+        .background = common.rgb(22, 22, 28),
+        .flex_shrink = 0,
+    });
+    app.status = try common.addText(doc, status_bar, "", .{
+        .color = common.rgb(164, 164, 180),
+        .font_family = .system_ui,
+        .font_size = 12.0,
+        .white_space = .nowrap,
+    });
+    app.updateStatus();
+
+    app.fields[0].select.focused = true;
+    _ = doc.focus(app.fields[0].select.currentElement() orelse return);
+}
+
+fn appendGuiSelectRow(
+    doc: *ui.Document,
+    card: *ui.Node,
+    label: []const u8,
+    select_widget: *ui.Select,
+    field: ?*Field,
+    is_dense: bool,
+    helper_text: ?[]const u8,
+) !void {
+    const row = try common.addBox(doc, card, .{
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .margin = .{ .bottom = .{ .px = if (helper_text != null) 4 else 12 } },
+        .flex_shrink = 0,
+    });
+
+    const lbl = try common.addBox(doc, row, .{
+        .width = .{ .px = 84 },
+        .flex_shrink = 0,
+        .margin = .{ .right = .{ .px = 14 } },
+        .text_align = .right,
+    });
+    _ = try common.addText(doc, lbl, label, .{
+        .color = if (select_widget.enabled) common.rgb(218, 218, 230) else common.rgb(120, 120, 134),
+        .font_family = .system_ui,
+        .font_size = if (is_dense) 12.5 else 13.5,
+    });
+
+    const element = try select_widget.build(doc, 26);
+    _ = try row.appendChild(element);
+    if (field) |f| {
+        try element.addEventListener(.{
+            .context = f,
+            .input = onFieldEvent,
+            .change = onFieldEvent,
+        });
+    }
+
+    if (helper_text) |hint| {
+        const helper = try common.addBox(doc, card, .{
+            .margin = .{ .left = .{ .px = 98 }, .bottom = .{ .px = 12 } },
+            .flex_shrink = 0,
+        });
+        _ = try common.addText(doc, helper, hint, .{
+            .color = common.rgb(132, 132, 148),
+            .font_family = .system_ui,
+            .font_size = 11.5,
+        });
+    }
 }

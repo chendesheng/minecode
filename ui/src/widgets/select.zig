@@ -65,6 +65,20 @@ pub const Option = struct {
 
 const marker_glyph = "\u{25be}";
 const border_cells = 1;
+const gui_row_height: f32 = 28.0;
+const gui_popup_pad: f32 = 4.0;
+const gui_popup_border: f32 = 1.0;
+const gui_popup_gap: f32 = 4.0;
+const gui_detail_line_height: f32 = 18.0;
+const gui_accent_blue = Color{ .r = 47, .g = 129, .b = 247 };
+const gui_popup_bg = Color{ .r = 30, .g = 30, .b = 36 };
+const gui_popup_border_col = Color{ .r = 62, .g = 62, .b = 74 };
+const gui_control_bg = Color{ .r = 38, .g = 38, .b = 46 };
+const gui_control_border = Color{ .r = 66, .g = 66, .b = 78 };
+
+const gui_chevron_svg =
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%239a9aa8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'>" ++
+    "<polyline points='6 9 12 15 18 9'/></svg>";
 
 pub const Select = struct {
     allocator: Allocator,
@@ -89,6 +103,7 @@ pub const Select = struct {
     detail_rows: usize = 0,
     details_above: bool = false,
     popup_width: usize = 0,
+    gui_popup_rows_top: f32 = 0,
     width: usize = 0,
 
     /// Draw no border and occupy one terminal row. The focus cue is
@@ -276,11 +291,12 @@ pub const Select = struct {
     pub fn build(self: *Select, doc: *Document, width: usize) !*Node {
         self.closePopup();
         self.width = @max(width, 1);
+        const is_gui = doc.viewport.mode == .gui;
 
         const root = try doc.createElement(.select);
         root.setFocusable(self.enabled);
         if (!self.enabled) try root.setAttribute("disabled", "");
-        try root.setStyle(self.rootStyle());
+        try root.setStyle(self.rootStyleFor(doc));
         self.releaseControl();
         self.document_generation = doc.currentGeneration();
         self.element = root.retain();
@@ -289,14 +305,27 @@ pub const Select = struct {
         self.label_node = label.retain();
         _ = try root.appendChild(label);
 
-        const marker = try doc.createElement(.span);
-        try marker.setStyle(.{
-            .flex_shrink = 0,
-            .margin = .{ .left = .{ .cells = 1 } },
-            .color = self.marker_color,
-        });
-        _ = try marker.appendText(marker_glyph);
-        _ = try root.appendChild(marker);
+        if (is_gui and @import("../image/decode.zig").magickwand_available and doc.supportsImages()) {
+            const chevron = try doc.createElement(.img);
+            try chevron.setStyle(.{
+                .display = .block,
+                .width = .{ .px = 12 },
+                .height = .{ .px = 12 },
+                .flex_shrink = 0,
+                .margin = .{ .left = .{ .px = 8 } },
+            });
+            try chevron.setDataUrlSrc(gui_chevron_svg);
+            _ = try root.appendChild(chevron);
+        } else {
+            const marker = try doc.createElement(.span);
+            try marker.setStyle(.{
+                .flex_shrink = 0,
+                .margin = if (is_gui) .{ .left = .{ .px = 8 } } else .{ .left = .{ .cells = 1 } },
+                .color = self.marker_color,
+            });
+            _ = try marker.appendText(marker_glyph);
+            _ = try root.appendChild(marker);
+        }
 
         for (self.items.items) |option| {
             const node = try createOptionNode(doc, option);
@@ -413,6 +442,48 @@ pub const Select = struct {
         return self.items.items[index].label;
     }
 
+    fn rootStyleFor(self: *const Select, doc: *const Document) Style {
+        if (doc.viewport.mode == .gui) {
+            const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+            const outer_w: f32 = @max(110.0, @as(f32, @floatFromInt(self.width)) * cell_w);
+            const pad_x: f32 = if (self.borderless) 7.0 else 10.0;
+            const border_x: f32 = if (self.borderless) 0.0 else 1.0;
+            const width_px: f32 = @max(64.0, outer_w - (pad_x + border_x) * 2.0);
+            const height_px: f32 = if (self.borderless) 22.0 else 28.0;
+            const base_bg = if (self.borderless) Color{ .r = 30, .g = 30, .b = 38 } else gui_control_bg;
+            const focus_bg = if (self.borderless)
+                self.focus_background orelse Color{ .r = 44, .g = 52, .b = 68 }
+            else
+                self.focus_background orelse gui_control_bg;
+            var style = Style{
+                .display = .flex,
+                .flex_shrink = 0,
+                .width = .{ .px = width_px },
+                .height = .{ .px = height_px },
+                .align_items = .center,
+                .justify_content = .space_between,
+                .padding = .{ .top = 0, .right = pad_x, .bottom = 0, .left = pad_x, .unit = .px },
+                .background = if (self.focused) focus_bg else base_bg,
+                .color = if (self.enabled) self.color orelse Color{ .r = 232, .g = 232, .b = 240 } else self.disabled_color orelse Color{ .r = 120, .g = 120, .b = 132 },
+                .border_radius = style_mod.CornerRadiiDecl.all(if (self.borderless) 4 else 6),
+                .font_family = .system_ui,
+                .font_size = if (self.borderless) 12.0 else 13.0,
+                .line_height = .normal,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .pointer = .pointer,
+                .dim = if (self.enabled) null else true,
+            };
+            if (!self.borderless) {
+                style.border = style_mod.EdgeDecl.allPx(1);
+                style.border_style = .rounded;
+                style.border_color = if (self.focused) gui_accent_blue else gui_control_border;
+            }
+            return style;
+        }
+        return self.rootStyle();
+    }
+
     fn rootStyle(self: *const Select) Style {
         var style = Style{
             .display = .flex,
@@ -447,9 +518,13 @@ pub const Select = struct {
     /// properties are preserved.
     fn updateRootStyle(self: *Select) void {
         const element = self.currentElement() orelse return;
+        const doc = element.ownerDocument();
+        const is_gui = doc.viewport.mode == .gui;
         var style = element.style();
         if (!self.borderless) {
-            style.border_color = if (self.focused)
+            style.border_color = if (is_gui)
+                (if (self.focused) gui_accent_blue else gui_control_border)
+            else if (self.focused)
                 self.focus_border_color orelse self.border_color
             else
                 self.border_color;
@@ -458,7 +533,12 @@ pub const Select = struct {
         // background instead. Restore the base background on blur; a control
         // without one falls back to the inherited surface.
         if (self.focused) {
-            if (self.focus_background) |color| style.background = color;
+            if (self.focus_background) |color|
+                style.background = color
+            else if (is_gui and self.borderless)
+                style.background = Color{ .r = 44, .g = 52, .b = 68 };
+        } else if (is_gui) {
+            style.background = if (self.borderless) Color{ .r = 30, .g = 30, .b = 38 } else gui_control_bg;
         } else if (self.background) |color| {
             style.background = color;
         } else if (self.focus_background != null) {
@@ -661,6 +741,7 @@ pub const Select = struct {
         if (!isInclusiveAncestor(root, element)) return false;
         if (self.items.items.len == 0) return false;
         const rect = element.boundingRect();
+        if (doc.viewport.mode == .gui) return self.openPopupGui(doc, root, rect);
         const cols = doc.cols;
         const rows = doc.rows;
         if (rows <= 2 * border_cells or cols == 0) return false;
@@ -749,6 +830,106 @@ pub const Select = struct {
         return true;
     }
 
+    fn openPopupGui(self: *Select, doc: *Document, root: *Node, rect: style_mod.Rect) bool {
+        const vp_w: f32 = @floatCast(doc.viewport.width.toFloat());
+        const vp_h: f32 = @floatCast(doc.viewport.height.toFloat());
+        if (vp_w <= 20.0 or vp_h <= 20.0 or rect.floatW() <= 0.0) return false;
+
+        const chrome: f32 = (gui_popup_pad + gui_popup_border) * 2.0;
+        const inner_w: f32 = @min(@max(@as(f32, @floatCast(rect.floatW())), 140.0), vp_w - chrome - 8.0);
+        const outer_w: f32 = inner_w + chrome;
+        const left: f32 = std.math.clamp(@as(f32, @floatCast(rect.floatX())), 4.0, @max(4.0, vp_w - outer_w - 4.0));
+        const ctrl_top: f32 = @floatCast(rect.floatY());
+        const ctrl_bot: f32 = @floatCast(rect.floatBottom());
+
+        var max_details: usize = 0;
+        for (self.items.items) |item| {
+            if (item.description.len != 0) max_details = @max(max_details, 1 + std.mem.count(u8, item.description, "\n"));
+        }
+        const details_h: f32 = @as(f32, @floatFromInt(max_details)) * gui_detail_line_height;
+        const needed_h: f32 = @as(f32, @floatFromInt(self.items.items.len)) * gui_row_height + details_h + chrome;
+        const space_below: f32 = @max(0.0, vp_h - ctrl_bot - gui_popup_gap - 4.0);
+        const space_above: f32 = @max(0.0, ctrl_top - gui_popup_gap - 4.0);
+        var place_above = false;
+        var avail_h = space_below;
+        if (space_below < needed_h and space_above > space_below) {
+            place_above = true;
+            avail_h = space_above;
+        }
+        const room_h = @max(0.0, avail_h - chrome);
+        const max_rows: usize = @intFromFloat(@floor(@max(0.0, room_h - details_h) / gui_row_height));
+        const visible: usize = @min(self.items.items.len, if (max_rows > 0) max_rows else @as(usize, @intFromFloat(@floor(room_h / gui_row_height))));
+        if (visible == 0) return false;
+        self.detail_rows = if (max_rows > 0) max_details else 0;
+        self.details_above = place_above;
+
+        const content_h: f32 = @as(f32, @floatFromInt(visible)) * gui_row_height + @as(f32, @floatFromInt(self.detail_rows)) * gui_detail_line_height;
+        const outer_h: f32 = content_h + chrome;
+        const top: f32 = if (place_above)
+            @max(4.0, ctrl_top - gui_popup_gap - outer_h)
+        else
+            @min(ctrl_bot + gui_popup_gap, @max(4.0, vp_h - outer_h - 4.0));
+
+        self.popup_width = @intFromFloat(@round(inner_w));
+        self.visible_rows = visible;
+        self.gui_popup_rows_top = top + gui_popup_border + gui_popup_pad +
+            (if (place_above) @as(f32, @floatFromInt(self.detail_rows)) * gui_detail_line_height else 0.0);
+        self.active = self.selected orelse self.firstEnabled(true) orelse 0;
+        self.first_visible = 0;
+        if (self.active) |active| {
+            if (active >= visible) self.first_visible = active + 1 - visible;
+        }
+        const max_first = self.items.items.len -| visible;
+        self.first_visible = @min(self.first_visible, max_first);
+
+        const popup = doc.createElement(.div) catch return false;
+        defer if (self.popup != popup) {
+            self.releasePopupRows();
+            popup.remove();
+        };
+        popup.setStyle(.{
+            .position = .absolute,
+            .z_index = std.math.maxInt(i32),
+            .left = .{ .px = left },
+            .top = .{ .px = top },
+            .width = .{ .px = inner_w },
+            .height = .{ .px = content_h },
+            .display = .flex,
+            .flex_direction = .column,
+            .padding = style_mod.EdgeDecl.allPx(gui_popup_pad),
+            .border = style_mod.EdgeDecl.allPx(gui_popup_border),
+            .border_style = .rounded,
+            .border_color = gui_popup_border_col,
+            .border_radius = style_mod.CornerRadiiDecl.all(8),
+            .box_shadow = .{
+                .offset_y = 8.0,
+                .blur_radius = 24.0,
+                .color = .{ .r = 0, .g = 0, .b = 0, .a = 140 },
+            },
+            .background = gui_popup_bg,
+            .color = self.popup_color orelse Color{ .r = 232, .g = 232, .b = 240 },
+            .font_family = .system_ui,
+            .font_size = 13.0,
+            .line_height = .normal,
+            .white_space = .pre,
+            .overflow = .hidden,
+            .pointer = .pointer,
+        }) catch return false;
+        popup.addEventListener(self.popupListener()) catch return false;
+        self.populateRows(doc, popup) catch return false;
+        _ = root.appendChild(popup) catch return false;
+        root.addEventListener(.{
+            .context = self,
+            .capture = true,
+            .mouse_down = dismissOutside,
+            .wheel = dismissOutside,
+        }) catch return false;
+        self.popup = popup.retain();
+        self.popup_root = root.retain();
+        self.open = true;
+        return true;
+    }
+
     pub fn containsTarget(self: *const Select, target: *Node) bool {
         if (self.currentElement()) |element| if (isInclusiveAncestor(element, target)) return true;
         if (self.currentPopup()) |popup| return isInclusiveAncestor(popup, target);
@@ -792,28 +973,53 @@ pub const Select = struct {
 
     fn populateRows(self: *Select, doc: *Document, popup: *Node) !void {
         self.releasePopupRows();
+        const is_gui = doc.viewport.mode == .gui;
         if (self.details_above) try self.appendDetails(popup);
         const end = @min(self.first_visible + self.visible_rows, self.items.items.len);
         var index = self.first_visible;
         while (index < end) : (index += 1) {
             const row = try doc.createElement(.div);
-            try row.setStyle(self.rowStyle(index));
+            try row.setStyle(self.rowStyleFor(doc, index));
             if (!self.items.items[index].disabled) {
-                if (self.popup_hover_background) |background| {
+                if (is_gui) {
+                    try row.setHoverStyle(.{ .background = Color{ .r = 46, .g = 46, .b = 56 } });
+                } else if (self.popup_hover_background) |background| {
                     try row.setHoverStyle(.{ .background = background });
                 }
             }
             const item = self.items.items[index];
-            _ = try row.appendText(item.label);
-            if (item.decorator_right.len != 0) {
-                const width = self.popup_width -| 2;
-                const used = doc.measureText(item.label) + doc.measureText(item.decorator_right);
-                if (width > used) {
-                    const padding = try self.allocator.alloc(u8, width - used);
-                    defer self.allocator.free(padding);
-                    @memset(padding, ' ');
-                    _ = try row.appendText(padding);
-                    _ = try row.appendText(item.decorator_right);
+            if (is_gui) {
+                const check = try doc.createElement(.span);
+                try check.setStyle(.{
+                    .width = .{ .px = 18.0 },
+                    .flex_shrink = 0,
+                });
+                if (self.selected != null and self.selected.? == index) {
+                    _ = try check.appendText("✓");
+                }
+                _ = try row.appendChild(check);
+                const lbl = try doc.createElement(.span);
+                try lbl.setStyle(.{ .flex_grow = 1, .overflow = .hidden, .text_overflow = .ellipsis });
+                _ = try lbl.appendText(item.label);
+                _ = try row.appendChild(lbl);
+                if (item.decorator_right.len != 0) {
+                    const dec = try doc.createElement(.span);
+                    try dec.setStyle(.{ .flex_shrink = 0, .dim = true, .margin = .{ .left = .{ .px = 8 } } });
+                    _ = try dec.appendText(item.decorator_right);
+                    _ = try row.appendChild(dec);
+                }
+            } else {
+                _ = try row.appendText(item.label);
+                if (item.decorator_right.len != 0) {
+                    const width = self.popup_width -| 2;
+                    const used = doc.measureText(item.label) + doc.measureText(item.decorator_right);
+                    if (width > used) {
+                        const padding = try self.allocator.alloc(u8, width - used);
+                        defer self.allocator.free(padding);
+                        @memset(padding, ' ');
+                        _ = try row.appendText(padding);
+                        _ = try row.appendText(item.decorator_right);
+                    }
                 }
             }
             _ = try popup.appendChild(row);
@@ -825,16 +1031,59 @@ pub const Select = struct {
 
     fn appendDetails(self: *Select, popup: *Node) !void {
         if (self.detail_rows == 0) return;
-        const details = try popup.ownerDocument().createElement(.div);
-        try details.setStyle(.{
-            .height = .{ .cells = @floatFromInt(self.detail_rows) },
-            .padding = .{ .left = 1, .right = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
-            .pointer = .default,
-        });
+        const doc = popup.ownerDocument();
+        const details = try doc.createElement(.div);
+        if (doc.viewport.mode == .gui) {
+            try details.setStyle(.{
+                .height = .{ .px = @as(f32, @floatFromInt(self.detail_rows)) * gui_detail_line_height },
+                .padding = .{ .left = 8, .right = 8, .unit = .px },
+                .color = Color{ .r = 152, .g = 152, .b = 166 },
+                .font_size = 12.0,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .pointer = .default,
+            });
+        } else {
+            try details.setStyle(.{
+                .height = .{ .cells = @floatFromInt(self.detail_rows) },
+                .padding = .{ .left = 1, .right = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .pointer = .default,
+            });
+        }
         _ = try details.appendText(self.items.items[self.active.?].description);
         _ = try popup.appendChild(details);
+    }
+
+    fn rowStyleFor(self: *const Select, doc: *const Document, index: usize) Style {
+        if (doc.viewport.mode == .gui) {
+            const option = self.items.items[index];
+            const is_active = self.active != null and self.active.? == index;
+            const background: ?Color = if (is_active and !option.disabled) gui_accent_blue else null;
+            const color: Color = if (option.disabled)
+                self.popup_disabled_color orelse Color{ .r = 112, .g = 112, .b = 126 }
+            else if (is_active)
+                Color{ .r = 255, .g = 255, .b = 255 }
+            else
+                self.popup_color orelse Color{ .r = 232, .g = 232, .b = 240 };
+            return .{
+                .display = .flex,
+                .flex_direction = .row,
+                .align_items = .center,
+                .flex_shrink = 0,
+                .height = .{ .px = gui_row_height },
+                .padding = .{ .top = 0, .right = 8, .bottom = 0, .left = 8, .unit = .px },
+                .border_radius = style_mod.CornerRadiiDecl.all(5),
+                .white_space = .pre,
+                .overflow = .hidden,
+                .background = background,
+                .color = color,
+                .dim = if (option.disabled) true else null,
+                .pointer = if (option.disabled) .default else .pointer,
+            };
+        }
+        return self.rowStyle(index);
     }
 
     fn rowStyle(self: *const Select, index: usize) Style {
@@ -871,10 +1120,11 @@ pub const Select = struct {
             const details = if (self.details_above) popup.firstChild() else popup.lastChild();
             if (details) |node| node.setTextContent(self.items.items[self.active.?].description) catch {};
         }
+        const doc = popup.ownerDocument();
         for (self.popup_rows.items, 0..) |row, offset| {
             const index = self.first_visible + offset;
             if (index >= self.items.items.len) break;
-            row.setStyle(self.rowStyle(index)) catch {};
+            row.setStyle(self.rowStyleFor(doc, index)) catch {};
         }
     }
 
@@ -896,6 +1146,26 @@ pub const Select = struct {
         // Replace the window contents; the popup frame itself keeps its size.
         popup.clearChildren();
         self.populateRows(doc, popup) catch {};
+    }
+
+    fn popupOptionAtEvent(self: *const Select, event: *const MouseEvent) ?usize {
+        const popup = self.currentPopup() orelse return null;
+        const doc = popup.ownerDocument();
+        if (doc.viewport.mode == .gui and event.has_client_coords) {
+            const rect = popup.boundingRect();
+            const px = event.client_x;
+            const py = event.client_y;
+            const inner_left: f32 = @floatCast(rect.floatX() + gui_popup_border + gui_popup_pad);
+            const inner_right: f32 = @floatCast(rect.floatRight() - gui_popup_border - gui_popup_pad);
+            if (px < inner_left or px >= inner_right) return null;
+            if (py < self.gui_popup_rows_top) return null;
+            const slot: usize = @intFromFloat(@floor((py - self.gui_popup_rows_top) / gui_row_height));
+            if (slot >= self.visible_rows) return null;
+            const index = self.first_visible + slot;
+            if (index >= self.items.items.len) return null;
+            return index;
+        }
+        return self.popupOptionAt(event.x, event.y);
     }
 
     fn popupOptionAt(self: *const Select, x: usize, y: usize) ?usize {
@@ -957,7 +1227,7 @@ fn onPopupMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
     // Clicking the list must not move focus off the select, so the popup is
     // still driven by the control's key listener.
     event.preventDefault();
-    const index = self.popupOptionAt(event.x, event.y) orelse return;
+    const index = self.popupOptionAtEvent(event) orelse return;
     event.stopPropagation();
     const disabled = self.items.items[index].disabled;
     self.closePopup();
@@ -966,7 +1236,7 @@ fn onPopupMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
 
 fn onPopupMouseMove(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
-    const index = self.popupOptionAt(event.x, event.y) orelse return;
+    const index = self.popupOptionAtEvent(event) orelse return;
     if (self.items.items[index].disabled or self.active == index) return;
     self.active = index;
     self.styleRows();

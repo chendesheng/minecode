@@ -111,6 +111,8 @@ pub const AnchorAxisAlignment = enum { vertical, horizontal };
 /// `IPopupOptions` plus terminal sizing/theming and browser-context-view
 /// rect anchoring.
 pub const Options = struct {
+    pub const AnchorPx = struct { x: f32, y: f32 };
+
     /// `IPopupOptions.x`; null anchors at 0 because the terminal has no cursor
     /// position service.
     x: ?usize = null,
@@ -124,6 +126,9 @@ pub const Options = struct {
     anchor_alignment: AnchorAlignment = .left,
     anchor_position: AnchorPosition = .below,
     anchor_axis: AnchorAxisAlignment = .vertical,
+    /// Optional logical-pixel anchor for GUI hosts (takes precedence over
+    /// cell-based `x`/`y` when mounted in a GUI document).
+    anchor_px: ?AnchorPx = null,
     min_width: usize = 20,
     max_width: usize = 60,
     theme: Theme = .{},
@@ -137,6 +142,26 @@ const check_width: usize = 1;
 const check_gap: usize = 1;
 const label_offset: usize = left_padding + check_width + check_gap;
 const right_padding: usize = 1;
+
+const gui_menu_pad: f32 = 4.0;
+const gui_menu_border: f32 = 1.0;
+const gui_item_height: f32 = 26.0;
+const gui_sep_height: f32 = 9.0;
+const gui_menu_bg = style.Color{ .r = 30, .g = 30, .b = 36 };
+const gui_menu_border_col = style.Color{ .r = 62, .g = 62, .b = 74 };
+const gui_menu_sep_col = style.Color{ .r = 52, .g = 52, .b = 64 };
+const gui_menu_accent = style.Color{ .r = 47, .g = 129, .b = 247 };
+
+const GuiRect = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    w: f32 = 0,
+    h: f32 = 0,
+
+    fn contains(self: GuiRect, px: f32, py: f32) bool {
+        return px >= self.x and px < self.x + self.w and py >= self.y and py < self.y + self.h;
+    }
+};
 
 const LayoutRect = struct {
     x: usize = 0,
@@ -259,6 +284,8 @@ const Level = struct {
     /// clears it so the window can move while the selection stays off-screen.
     reveal_focus: bool = true,
     rect: LayoutRect = .{},
+    gui_rect: GuiRect = .{},
+    gui_inner_w: f32 = 0,
 };
 
 const Press = union(enum) {
@@ -277,6 +304,9 @@ pub const ContextMenu = struct {
     open: bool = false,
     viewport_cols: usize = 0,
     viewport_rows: usize = 0,
+    gui_mode: bool = false,
+    gui_vp_w: f32 = 0,
+    gui_vp_h: f32 = 0,
     pressed: Press = .none,
     mounted_doc: ?*dom.Document = null,
     mounted_generation: u64 = 0,
@@ -806,6 +836,7 @@ pub const ContextMenu = struct {
     pub fn handleMouse(self: *ContextMenu, mouse_event: *const event.MouseEvent) Action {
         if (!self.open) return .none;
         const mods = eventFromMods(mouse_event.mods);
+        const use_gui = self.gui_mode and mouse_event.has_client_coords;
 
         switch (mouse_event.kind) {
             .cancel => {
@@ -813,24 +844,48 @@ pub const ContextMenu = struct {
                 return .none;
             },
             .down => {
-                if (self.hitItem(mouse_event.x, mouse_event.y)) |hit| {
-                    if (self.isFocusable(hit.level, hit.index)) {
-                        self.setFocus(hit.level, hit.index);
-                        self.pressed = .{ .item = .{ .level = hit.level, .index = hit.index } };
+                const hit = if (use_gui)
+                    self.hitItemGui(mouse_event.client_x, mouse_event.client_y)
+                else
+                    self.hitItem(mouse_event.x, mouse_event.y);
+                if (hit) |h| {
+                    if (self.isFocusable(h.level, h.index)) {
+                        self.setFocus(h.level, h.index);
+                        self.pressed = .{ .item = .{ .level = h.level, .index = h.index } };
                     } else {
                         self.pressed = .none;
                     }
                 } else {
-                    self.pressed = .outside;
+                    const inside_any = if (use_gui)
+                        self.levelAtGui(mouse_event.client_x, mouse_event.client_y) != null
+                    else
+                        self.levelAt(mouse_event.x, mouse_event.y) != null;
+                    self.pressed = if (inside_any) .none else .outside;
                 }
                 return .none;
             },
             .move => {
-                self.hover(mouse_event.x, mouse_event.y);
+                if (use_gui) {
+                    self.hoverGui(mouse_event.client_x, mouse_event.client_y);
+                } else {
+                    self.hover(mouse_event.x, mouse_event.y);
+                }
                 return .none;
             },
-            .up => return self.mouseRelease(mouse_event.x, mouse_event.y, mods),
-            .click => return self.mouseClick(mouse_event.x, mouse_event.y, mods),
+            .up => {
+                const hit = if (use_gui)
+                    self.hitItemGui(mouse_event.client_x, mouse_event.client_y)
+                else
+                    self.hitItem(mouse_event.x, mouse_event.y);
+                return self.mouseReleaseHit(hit, mods);
+            },
+            .click => {
+                const hit = if (use_gui)
+                    self.hitItemGui(mouse_event.client_x, mouse_event.client_y)
+                else
+                    self.hitItem(mouse_event.x, mouse_event.y);
+                return self.mouseReleaseHit(hit, mods);
+            },
             .dblclick => return .none,
             .wheel => {
                 self.wheel(mouse_event);
@@ -842,6 +897,14 @@ pub const ContextMenu = struct {
     pub fn pointerAt(self: *ContextMenu, x: usize, y: usize) style.Pointer {
         if (!self.open) return .default;
         if (self.hitItem(x, y)) |hit| {
+            if (self.isFocusable(hit.level, hit.index)) return .pointer;
+        }
+        return .default;
+    }
+
+    pub fn pointerAtLogical(self: *ContextMenu, x: f32, y: f32) style.Pointer {
+        if (!self.open) return .default;
+        if (self.hitItemGui(x, y)) |hit| {
             if (self.isFocusable(hit.level, hit.index)) return .pointer;
         }
         return .default;
@@ -973,6 +1036,12 @@ pub const ContextMenu = struct {
     }
 
     fn relayout(self: *ContextMenu) void {
+        if (self.mounted_doc) |doc| {
+            if (doc.viewport.mode == .gui) {
+                self.syncDom() catch {};
+                return;
+            }
+        }
         if (self.viewport_cols == 0 or self.viewport_rows == 0) return;
         self.layout(self.viewport_cols, self.viewport_rows);
         if (self.mounted_doc != null) self.syncDom() catch {};
@@ -994,8 +1063,257 @@ pub const ContextMenu = struct {
             .z_index = overlay_z_index,
         });
         if (!self.open or self.levels.items.len == 0) return;
+        if (doc.viewport.mode == .gui) {
+            self.gui_mode = true;
+            self.gui_vp_w = @floatCast(doc.viewport.width.toFloat());
+            self.gui_vp_h = @floatCast(doc.viewport.height.toFloat());
+            self.layoutGui(doc);
+            for (self.levels.items) |*level| try self.appendLevelDomGui(doc, layer, level);
+            return;
+        }
+        self.gui_mode = false;
         self.layout(doc.cols, doc.rows);
         for (self.levels.items) |*level| try self.appendLevelDom(doc, layer, level, cell_borders);
+    }
+
+    fn guiItemHeight(item: *const Item) f32 {
+        return if (item.type == .separator) gui_sep_height else gui_item_height;
+    }
+
+    fn layoutGui(self: *ContextMenu, doc: *const dom.Document) void {
+        const vp_w = self.gui_vp_w;
+        const vp_h = self.gui_vp_h;
+        if (vp_w <= 20.0 or vp_h <= 20.0 or self.levels.items.len == 0) return;
+        const chrome: f32 = (gui_menu_pad + gui_menu_border) * 2.0;
+        const font = @import("../text/engine.zig").FontDesc{ .family = .system_ui, .size_px = 13.0 };
+        const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+        const cell_h: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_height.toFloat())));
+        const min_inner_w: f32 = @max(160.0, @as(f32, @floatFromInt(self.options.min_width)) * 7.5);
+        const max_inner_w: f32 = @min(@max(min_inner_w, @as(f32, @floatFromInt(self.options.max_width)) * 8.0), vp_w - chrome - 8.0);
+
+        for (self.levels.items) |*level| {
+            var natural_w: f32 = min_inner_w;
+            var total_h: f32 = 0.0;
+            for (level.items) |*item| {
+                total_h += guiItemHeight(item);
+                if (item.type == .separator) continue;
+                var w: f32 = 16.0 + 18.0 + @as(f32, @floatCast(doc.measureTextLogical(font, item.label).toFloat())) + 16.0;
+                if (item.accelerator.len > 0) {
+                    w += 20.0 + @as(f32, @floatCast(doc.measureTextLogical(font, item.accelerator).toFloat()));
+                }
+                if (item.submenu.len > 0) w += 18.0;
+                natural_w = @max(natural_w, w);
+            }
+            const inner_w = std.math.clamp(natural_w, min_inner_w, max_inner_w);
+            const max_content_h = @max(gui_item_height, vp_h - chrome - 8.0);
+            // Compute how many items fit from scroll_top.
+            var vis: usize = 0;
+            var content_h: f32 = 0.0;
+            if (level.scroll_top >= level.items.len) level.scroll_top = 0;
+            for (level.items[level.scroll_top..]) |*item| {
+                const ih = guiItemHeight(item);
+                if (vis > 0 and content_h + ih > max_content_h) break;
+                content_h += ih;
+                vis += 1;
+            }
+            level.visible = vis;
+            level.gui_inner_w = inner_w;
+            level.gui_rect.w = inner_w + chrome;
+            level.gui_rect.h = content_h + chrome;
+        }
+
+        const root = &self.levels.items[0];
+        var rx: f32 = 0;
+        var ry: f32 = 0;
+        if (self.options.anchor_px) |ap| {
+            rx = ap.x;
+            ry = ap.y;
+        } else if (self.options.anchor) |anchor| {
+            rx = @as(f32, @floatFromInt(anchor.x)) * cell_w;
+            ry = @as(f32, @floatFromInt(anchor.y + anchor.height)) * cell_h + 4.0;
+        } else {
+            rx = @as(f32, @floatFromInt(self.options.x orelse 0)) * cell_w;
+            ry = @as(f32, @floatFromInt(self.options.y orelse 0)) * cell_h;
+        }
+        root.gui_rect.x = std.math.clamp(rx, 4.0, @max(4.0, vp_w - root.gui_rect.w - 4.0));
+        root.gui_rect.y = std.math.clamp(ry, 4.0, @max(4.0, vp_h - root.gui_rect.h - 4.0));
+
+        var li: usize = 1;
+        while (li < self.levels.items.len) : (li += 1) {
+            const parent = &self.levels.items[li - 1];
+            const child = &self.levels.items[li];
+            const owner = child.owner_index orelse 0;
+            var owner_y = parent.gui_rect.y + gui_menu_border + gui_menu_pad;
+            if (owner >= parent.scroll_top) {
+                var idx = parent.scroll_top;
+                while (idx < owner and idx < parent.items.len) : (idx += 1) {
+                    owner_y += guiItemHeight(&parent.items[idx]);
+                }
+            }
+            var cx = parent.gui_rect.x + parent.gui_rect.w + 2.0;
+            if (cx + child.gui_rect.w > vp_w - 4.0) {
+                cx = @max(4.0, parent.gui_rect.x - child.gui_rect.w - 2.0);
+            }
+            const cy = std.math.clamp(owner_y - gui_menu_border - gui_menu_pad, 4.0, @max(4.0, vp_h - child.gui_rect.h - 4.0));
+            child.gui_rect.x = cx;
+            child.gui_rect.y = cy;
+        }
+    }
+
+    fn appendLevelDomGui(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        layer: *dom.Node,
+        level: *const Level,
+    ) !void {
+        const rect = level.gui_rect;
+        if (rect.w <= 0 or rect.h <= 0) return;
+        const theme = self.options.theme;
+        const chrome: f32 = (gui_menu_pad + gui_menu_border) * 2.0;
+        const frame = try doc.createElement(.div);
+        try frame.setTestId("context-menu");
+        try frame.setStyle(.{
+            .position = .absolute,
+            .left = .{ .px = rect.x },
+            .top = .{ .px = rect.y },
+            .width = .{ .px = level.gui_inner_w },
+            .height = .{ .px = @max(1.0, rect.h - chrome) },
+            .padding = style.EdgeDecl.allPx(gui_menu_pad),
+            .border = style.EdgeDecl.allPx(gui_menu_border),
+            .border_style = .rounded,
+            .border_color = gui_menu_border_col,
+            .border_radius = style.CornerRadiiDecl.all(8),
+            .box_shadow = .{
+                .offset_y = 10.0,
+                .blur_radius = 26.0,
+                .color = .{ .r = 0, .g = 0, .b = 0, .a = 155 },
+            },
+            .display = .flex,
+            .flex_direction = .column,
+            .background = gui_menu_bg,
+            .color = theme.foreground,
+            .font_family = .system_ui,
+            .font_size = 13.0,
+            .line_height = .normal,
+            .overflow = .hidden,
+        });
+        _ = try layer.appendChild(frame);
+
+        var row_index: usize = 0;
+        while (row_index < level.visible) : (row_index += 1) {
+            const index = level.scroll_top + row_index;
+            if (index >= level.items.len) break;
+            try self.appendItemDomGui(doc, frame, level, &level.items[index], index);
+        }
+    }
+
+    fn appendItemDomGui(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        frame: *dom.Node,
+        level: *const Level,
+        item: *const Item,
+        index: usize,
+    ) !void {
+        const theme = self.options.theme;
+        if (item.type == .separator) {
+            const sep_wrap = try doc.createElement(.div);
+            try sep_wrap.setStyle(.{
+                .display = .flex,
+                .align_items = .center,
+                .height = .{ .px = gui_sep_height },
+                .flex_shrink = 0,
+                .padding = .{ .top = 0, .right = 8, .bottom = 0, .left = 8, .unit = .px },
+            });
+            const line = try doc.createElement(.div);
+            try line.setStyle(.{
+                .width = .{ .percent = 100 },
+                .height = .{ .px = 1.0 },
+                .background = gui_menu_sep_col,
+            });
+            _ = try sep_wrap.appendChild(line);
+            _ = try frame.appendChild(sep_wrap);
+            return;
+        }
+
+        const selected = level.focused != null and level.focused.? == index;
+        const enabled = item.enabled;
+        const fg = if (!enabled)
+            style.Color{ .r = 112, .g = 112, .b = 124 }
+        else if (selected)
+            style.Color{ .r = 255, .g = 255, .b = 255 }
+        else
+            style.Color{ .r = 232, .g = 232, .b = 240 };
+
+        const row = try doc.createElement(.div);
+        try row.setAttribute("role", "menuitem");
+        try row.setStyle(.{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .height = .{ .px = gui_item_height },
+            .flex_shrink = 0,
+            .padding = .{ .top = 0, .right = 8, .bottom = 0, .left = 8, .unit = .px },
+            .border_radius = style.CornerRadiiDecl.all(5),
+            .background = if (selected and enabled) gui_menu_accent else null,
+            .color = fg,
+            .dim = !enabled,
+            .pointer = if (enabled) .pointer else .default,
+            .overflow = .hidden,
+        });
+        _ = try frame.appendChild(row);
+
+        const indicator = try doc.createElement(.span);
+        try indicator.setStyle(.{
+            .width = .{ .px = 18.0 },
+            .flex_shrink = 0,
+            .white_space = .pre,
+        });
+        if (item.checked) {
+            _ = try indicator.appendText(if (item.type == .radio) theme.radio_text else theme.check_text);
+        }
+        _ = try row.appendChild(indicator);
+
+        const label = try doc.createElement(.span);
+        try label.setStyle(.{
+            .flex_grow = 1,
+            .flex_shrink = 1,
+            .white_space = .nowrap,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+        });
+        if (item.label.len > 0) _ = try label.appendText(item.label);
+        _ = try row.appendChild(label);
+
+        if (item.accelerator.len > 0) {
+            const accel = try doc.createElement(.span);
+            try accel.setStyle(.{
+                .margin = .{ .left = .{ .px = 16.0 } },
+                .flex_shrink = 0,
+                .white_space = .nowrap,
+                .font_size = 12.0,
+                .color = if (!enabled)
+                    style.Color{ .r = 100, .g = 100, .b = 112 }
+                else if (selected)
+                    style.Color{ .r = 228, .g = 238, .b = 255 }
+                else
+                    style.Color{ .r = 148, .g = 148, .b = 164 },
+            });
+            _ = try accel.appendText(item.accelerator);
+            _ = try row.appendChild(accel);
+        }
+
+        if (item.submenu.len > 0) {
+            const arrow = try doc.createElement(.span);
+            try arrow.setStyle(.{
+                .margin = .{ .left = .{ .px = 10.0 } },
+                .flex_shrink = 0,
+                .white_space = .nowrap,
+                .color = if (selected) style.Color{ .r = 255, .g = 255, .b = 255 } else style.Color{ .r = 152, .g = 152, .b = 168 },
+            });
+            _ = try arrow.appendText(theme.submenu_text);
+            _ = try row.appendChild(arrow);
+        }
     }
 
     fn appendLevelDom(
@@ -1271,44 +1589,23 @@ pub const ContextMenu = struct {
         if (item.submenu.len > 0) _ = self.openSubmenu(level_index, index, false);
     }
 
-    fn mouseRelease(self: *ContextMenu, x: usize, y: usize, mods: Event) Action {
-        const pressed = self.pressed;
-        self.pressed = .none;
-
-        if (pressed == .outside) {
-            self.close();
-            return .closed;
-        }
-
-        const hit = self.hitItem(x, y);
-        switch (pressed) {
-            .item => |press| {
-                if (hit) |current| {
-                    if (current.level == press.level and current.index == press.index) {
-                        return self.activateOrOpen(current.level, current.index, mods);
-                    }
-                }
-                return .none;
-            },
-            .outside => unreachable,
-            .none => {
-                if (hit) |current| {
-                    return self.activateOrOpen(current.level, current.index, mods);
-                }
-                self.close();
-                return .closed;
-            },
-        }
+    fn hoverGui(self: *ContextMenu, px: f32, py: f32) void {
+        const hit = self.hitItemGui(px, py) orelse return;
+        if (!self.isFocusable(hit.level, hit.index)) return;
+        self.setFocus(hit.level, hit.index);
+        const item = &self.levels.items[hit.level].items[hit.index];
+        if (item.submenu.len > 0) _ = self.openSubmenu(hit.level, hit.index, false);
     }
 
-    fn mouseClick(self: *ContextMenu, x: usize, y: usize, mods: Event) Action {
+    fn mouseReleaseHit(self: *ContextMenu, hit: ?Hit, mods: Event) Action {
         const pressed = self.pressed;
         self.pressed = .none;
+
         if (pressed == .outside) {
             self.close();
             return .closed;
         }
-        const hit = self.hitItem(x, y);
+
         switch (pressed) {
             .item => |press| {
                 if (hit) |current| {
@@ -1357,6 +1654,38 @@ pub const ContextMenu = struct {
         const level_index = self.levelAt(x, y) orelse return null;
         const index = self.itemAt(level_index, x, y) orelse return null;
         return .{ .level = level_index, .index = index };
+    }
+
+    fn hitItemGui(self: *const ContextMenu, px: f32, py: f32) ?Hit {
+        const level_index = self.levelAtGui(px, py) orelse return null;
+        const index = self.itemAtGui(level_index, px, py) orelse return null;
+        return .{ .level = level_index, .index = index };
+    }
+
+    fn levelAtGui(self: *const ContextMenu, px: f32, py: f32) ?usize {
+        var i = self.levels.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (self.levels.items[i].gui_rect.contains(px, py)) return i;
+        }
+        return null;
+    }
+
+    fn itemAtGui(self: *const ContextMenu, level_index: usize, px: f32, py: f32) ?usize {
+        const level = &self.levels.items[level_index];
+        const inner_x = level.gui_rect.x + gui_menu_border + gui_menu_pad;
+        if (px < inner_x or px >= inner_x + level.gui_inner_w) return null;
+        var y = level.gui_rect.y + gui_menu_border + gui_menu_pad;
+        if (py < y) return null;
+        var row_i: usize = 0;
+        while (row_i < level.visible) : (row_i += 1) {
+            const idx = level.scroll_top + row_i;
+            if (idx >= level.items.len) break;
+            const ih = guiItemHeight(&level.items[idx]);
+            if (py >= y and py < y + ih) return idx;
+            y += ih;
+        }
+        return null;
     }
 
     fn levelAt(self: *const ContextMenu, x: usize, y: usize) ?usize {
@@ -1460,7 +1789,7 @@ fn eventFromMods(mods: event.Modifiers) Event {
         .shift_key = mods.shift,
         .ctrl_key = mods.ctrl,
         .alt_key = mods.alt,
-        .meta_key = false,
+        .meta_key = mods.meta,
     };
 }
 

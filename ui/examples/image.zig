@@ -156,10 +156,11 @@ fn build(
     size: common.Size,
 ) !void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
-    const enabled = scene.runtime.enabled();
+    const kitty_enabled = scene.runtime.enabled();
+    const enabled = doc.supportsImages();
     const inline_rows = imageRows(scene, inline_cols);
 
-    if (enabled) {
+    if (kitty_enabled) {
         // The inline image is host-provided content (`setImage`), so the scene
         // transmits and places it itself.
         try scene.runtime.transmitRgba(scene.inline_image_id, demo_width, demo_height, scene.pixels);
@@ -277,7 +278,7 @@ fn build(
             .width = .{ .cells = @floatFromInt(inline_cols) },
             .height = .{ .cells = @floatFromInt(inline_rows) },
         });
-        if (enabled) {
+        if (kitty_enabled) {
             try inline_image.setImage(.{
                 .image_id = scene.inline_image_id,
                 .width = inline_cols,

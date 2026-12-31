@@ -504,7 +504,7 @@ pub const InputBox = struct {
         self.releaseNode();
         self.node = root.retain();
         self.document_generation = doc.currentGeneration();
-        try root.setStyle(self.rootStyle(text_width));
+        try root.setStyle(self.rootStyleFor(doc, text_width));
         // A click places the caret; dragging with the button held selects.
         // The press is not canceled, so the host's press-to-focus still runs.
         // A horizontal wheel scrolls the visible window.
@@ -532,7 +532,7 @@ pub const InputBox = struct {
         const text_width = self.textWidth(width);
         if (self.multiline) self.updateMultilineMetrics(root.ownerDocument(), text_width);
         root.setFocusable(self.enabled);
-        try root.setStyle(self.rootStyle(text_width));
+        try root.setStyle(self.rootStyleFor(root.ownerDocument(), text_width));
         root.clearChildren();
         try self.renderContents(root, text_width);
     }
@@ -768,7 +768,10 @@ pub const InputBox = struct {
         if (show_caret) {
             const bounds = node.boundingRect();
             if (!bounds.isEmpty()) {
-                const inset = doc.viewport.cell_width.mulUsize(self.textInset());
+                const inset = if (doc.viewport.mode == .gui)
+                    self.guiLeftInset()
+                else
+                    doc.viewport.cell_width.mulUsize(self.textInset());
                 const w = if (doc.viewport.mode == .gui)
                     style_mod.LayoutUnit.fromFloat(2.0)
                 else
@@ -824,7 +827,10 @@ pub const InputBox = struct {
                 const bounds = root.boundingRect();
                 const left = bounds.x.snap();
                 const use_gui_coords = doc.viewport.mode == .gui and event.has_client_coords;
-                const content_left = bounds.x.add(doc.viewport.cell_width.mulUsize(self.textInset()));
+                const content_left = if (use_gui_coords)
+                    bounds.x.add(self.guiLeftInset())
+                else
+                    bounds.x.add(doc.viewport.cell_width.mulUsize(self.textInset()));
                 // The text starts after the border and left padding.
                 const local = event.x -| (left + self.textInset());
 
@@ -1276,12 +1282,78 @@ pub const InputBox = struct {
         return if (self.borderless) 0 else 2;
     }
 
+    fn guiLeftInset(self: *const InputBox) style_mod.LayoutUnit {
+        // 1px border + horizontal padding (10px framed, 8px dense).
+        return style_mod.LayoutUnit.fromFloat(if (self.borderless) @as(f64, 9.0) else @as(f64, 11.0));
+    }
+
     fn backgroundFor(self: *const InputBox, focused: bool) ?Color {
         return if (focused) self.focus_background orelse self.background else self.background;
     }
 
     fn borderColorFor(self: *const InputBox, focused: bool) ?Color {
         return if (focused) self.focus_border_color orelse self.border_color else self.border_color;
+    }
+
+    const gui_input_bg = Color{ .r = 32, .g = 32, .b = 40 };
+    const gui_input_focus_bg = Color{ .r = 28, .g = 30, .b = 38 };
+    const gui_input_disabled_bg = Color{ .r = 24, .g = 24, .b = 30 };
+    const gui_input_border = Color{ .r = 66, .g = 66, .b = 78 };
+    const gui_input_focus_border = Color{ .r = 47, .g = 129, .b = 247 };
+    const gui_dense_bg = Color{ .r = 28, .g = 28, .b = 36 };
+    const gui_dense_focus_bg = Color{ .r = 34, .g = 38, .b = 50 };
+    const gui_dense_border = Color{ .r = 52, .g = 52, .b = 64 };
+
+    fn rootStyleFor(self: *const InputBox, doc: *const Document, text_width: usize) style_mod.Style {
+        if (doc.viewport.mode == .gui) {
+            const pad_x: f32 = if (self.borderless) 8.0 else 10.0;
+            const height_px: f32 = if (self.multiline)
+                @max(68.0, @as(f32, @floatFromInt(self.content_rows)) * @as(f32, @floatCast(doc.viewport.cell_height.toFloat())))
+            else if (self.borderless)
+                24.0
+            else
+                30.0;
+            const bg: Color = if (!self.enabled)
+                gui_input_disabled_bg
+            else if (self.borderless)
+                (if (self.focused) gui_dense_focus_bg else gui_dense_bg)
+            else
+                (if (self.focused) gui_input_focus_bg else gui_input_bg);
+            const border_col: Color = if (!self.enabled)
+                Color{ .r = 50, .g = 50, .b = 60 }
+            else if (self.focused)
+                gui_input_focus_border
+            else if (self.borderless)
+                gui_dense_border
+            else
+                gui_input_border;
+            const fg: Color = if (self.enabled)
+                self.color orelse Color{ .r = 236, .g = 236, .b = 244 }
+            else
+                Color{ .r = 124, .g = 124, .b = 138 };
+            return .{
+                .display = if (self.multiline) .block else .flex,
+                .align_items = if (self.multiline) null else .center,
+                .height = .{ .px = height_px },
+                .padding = if (self.multiline)
+                    .{ .top = 8, .right = pad_x, .bottom = 8, .left = pad_x, .unit = .px }
+                else
+                    .{ .top = 0, .right = pad_x, .bottom = 0, .left = pad_x, .unit = .px },
+                .border = style_mod.EdgeDecl.allPx(1),
+                .border_style = .rounded,
+                .border_color = border_col,
+                .border_radius = style_mod.CornerRadiiDecl.all(if (self.borderless) 5 else 6),
+                .overflow = .hidden,
+                .color = fg,
+                .background = bg,
+                .font_family = .system_ui,
+                .font_size = if (self.borderless) 12.5 else 13.5,
+                .white_space = .pre,
+                .dim = !self.enabled,
+                .pointer = if (self.enabled) .text else .default,
+            };
+        }
+        return self.rootStyle(text_width);
     }
 
     fn rootStyle(self: *const InputBox, text_width: usize) style_mod.Style {
@@ -1313,7 +1385,26 @@ pub const InputBox = struct {
     /// and background.
     fn updateRootStyle(self: *InputBox) void {
         const node = self.currentNode() orelse return;
+        const doc = node.ownerDocument();
         var style = node.style();
+        if (doc.viewport.mode == .gui) {
+            style.background = if (!self.enabled)
+                gui_input_disabled_bg
+            else if (self.borderless)
+                (if (self.focused) gui_dense_focus_bg else gui_dense_bg)
+            else
+                (if (self.focused) gui_input_focus_bg else gui_input_bg);
+            style.border_color = if (!self.enabled)
+                Color{ .r = 50, .g = 50, .b = 60 }
+            else if (self.focused)
+                gui_input_focus_border
+            else if (self.borderless)
+                gui_dense_border
+            else
+                gui_input_border;
+            node.setStyle(style) catch {};
+            return;
+        }
         if (self.focused) {
             if (self.focus_background) |color| style.background = color;
         } else if (self.background) |color| {

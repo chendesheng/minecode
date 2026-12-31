@@ -220,6 +220,9 @@ pub fn build(b: *std.Build) void {
         });
         const minimist = minimist_dep.module("minimist");
         addPackageSteps(b, "ui", ui_dep);
+        if (ui_dep.builder.top_level_steps.get("gui-examples")) |gui_examples| {
+            b.step("gui-examples", gui_examples.description).dependOn(&gui_examples.step);
+        }
         addPackageSteps(b, "textmate", vscode_textmate_dep);
         addPackageSteps(b, "minimist", minimist_dep);
         const servers = LanguageServers.init(b, target, optimize, onig);

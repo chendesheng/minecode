@@ -212,6 +212,10 @@ fn build(
     size: common.Size,
 ) !void {
     const app: *App = @ptrCast(@alignCast(context orelse return));
+    if (doc.viewport.mode == .gui) {
+        try buildGui(app, doc, parent);
+        return;
+    }
 
     const root = try common.addBox(doc, parent, .{
         .position = .absolute,
@@ -320,4 +324,167 @@ fn appendField(
     // Restore keyboard focus after a rebuild; the runner rebuilds after each
     // handled key or mouse action.
     if (app.active == kind) _ = doc.focus(node);
+}
+
+fn buildGui(
+    app: *App,
+    doc: *ui.Document,
+    parent: *ui.Node,
+) !void {
+    const root = try common.addBox(doc, parent, .{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .flex_direction = .column,
+        .background = common.rgb(18, 18, 22),
+        .font_family = .system_ui,
+        .font_size = 13.5,
+        .overflow = .hidden,
+    });
+
+    const page = try common.addBox(doc, root, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .flex_grow = 1,
+        .padding = .{ .top = 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
+        .overflow = .hidden,
+    });
+
+    // Page title
+    const title = try common.addBox(doc, page, .{
+        .margin = .{ .bottom = .{ .px = 16 } },
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, title, "Text", .{
+        .color = common.rgb(242, 242, 248),
+        .bold = true,
+        .font_family = .system_ui,
+        .font_size = 22.0,
+    });
+
+    // Native macOS Form card
+    const card = try common.addBox(doc, page, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .max_width = .{ .px = 680 },
+        .padding = .{ .top = 20, .right = 22, .bottom = 20, .left = 22, .unit = .px },
+        .border = ui.EdgeDecl.allPx(1),
+        .border_style = .rounded,
+        .border_color = common.rgb(46, 46, 56),
+        .border_radius = ui.style.CornerRadiiDecl.all(10),
+        .box_shadow = .{
+            .offset_y = 4.0,
+            .blur_radius = 18.0,
+            .color = .{ .r = 0, .g = 0, .b = 0, .a = 90 },
+        },
+        .background = common.rgb(24, 24, 30),
+        .flex_shrink = 0,
+    });
+
+    const sec_form = try common.addBox(doc, card, .{
+        .margin = .{ .bottom = .{ .px = 14 } },
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, sec_form, "Form", .{
+        .color = common.rgb(236, 236, 244),
+        .bold = true,
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+
+    try appendGuiField(app, doc, card, .filter, "Compact dense toolbar field — Tab to move focus, Enter/Esc to report.");
+
+    const divider = try common.addBox(doc, card, .{
+        .height = .{ .px = 1 },
+        .background = common.rgb(42, 42, 52),
+        .margin = .{ .top = .{ .px = 4 }, .bottom = .{ .px = 14 } },
+        .flex_shrink = 0,
+    });
+    _ = divider;
+
+    for (form_fields) |kind| {
+        const hint: ?[]const u8 = switch (kind) {
+            .email => "Press Enter to submit or Escape to report cancel.",
+            else => null,
+        };
+        try appendGuiField(app, doc, card, kind, hint);
+    }
+
+    // Bottom status bar
+    const status_bar = try common.addBox(doc, root, .{
+        .height = .{ .px = 28 },
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .padding = .{ .left = 16, .right = 16, .unit = .px },
+        .border = .{ .top = 1, .unit = .px },
+        .border_color = common.rgb(42, 42, 52),
+        .background = common.rgb(22, 22, 28),
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, status_bar, app.statusText(), .{
+        .color = common.rgb(164, 164, 180),
+        .font_family = .system_ui,
+        .font_size = 12.0,
+        .white_space = .nowrap,
+    });
+}
+
+fn appendGuiField(
+    app: *App,
+    doc: *ui.Document,
+    card: *ui.Node,
+    kind: FieldKind,
+    helper_text: ?[]const u8,
+) !void {
+    const index = @backingInt(kind);
+    const field = &app.fields[index];
+    const is_dense = kind == .filter;
+    const is_disabled = kind == .disabled;
+
+    const row = try common.addBox(doc, card, .{
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .margin = .{ .bottom = .{ .px = if (helper_text != null) 4 else 12 } },
+        .flex_shrink = 0,
+    });
+
+    const lbl = try common.addBox(doc, row, .{
+        .width = .{ .px = 84 },
+        .flex_shrink = 0,
+        .margin = .{ .right = .{ .px = 14 } },
+        .text_align = .right,
+    });
+    _ = try common.addText(doc, lbl, labels[index], .{
+        .color = if (is_disabled) common.rgb(120, 120, 134) else common.rgb(218, 218, 230),
+        .font_family = .system_ui,
+        .font_size = if (is_dense) 12.5 else 13.5,
+    });
+
+    const input_wrap = try common.addBox(doc, row, .{
+        .flex_grow = 1,
+        .min_width = .{ .px = 120 },
+    });
+
+    app.inputs[index].focused = app.active == kind;
+    const node = try app.inputs[index].build(doc, 64);
+    _ = try input_wrap.appendChild(node);
+    try node.addEventListener(.{ .context = field, .focus = onFieldFocus });
+    if (app.active == kind) _ = doc.focus(node);
+
+    if (helper_text) |hint| {
+        const helper_row = try common.addBox(doc, card, .{
+            .margin = .{ .left = .{ .px = 98 }, .bottom = .{ .px = 12 } },
+            .flex_shrink = 0,
+        });
+        _ = try common.addText(doc, helper_row, hint, .{
+            .color = common.rgb(132, 132, 148),
+            .font_family = .system_ui,
+            .font_size = 11.5,
+        });
+    }
 }

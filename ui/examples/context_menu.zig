@@ -61,8 +61,14 @@ const App = struct {
     }
 
     fn openMenu(self: *App) void {
+        self.openMenuAt(null);
+    }
+
+    fn openMenuAt(self: *App, click_px: ?ui.contextmenu.Options.AnchorPx) void {
         self.destroyMenu();
         const button = self.button orelse return;
+        const doc = button.ownerDocument();
+        const is_gui = doc.viewport.mode == .gui;
         const rect = button.boundingRect();
         var x = ui.cell.snap(rect.floatX());
         var y = ui.cell.snap(rect.floatY() + rect.floatH());
@@ -70,6 +76,13 @@ const App = struct {
             x = 2;
             y = 5;
         }
+        const anchor_px: ?ui.contextmenu.Options.AnchorPx = if (is_gui)
+            (click_px orelse .{
+                .x = @floatCast(rect.floatX()),
+                .y = @floatCast(rect.floatBottom() + 4.0),
+            })
+        else
+            null;
 
         const submenu = [_]ui.ContextMenuItem{
             .{
@@ -152,11 +165,18 @@ const App = struct {
             .{
                 .x = x,
                 .y = y,
+                .anchor_px = anchor_px,
                 .min_width = 24,
                 .max_width = 48,
             },
             .{ .context = self, .callback = onHide },
         ) catch null;
+        if (is_gui) {
+            if (self.menu) |menu| {
+                menu.mount(doc) catch {};
+                if (doc.defaultView()) |win| win.requestPresentation();
+            }
+        }
     }
 };
 
@@ -226,6 +246,18 @@ fn onButtonKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
     if (app.menu != null) return;
     if (!isActivationKey(event)) return;
     app.openMenu();
+    event.stopPropagation();
+    event.preventDefault();
+}
+
+fn onRootMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    if (event.button != .right) return;
+    const app: *App = @ptrCast(@alignCast(context orelse return));
+    if (event.has_client_coords) {
+        app.openMenuAt(.{ .x = event.client_x, .y = event.client_y });
+    } else {
+        app.openMenu();
+    }
     event.stopPropagation();
     event.preventDefault();
 }
@@ -311,7 +343,7 @@ fn build(
         .background = background,
         .overflow = .hidden,
     });
-    try root.addEventListener(.{ .context = app, .key_down = onRootKey });
+    try root.addEventListener(.{ .context = app, .key_down = onRootKey, .mouse_down = onRootMouseDown });
 
     _ = try common.addBox(doc, root, .{
         .position = .absolute,
@@ -330,7 +362,22 @@ fn build(
         .overflow = .hidden,
     }, .{ .color = foreground });
 
-    const button = try common.addBox(doc, root, .{
+    const is_gui = doc.viewport.mode == .gui;
+    const button = try common.addBox(doc, root, if (is_gui) ui.Style{
+        .position = .absolute,
+        .left = .{ .cells = 2 },
+        .top = .{ .cells = 2 },
+        .width = .{ .px = 38 },
+        .height = .{ .px = 26 },
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .border = ui.EdgeDecl.allPx(1),
+        .border_color = common.rgb(86, 86, 98),
+        .border_radius = ui.style.CornerRadiiDecl.all(6),
+        .background = button_background,
+        .pointer = .pointer,
+    } else ui.Style{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 2 },
@@ -410,7 +457,11 @@ fn build(
             .bold = true,
         });
 
-        _ = try common.addLabel(doc, root, "m / ... menu   ↑↓  →  ←  enter  esc   Ctrl-Q quit", .{
+        const hint = if (is_gui)
+            "right-click / m / ... menu   ↑↓  →  ←  enter  esc   Cmd+Q quit"
+        else
+            "m / ... menu   ↑↓  →  ←  enter  esc   Ctrl-Q quit";
+        _ = try common.addLabel(doc, root, hint, .{
             .position = .absolute,
             .left = .{ .cells = 2 },
             .top = .{ .cells = @floatFromInt(size.height - 1) },

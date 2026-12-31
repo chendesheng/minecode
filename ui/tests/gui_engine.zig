@@ -668,3 +668,421 @@ test "GuiHost(Headless): pre preserves newlines, table cells fit code pills, and
     host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = lx, .client_y = ly, .has_client_coords = true, .detail = 1 } });
     try std.testing.expectEqualStrings("https://example.com", host.app.last_opened_url.?);
 }
+
+test "GuiHost(Headless): Select opens logical-pixel popup, hovers, selects, and dismisses outside" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Select GUI", .width = 640, .height = 480 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+
+    var sel = ui.Select.init(allocator);
+    defer sel.deinit();
+    try sel.setOptions(&.{
+        .{ .label = "Auto", .value = "auto" },
+        .{ .label = "Light", .value = "light" },
+        .{ .label = "Dark", .value = "dark" },
+        .{ .label = "Disabled", .value = "disabled", .disabled = true },
+    });
+    _ = sel.select(0);
+
+    const Tracker = struct {
+        changes: usize = 0,
+        fn onChange(ctx: ?*anyopaque, _: *ui.UiEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.changes += 1;
+        }
+    };
+    var tracker = Tracker{};
+
+    const el = try sel.build(doc, 22);
+    try el.setStyle(el.style().merge(.{
+        .position = .absolute,
+        .left = .{ .px = 120 },
+        .top = .{ .px = 60 },
+    }));
+    _ = try root.appendChild(el);
+    try el.addEventListener(.{ .context = &tracker, .change = Tracker.onChange });
+
+    _ = try host.renderFrame();
+    const ctrl_rect = el.boundingRect();
+    try std.testing.expect(ctrl_rect.floatH() >= 26.0);
+    try std.testing.expect(!sel.isOpen());
+
+    // Click the select trigger to open the logical-pixel popup below it.
+    const cx: f32 = @floatCast(ctrl_rect.floatX() + ctrl_rect.floatW() * 0.5);
+    const cy: f32 = @floatCast(ctrl_rect.floatY() + ctrl_rect.floatH() * 0.5);
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true, .detail = 1 } });
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true, .detail = 1 } });
+    try std.testing.expect(sel.isOpen());
+
+    _ = try host.renderFrame();
+    const popup_node = sel.popup.?;
+    const popup_rect = popup_node.boundingRect();
+    try std.testing.expect(popup_rect.floatY() > ctrl_rect.floatBottom());
+
+    // Click the third row ("Dark", index 2) inside the popup.
+    const opt2_x: f32 = @floatCast(popup_rect.floatX() + popup_rect.floatW() * 0.5);
+    const opt2_y: f32 = @floatCast(popup_rect.floatY() + 1.0 + 4.0 + 28.0 * 2.5);
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .move, .client_x = opt2_x, .client_y = opt2_y, .has_client_coords = true } });
+    try std.testing.expectEqual(@as(?usize, 2), sel.active);
+
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = opt2_x, .client_y = opt2_y, .has_client_coords = true, .detail = 1 } });
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = opt2_x, .client_y = opt2_y, .has_client_coords = true, .detail = 1 } });
+    try std.testing.expect(!sel.isOpen());
+    try std.testing.expectEqual(@as(?usize, 2), sel.selectedIndex());
+    try std.testing.expectEqual(@as(usize, 1), tracker.changes);
+
+    // Reopen and click outside to dismiss without changing selection.
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true, .detail = 1 } });
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = cx, .client_y = cy, .has_client_coords = true, .detail = 1 } });
+    try std.testing.expect(sel.isOpen());
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = 10, .client_y = 10, .has_client_coords = true, .detail = 1 } });
+    try std.testing.expect(!sel.isOpen());
+    try std.testing.expectEqual(@as(?usize, 2), sel.selectedIndex());
+}
+
+test "GuiHost(Headless): ContextMenu mounts logical-pixel levels, opens submenu on hover, invokes click, and closes" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "ContextMenu GUI", .width = 640, .height = 480 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+    _ = try host.renderFrame();
+
+    const State = struct {
+        clicked: ?[]const u8 = null,
+        hidden: bool = false,
+        fn onSubClick(ctx: ?*anyopaque, _: ui.ContextMenuEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.clicked = "SubItem";
+        }
+        fn onHide(ctx: ?*anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.hidden = true;
+        }
+    };
+    var state = State{};
+
+    const submenu = [_]ui.ContextMenuItem{
+        .{ .label = "SubItem", .type = .checkbox, .checked = true, .click = .{ .context = &state, .callback = State.onSubClick } },
+    };
+    const items = [_]ui.ContextMenuItem{
+        .{ .label = "First" },
+        .{ .label = "More", .type = .submenu, .submenu = &submenu },
+        .{ .type = .separator },
+        .{ .label = "Pull", .accelerator = "Cmd+P" },
+    };
+
+    const menu = try ui.contextmenu.popup(
+        allocator,
+        &items,
+        .{ .anchor_px = .{ .x = 80, .y = 60 }, .min_width = 24 },
+        .{ .context = &state, .callback = State.onHide },
+    );
+    defer menu.deinit();
+
+    try menu.mount(doc);
+    const list = try host.renderFrame();
+    try std.testing.expect(list.countKind(.fill_rect) >= 1);
+    try std.testing.expectEqual(@as(usize, 1), menu.levels.items.len);
+
+    // Hover the submenu item ("More", index 1) in logical pixels.
+    const lvl0 = menu.levels.items[0].gui_rect;
+    const more_x = lvl0.x + lvl0.w * 0.5;
+    const more_y = lvl0.y + 1.0 + 4.0 + 26.0 * 1.5;
+    var hover_ev = ui.MouseEvent{
+        .kind = .move,
+        .client_x = more_x,
+        .client_y = more_y,
+        .has_client_coords = true,
+    };
+    try std.testing.expectEqual(ui.contextmenu.Action.none, menu.handleMouse(&hover_ev));
+    try std.testing.expectEqual(@as(usize, 2), menu.levels.items.len);
+    try std.testing.expectEqual(ui.Pointer.pointer, menu.pointerAtLogical(more_x, more_y));
+
+    // Click the submenu item in level 1.
+    const lvl1 = menu.levels.items[1].gui_rect;
+    const sub_x = lvl1.x + lvl1.w * 0.5;
+    const sub_y = lvl1.y + 1.0 + 4.0 + 26.0 * 0.5;
+    var down_ev = ui.MouseEvent{
+        .kind = .down,
+        .button = .left,
+        .client_x = sub_x,
+        .client_y = sub_y,
+        .has_client_coords = true,
+    };
+    var up_ev = ui.MouseEvent{
+        .kind = .up,
+        .button = .left,
+        .client_x = sub_x,
+        .client_y = sub_y,
+        .has_client_coords = true,
+    };
+    _ = menu.handleMouse(&down_ev);
+    _ = menu.handleMouse(&up_ev);
+    try std.testing.expect(!menu.isOpen());
+    try std.testing.expectEqualStrings("SubItem", state.clicked.?);
+}
+
+test "GuiHost(Headless): spinner uses GUI line metrics, borderless select is dense, and ScrollView supports pixel bounds" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Polish Checks", .width = 640, .height = 300 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .font_family = .monospace,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+
+    // 1. `<spinner>` gets full GUI line height (not 1px x 1px).
+    const sp = try doc.createElement(.spinner);
+    _ = try root.appendChild(sp);
+    try sp.setSpinnerVariant(.braille);
+    try sp.setAnimate(false);
+
+    // 2. Borderless (dense) Select is shorter than standard bordered Select.
+    var normal_sel = ui.Select.init(allocator);
+    defer normal_sel.deinit();
+    try normal_sel.setOptions(&.{.{ .label = "Dark" }});
+    _ = normal_sel.select(0);
+    const normal_el = try normal_sel.build(doc, 20);
+    _ = try root.appendChild(normal_el);
+
+    var dense_sel = ui.Select.init(allocator);
+    defer dense_sel.deinit();
+    dense_sel.borderless = true;
+    try dense_sel.setOptions(&.{.{ .label = "Cozy" }});
+    _ = dense_sel.select(0);
+    const dense_el = try dense_sel.build(doc, 20);
+    _ = try root.appendChild(dense_el);
+
+    // 3. ScrollView with explicit pixel bounds enables vertical scrollbar and pixel scroll.
+    var sv: ui.ScrollView = undefined;
+    try sv.init(doc, root, .{
+        .left_px = 300,
+        .top_px = 10,
+        .width_px = 200,
+        .height_px = 120,
+        .content_height_px = 400,
+        .width = 20,
+        .height = 6,
+        .content_height = 20,
+        .scrollbar = true,
+    });
+
+    const list = try host.renderFrame();
+    const sp_rect = sp.boundingRect();
+    try std.testing.expect(sp_rect.floatH() >= 12.0);
+    try std.testing.expect(sp_rect.floatW() >= 8.0);
+    try std.testing.expectEqual(@as(usize, 1), list.countKind(.draw_spinner));
+
+    try std.testing.expect(dense_el.boundingRect().floatH() < normal_el.boundingRect().floatH());
+
+    try std.testing.expect(sv.hasVerticalScrollbar());
+    try std.testing.expect(sv.scrollToPxY(150.0));
+    try std.testing.expectApproxEqAbs(@as(f64, 150.0), sv.scrollPxY(), 0.01);
+    try std.testing.expect(sv.ensureVisiblePx(350.0, 380.0, 4.0));
+    try std.testing.expect(sv.scrollPxY() > 200.0);
+}
+
+test "GuiHost(Headless): box_shadow round-trips through StoredStyle and emits draw_shadow before fill_rect" {
+    const allocator = std.testing.allocator;
+    const shadow = ui.BoxShadow{
+        .offset_x = 2.0,
+        .offset_y = 8.0,
+        .blur_radius = 24.0,
+        .spread_radius = 1.0,
+        .color = .{ .r = 0, .g = 0, .b = 0, .a = 140 },
+    };
+    const stored = ui.style.StoredStyle.fromStyle(.{ .box_shadow = shadow });
+    const unpacked = stored.toStyle();
+    try std.testing.expectEqual(shadow, unpacked.box_shadow.?);
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Shadow GUI", .width = 400, .height = 300 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const card = try doc.createElement(.div);
+    try card.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 40 },
+        .top = .{ .px = 40 },
+        .width = .{ .px = 160 },
+        .height = .{ .px = 80 },
+        .background = .{ .r = 30, .g = 30, .b = 38 },
+        .border_radius = ui.CornerRadiiDecl.all(8),
+        .box_shadow = shadow,
+    });
+    _ = try root.appendChild(card);
+
+    const list = try host.renderFrame();
+    try std.testing.expectEqual(@as(usize, 1), list.countKind(.draw_shadow));
+
+    var shadow_idx: ?usize = null;
+    var fill_idx: ?usize = null;
+    for (list.items(), 0..) |cmd, idx| {
+        switch (cmd) {
+            .draw_shadow => |sh| {
+                shadow_idx = idx;
+                try std.testing.expectEqual(shadow, sh.shadow);
+                try std.testing.expectApproxEqAbs(@as(f32, 8.0), sh.corner_radii.top_left, 0.01);
+            },
+            .fill_rect => fill_idx = idx,
+            else => {},
+        }
+    }
+    try std.testing.expect(shadow_idx != null and fill_idx != null);
+    try std.testing.expect(shadow_idx.? < fill_idx.?);
+}
+
+test "GuiHost(Headless): ui.Icon maps Codicon Unicode codepoints to tinted SVG images in GUI mode" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Icon SVG GUI", .width = 400, .height = 200 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .align_items = .center,
+    });
+    doc.setRoot(root);
+
+    // Search Codicon U+EA6D should become an SVG `<img>` child inside the Icon `<span>` in GUI mode.
+    const icon = try ui.Icon.create(root, "\u{EA6D}", .{
+        .color = .{ .r = 232, .g = 232, .b = 242 },
+        .background = .{ .r = 46, .g = 46, .b = 60 },
+    });
+    const list = try host.renderFrame();
+
+    if (ui.image_decode.magickwand_available) {
+        const child = icon.firstChild().?;
+        try std.testing.expect(child.isTag(.img));
+        try std.testing.expectEqual(@as(usize, 1), list.countKind(.draw_image));
+        try std.testing.expect(icon.boundingRect().floatW() >= 16.0);
+        try std.testing.expect(icon.boundingRect().floatH() >= 16.0);
+    }
+}
+
+test "GuiHost(Headless): CSS border widths, styles (solid/dashed/dotted/double), and border_radius preserve exact pixels" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "CSS Borders GUI", .width = 500, .height = 300 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    // Explicit thick asymmetric pixel border with custom border_radius and dashed style.
+    const box_a = try doc.createElement(.div);
+    try box_a.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 20 },
+        .top = .{ .px = 20 },
+        .width = .{ .px = 120 },
+        .height = .{ .px = 60 },
+        .border = .{ .top = 2, .right = 4, .bottom = 6, .left = 8, .unit = .px },
+        .border_style = .dashed,
+        .border_color = .{ .r = 120, .g = 180, .b = 255 },
+        .border_radius = .{ .top_left = 12, .top_right = 4, .bottom_right = 12, .bottom_left = 4 },
+    });
+    _ = try root.appendChild(box_a);
+
+    // Cell-authored border (border = all(1)) resolves to crisp 1px in GUI mode (not cell-thick).
+    const box_b = try doc.createElement(.div);
+    try box_b.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 200 },
+        .top = .{ .px = 20 },
+        .width = .{ .px = 100 },
+        .height = .{ .px = 40 },
+        .border = ui.EdgeDecl.all(1),
+        .border_style = .double,
+        .border_color = .{ .r = 100, .g = 220, .b = 160 },
+    });
+    _ = try root.appendChild(box_b);
+
+    const list = try host.renderFrame();
+    try std.testing.expectEqual(@as(usize, 2), list.countKind(.stroke_border));
+
+    var seen_a = false;
+    var seen_b = false;
+    for (list.items()) |cmd| {
+        if (cmd == .stroke_border) {
+            const b = cmd.stroke_border;
+            if (b.style == .dashed) {
+                seen_a = true;
+                try std.testing.expectApproxEqAbs(@as(f64, 2.0), b.widths.top.toFloat(), 0.01);
+                try std.testing.expectApproxEqAbs(@as(f64, 4.0), b.widths.right.toFloat(), 0.01);
+                try std.testing.expectApproxEqAbs(@as(f64, 6.0), b.widths.bottom.toFloat(), 0.01);
+                try std.testing.expectApproxEqAbs(@as(f64, 8.0), b.widths.left.toFloat(), 0.01);
+                try std.testing.expectApproxEqAbs(@as(f32, 12.0), b.corner_radii.top_left, 0.01);
+                try std.testing.expectApproxEqAbs(@as(f32, 4.0), b.corner_radii.top_right, 0.01);
+            } else if (b.style == .double) {
+                seen_b = true;
+                try std.testing.expectApproxEqAbs(@as(f64, 1.0), b.widths.top.toFloat(), 0.01);
+                try std.testing.expectApproxEqAbs(@as(f64, 1.0), b.widths.left.toFloat(), 0.01);
+            }
+        }
+    }
+    try std.testing.expect(seen_a and seen_b);
+}

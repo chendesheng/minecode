@@ -303,9 +303,52 @@ pub fn build(b: *std.Build) void {
     const run_gui_markdown = b.addRunArtifact(gui_markdown_exe);
     b.step("gui-example-markdown", "Run the Markdown example in a native GUI window").dependOn(&run_gui_markdown.step);
 
+    const gui_select_exe = b.addExecutable(.{
+        .name = "gui-example-select",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/gui_select.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCodegen(gui_select_exe.root_module, strip, fast_dev);
+    gui_select_exe.root_module.addImport("ui", gui_ui_module);
+    const run_gui_select = b.addRunArtifact(gui_select_exe);
+    b.step("gui-example-select", "Run the Select example in a native GUI window").dependOn(&run_gui_select.step);
+
+    const gui_context_menu_exe = b.addExecutable(.{
+        .name = "gui-example-context-menu",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/gui_context_menu.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCodegen(gui_context_menu_exe.root_module, strip, fast_dev);
+    gui_context_menu_exe.root_module.addImport("ui", gui_ui_module);
+    const run_gui_context_menu = b.addRunArtifact(gui_context_menu_exe);
+    b.step("gui-example-context-menu", "Run the Context Menu example in a native GUI window").dependOn(&run_gui_context_menu.step);
+
+    const gui_gallery_exe = b.addExecutable(.{
+        .name = "gui-examples-gallery",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/gui_gallery.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCodegen(gui_gallery_exe.root_module, strip, fast_dev);
+    gui_gallery_exe.root_module.addImport("ui", gui_ui_module);
+    gui_gallery_exe.root_module.addImport("markdown", markdown);
+    const run_gui_gallery = b.addRunArtifact(gui_gallery_exe);
+    b.step("gui-examples", "Open the fullscreen examples gallery in a native GUI window").dependOn(&run_gui_gallery.step);
+
     const check_gui_step = b.step("check-gui", "Compile the native GUI examples without running them");
     check_gui_step.dependOn(&gui_todo_exe.step);
     check_gui_step.dependOn(&gui_markdown_exe.step);
+    check_gui_step.dependOn(&gui_select_exe.step);
+    check_gui_step.dependOn(&gui_context_menu_exe.step);
+    check_gui_step.dependOn(&gui_gallery_exe.step);
 }
 
 fn attachMacosGui(b: *std.Build, module: *std.Build.Module) void {

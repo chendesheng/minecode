@@ -2,8 +2,10 @@
 //! window (`ui.GuiHost(ui.platform.Native)`).
 //!
 //! Translates the GUI viewport's logical size and cell metrics into the
-//! `common.Size` contract used by the gallery examples, handles `Cmd+Q` /
-//! `Ctrl+Q` exit, and rebuilds scenes that opt into `rebuild_after_event`.
+//! `common.Size` contract used by the gallery examples, routes `example.overlay`
+//! events (e.g. `ContextMenu`), drives `WorkerIo` and `Window` animation timers
+//! through the native runloop wake mechanism, handles `Cmd+Q` / `Ctrl+Q` exit,
+//! and rebuilds scenes that opt into `rebuild_after_event`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -29,6 +31,8 @@ const Runner = struct {
     host: *HostType,
     example: *common.Example,
     options: GuiExampleOptions,
+    worker_io: ?*ui.WorkerIo = null,
+    animation_scheduled: bool = false,
 
     fn currentSize(self: *const Runner) common.Size {
         const doc = self.host.document();
@@ -63,6 +67,17 @@ const Runner = struct {
         self.host.window().requestPresentation();
     }
 
+    fn wakeFromWorker(context: *anyopaque) void {
+        const host: *HostType = @ptrCast(@alignCast(context));
+        host.app.wake();
+    }
+
+    fn scheduleAnimation(context: *anyopaque, delay_ms: ?u64) void {
+        const self: *Runner = @ptrCast(@alignCast(context));
+        self.animation_scheduled = delay_ms != null;
+        self.host.app.wakeAfter(delay_ms);
+    }
+
     fn isQuitKey(event: ui.KeyEvent) bool {
         if (event.kind != .down) return false;
         if (!(event.mods.meta or event.mods.ctrl) or event.mods.alt) return false;
@@ -79,6 +94,28 @@ const Runner = struct {
                 if (isQuitKey(key_ev)) {
                     self.host.stop();
                     return true;
+                }
+                if (key_ev.kind == .down) {
+                    if (self.example.overlay) |overlay| {
+                        if (overlay.key_down) |handler| {
+                            var copy = key_ev;
+                            if (handler(overlay.context, &copy)) {
+                                self.host.window().requestPresentation();
+                                return true;
+                            }
+                        }
+                    }
+                }
+            },
+            .mouse => |mouse_ev| {
+                if (self.example.overlay) |overlay| {
+                    if (overlay.mouse) |handler| {
+                        var copy = mouse_ev;
+                        if (handler(overlay.context, &copy)) {
+                            self.host.window().requestPresentation();
+                            return true;
+                        }
+                    }
                 }
             },
             else => {},
@@ -107,6 +144,18 @@ const Runner = struct {
                     self.rebuild() catch {};
                 }
             },
+            .wake => {
+                var drained = false;
+                if (self.worker_io) |worker| {
+                    while (worker.dispatch()) drained = true;
+                }
+                if (self.animation_scheduled) {
+                    self.animation_scheduled = false;
+                    self.host.window().tickAnimations();
+                    drained = true;
+                }
+                if (drained) self.host.window().requestPresentation();
+            },
             else => {},
         }
     }
@@ -117,10 +166,13 @@ pub fn runGuiExample(
     example: *common.Example,
     options: GuiExampleOptions,
 ) !void {
-    defer if (example.deinit) |deinit_fn| deinit_fn(example.context);
-    if (options.io) |io| {
-        if (example.provide_io) |provide| provide(example.context, io);
+    var worker_io: ?ui.WorkerIo = null;
+    if (options.io) |backing_io| {
+        worker_io = try ui.WorkerIo.init(allocator, backing_io, .{});
     }
+    defer if (worker_io) |*worker| worker.deinit();
+
+    defer if (example.deinit) |deinit_fn| deinit_fn(example.context);
 
     const host = try HostType.create(allocator, .{
         .title = options.title orelse example.title,
@@ -133,11 +185,22 @@ pub fn runGuiExample(
     defer host.destroy();
     host.clear_color = options.clear_color;
 
+    if (worker_io) |*worker| {
+        worker.setWake(.{ .context = host, .notify = Runner.wakeFromWorker });
+        if (example.provide_io) |provide| provide(example.context, worker.io());
+    }
+    defer if (worker_io) |*worker| worker.setWake(null);
+
     var runner = Runner{
         .host = host,
         .example = example,
         .options = options,
+        .worker_io = if (worker_io) |*worker| worker else null,
     };
+    host.window().setAnimationScheduler(.{ .context = &runner, .schedule = Runner.scheduleAnimation });
+    defer host.window().setAnimationScheduler(null);
+    defer host.app.wakeAfter(null);
+
     host.setEventHook(.{
         .context = &runner,
         .before_event = Runner.beforeEvent,
