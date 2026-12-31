@@ -343,6 +343,12 @@ pub const BuiltinExtensionHost = struct {
         const tab = self.services.editors.activeEditorPane() orelse return null;
         var editor = editorInterface(textControl(tab) orelse return null);
         editor.modified_ranges_fn = modifiedRanges;
+        if (tab.isDiff() or tab.isMultiDiff()) editor.diff_navigation = .{
+            .context = tab,
+            .multi = tab.isMultiDiff(),
+            .reveal_boundary = revealDiffBoundary,
+            .is_active = isActiveDiffEditor,
+        };
         editor.keyboard_input = .{
             .context = tab,
             .dispatch = tabDispatchEditorKey,
@@ -352,6 +358,19 @@ pub const BuiltinExtensionHost = struct {
         return editor;
     }
 };
+
+fn isActiveDiffEditor(context: *anyopaque, source: *const ITextEditor) bool {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    // Virtualized templates can rebind the same editor to another file.
+    const current = textControl(tab) orelse return false;
+    return current == editorFrom(source.context) and current.model == source.model;
+}
+
+fn revealDiffBoundary(context: *anyopaque, last: bool) !void {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    if (tab.multi_diff) |multi| return multi.widget.goToChangeBoundary(last);
+    if (tab.diff) |diff| try diff.widget.revealDiffBoundary(last);
+}
 
 const LineRange = @import("../../../editor/common/core/ranges/lineRange.zig").LineRange;
 

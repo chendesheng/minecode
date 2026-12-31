@@ -1,4 +1,4 @@
-app.setSettings({"diffEditor.renderSideBySide":true,"scm.alwaysShowActions":true,"multiDiffEditor.experimental.variant":"noCards","multiDiffEditor.experimental.fileList":false})
+app.setSettings({"helix.enabled":true,"diffEditor.renderSideBySide":true,"scm.alwaysShowActions":true,"multiDiffEditor.experimental.variant":"noCards","multiDiffEditor.experimental.fileList":false})
 file("start.txt").write("Start here\n")
 sh(```sh
     set -e
@@ -57,3 +57,14 @@ expect {
     screen(.editor) contains "16 hidden lines"
     screen(.editor) not contains "doc02-row11"
 }
+
+# Hunk navigation must reveal a virtualized comparison and move text focus.
+screen(.editor).click("EDIT01-row1")
+app.type("]G")
+expect screen(text="EDIT08-row1").cursor.shape == "block"
+app.type("l")
+expect screen(text="DIT08-row1").cursor.shape == "block"
+app.type("[G")
+expect screen(text="EDIT01-row1").cursor.shape == "block"
+app.type("]g")
+expect screen(text="EDIT02-row20").cursor.shape == "block"

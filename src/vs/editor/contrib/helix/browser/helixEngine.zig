@@ -11,7 +11,9 @@
 // Language features, pickers and split navigation use registered editor and
 // workbench actions. The host has a single clipboard for both + and *.
 // Subword motions use Oniguruma’s Unicode case tables. The editor supplies
-// linear history and visible Quick Diff changes. Pane actions operate on groups.
+// linear history and visible Quick Diff changes. Comparison panes use VS Code's
+// wrapping change commands and widget endpoints instead of buffer selections.
+// Pane actions operate on groups.
 // Recorded macros retain named commands alongside physical keys so a custom
 // binding can be replayed without synthesizing the Helix default key.
 // Helix's ui::raw_regex_prompt uses the status InputBox for edits and the
@@ -972,10 +974,8 @@ fn commandForKey(keys: []const KeyCommand, char: u21) ?Command {
 pub const HelixEngine = struct {
     allocator: Allocator,
     editor: ITextEditor,
-    /// The key's command closed the active editor. Upstream Helix owns an
-    /// editor that outlives the command; here the terminal host owns the tab
-    /// and frees its editor synchronously, so the post-key reconciliation must
-    /// not touch it. Reset before the next key.
+    /// Closing a tab or navigating to another virtualized diff can release
+    /// the source editor synchronously. Skip post-key reconciliation there.
     editor_closed: bool = false,
     window: IWindowService,
     commands: ICommandService,
@@ -1323,10 +1323,6 @@ pub const HelixEngine = struct {
             self.count_active = false;
         }
         if (self.editor_closed) {
-            // `:q`, `:q!`, `:wq`, `:x`, `:bd` and the window close commands
-            // can destroy the editor while the key is being handled. The tab
-            // owns the editor, so the reconciliation below would dereference
-            // freed state; the editor has nothing left to reconcile anyway.
             self.editor_closed = false;
             return;
         }
@@ -3279,14 +3275,11 @@ pub const HelixEngine = struct {
         self.ensureCursorInView();
     }
 
-    /// View line of the cursor Helix scrolls into view. In normal mode that is
-    /// the block cursor (`Range::cursor`), which is one grapheme before a
-    /// forward range's head; insert/replace use the insertion point.
+    /// The editor already holds the projected block cursor or insertion
+    /// point. Use its view line even when folding hides more lines than
+    /// wrapping adds, as in a diff with collapsed unchanged regions.
     fn scrollCursorLine(self: *HelixEngine) usize {
-        if (self.mode == .insert) return self.editor.cursorViewLine();
-        if (self.editor.viewLineCount() > self.editor.model.getLineCount()) return self.editor.cursorViewLine();
-        const selection = self.editor.getSelection();
-        return self.selectionCursor(selection).lineNumber;
+        return self.editor.cursorViewLine();
     }
 
     /// Helix `ensure_cursor_in_view` with the configured scrolloff. Called
@@ -6061,8 +6054,25 @@ pub const HelixEngine = struct {
         return Selection.fromPositions(start, end);
     }
 
-    // Helix diff::next_hunk/prev_hunk skip the current hunk and never wrap.
     fn gotoChange(self: *HelixEngine, command: Command, count: usize) !void {
+        if (self.editor.diff_navigation) |diff| {
+            if (command == .goto_first_change or command == .goto_last_change) {
+                try diff.reveal_boundary(diff.context, command == .goto_last_change);
+            } else {
+                const next = command == .goto_next_change;
+                const id = if (diff.multi)
+                    (if (next) "multiDiffEditor.goToNextChange" else "multiDiffEditor.goToPreviousChange")
+                else
+                    (if (next) "workbench.action.compareEditor.nextChange" else "workbench.action.compareEditor.previousChange");
+                for (0..count) |_| _ = try self.commands.execute(id);
+            }
+            // VS Code's goToDiff always moves the modified editor. Give
+            // that cursor focus even when invoked from the original pane.
+            _ = try self.commands.execute("workbench.action.compareEditor.focusPrimarySide");
+            self.editor_closed = !diff.is_active(diff.context, &self.editor);
+            return;
+        }
+        // Helix diff::next_hunk/prev_hunk skip the current hunk and never wrap.
         const changes = try self.editor.modifiedRanges(self.allocator) orelse {
             self.window.setMessage("Helix: diff is not available in current buffer");
             return;

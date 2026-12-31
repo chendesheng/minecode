@@ -46,6 +46,15 @@ pub const ITextEditor = struct {
     path: []const u8,
     language_id: []const u8,
 
+    /// Comparisons navigate through workbench commands. The two endpoints
+    /// are widget operations without corresponding VS Code command IDs.
+    diff_navigation: ?struct {
+        context: *anyopaque,
+        multi: bool,
+        reveal_boundary: *const fn (*anyopaque, last: bool) anyerror!void,
+        is_active: *const fn (*anyopaque, *const ITextEditor) bool,
+    } = null,
+
     /// Forward a key to the editor after extension key handling. The host
     /// dispatches editor contributions and editing commands directly.
     keyboard_input: struct {

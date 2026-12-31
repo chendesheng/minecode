@@ -610,7 +610,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.updateOptions(options));
             try testing.expect(!widget.view_model.isDiffUpToDate());
             try widget.revealFirstDiff();
-            try testing.expect(widget.reveal_first_listener != null);
+            try testing.expect(widget.reveal_boundary_listener != null);
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             try testing.expect(widget.view_model.pending_request != null);
@@ -632,7 +632,7 @@ pub fn Tests(comptime View: type) type {
             _ = worker.dispatchReplies();
             try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
-            try testing.expect(widget.reveal_first_listener == null);
+            try testing.expect(widget.reveal_boundary_listener == null);
             widget.modified_editor.setReadOnly(false);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
             try widget.modified_editor.insertText("b");
@@ -889,7 +889,10 @@ pub fn Tests(comptime View: type) type {
             const last_line = widget.modifiedModel().getLineCount();
             try testing.expect(widget.state().?.mappings[1].line_range_mapping.modified.isEmpty());
             try testing.expect(widget.state().?.mappings[1].line_range_mapping.modified.startLineNumber > last_line);
-            try widget.modified_editor.setCursorPosition(.{ .lineNumber = last_line, .column = 1 });
+            try widget.revealDiffBoundary(true);
+            try testing.expectEqual(@as(?usize, 1), widget.current_change);
+            try testing.expectEqual(last_line, widget.modified_editor.modelCursorPosition().lineNumber);
+            try testing.expectEqual(@as(usize, 1), widget.modified_editor.modelCursorPosition().column);
             try testing.expect(widget.nextChange());
             try testing.expectEqual(@as(?usize, 0), widget.current_change);
             try testing.expectEqual(@as(usize, 1), widget.modified_editor.modelCursorPosition().lineNumber);

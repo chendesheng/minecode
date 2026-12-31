@@ -1,6 +1,10 @@
 // Port of `src/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidgetImpl.ts`.
 // The compressed scroll view drives typed bindings and retained header/body
 // painting. Terminal input supplies integral dimensions and scroll deltas.
+// The Git pager's commit preamble is not a comparison. Helix endpoints
+// use the same file reveal, expansion and focus path as adjacent changes.
+// For explicit reveals, translate the inner editor's scroll into the
+// measured item's logical coordinates in place of browser overflow scrolling.
 const std = @import("std");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
@@ -677,7 +681,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
                     const target = if (resource.original != null) editor.original_editor else editor.modified_editor;
                     _ = target.revealRange(r, .Center);
                     try binding.highlightRange(target, r);
-                    try self.syncInnerScroll(binding, target.scrollTop());
+                    try self.revealItemOffset(index, target.scrollTop());
                 };
                 return;
             }
@@ -689,8 +693,14 @@ pub const MultiDiffEditorWidgetImpl = struct {
         try item.setActive();
         self.pending_scroll = null;
         self.pending_dimensions = null;
-        const top = self.scroll_view.layout.items[index].contentRange.start;
-        try self.scroll_view.setLogicalScrollPosition(@intCast(top));
+        try self.revealItemOffset(index, 0);
+    }
+    fn revealItemOffset(self: *Self, index: usize, offset: usize) !void {
+        // The initial reveal may clamp against an unmounted item's estimated
+        // height. Once mounted, its header can still be below the viewport
+        // top. The editor's scrollTop is relative to that item.
+        const range = self.scroll_view.layout.items[index].contentRange;
+        try self.scroll_view.setLogicalScrollPosition(@intCast(range.start + offset));
     }
     pub fn goToNextChange(self: *Self) !void {
         try self.navigateToChange(true);
@@ -698,12 +708,25 @@ pub const MultiDiffEditorWidgetImpl = struct {
     pub fn goToPreviousChange(self: *Self) !void {
         try self.navigateToChange(false);
     }
+    pub fn goToChangeBoundary(self: *Self, last: bool) !void {
+        const items = self.manager.items;
+        for (0..items.len) |offset| {
+            const index = if (last) items.len - 1 - offset else offset;
+            const item = items[index].item;
+            if (item.documentDiffItem.is_preamble or item.isBinary()) continue;
+            const state = item.diffEditorViewModel.stateRef() orelse continue;
+            if (state.mappings.len != 0) return self.goToFile(index, !last, true);
+        }
+    }
     fn navigateToChange(self: *Self, next: bool) !void {
         if (self.manager.items.len == 0) return;
         const value = self.model orelse return;
         const index = for (self.manager.items, 0..) |managed, i| {
             if (managed.item == value.activeDiffItem()) break i;
-        } else return self.goToFile(0, true, true);
+        } else {
+            if (self.manager.items[0].item.documentDiffItem.is_preamble) return self.goToChangeBoundary(false);
+            return self.goToFile(0, true, true);
+        };
         const item = self.manager.items[index].item;
         if (item.collapsed()) try item.setCollapsed(false);
         if (self.bindingFor(item)) |binding| if (binding.editor) |editor| {
@@ -718,7 +741,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
             }
         };
         const count = self.manager.items.len;
-        try self.goToFile(if (next) (index + 1) % count else (index + count - 1) % count, next, true);
+        const adjacent = if (next) (index + 1) % count else (index + count - 1) % count;
+        if (self.manager.items[adjacent].item.documentDiffItem.is_preamble)
+            return self.goToChangeBoundary(!next);
+        try self.goToFile(adjacent, next, true);
     }
     fn goToFile(self: *Self, index: usize, first: bool, focus: bool) !void {
         const item = self.manager.items[index].item;
@@ -736,7 +762,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
                         try editor.modified_editor.setPosition(.{ .lineNumber = line, .column = 1 });
                         _ = editor.modified_editor.revealRange(Range.init(line, 1, line, 1), .Center);
                     }
-                    try self.syncInnerScroll(binding, editor.modified_editor.scrollTop());
+                    try self.revealItemOffset(index, editor.modified_editor.scrollTop());
                 }
             }
             if (focus) try self.focusItem(item);

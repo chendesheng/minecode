@@ -267,7 +267,8 @@ pub const DiffEditorWidget = struct {
     move_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
     compare_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
     diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
-    reveal_first_listener: ?SignalSubscription = null,
+    reveal_boundary_listener: ?SignalSubscription = null,
+    reveal_last: bool = false,
     context_state: ContextState = .{},
     on_did_change_model: Emitter(void),
     on_did_change_context: Emitter(void),
@@ -939,8 +940,8 @@ pub const DiffEditorWidget = struct {
             self.accessible_viewer.can_close = true;
         }
         self.inline_margin_menu.deinit();
-        if (self.reveal_first_listener) |listener| listener.dispose();
-        self.reveal_first_listener = null;
+        if (self.reveal_boundary_listener) |listener| listener.dispose();
+        self.reveal_boundary_listener = null;
         if (self.diff_listener) |listener| listener.destroy();
         if (self.move_listener) |listener| listener.destroy();
         if (self.compare_listener) |listener| listener.destroy();
@@ -1407,26 +1408,34 @@ pub const DiffEditorWidget = struct {
     /// The caller requests navigation after choosing whether to restore
     /// state. A pending diff resumes on publication, never on a later model.
     pub fn revealFirstDiff(self: *Self) !void {
+        try self.revealDiffBoundary(false);
+    }
+
+    /// Helix also needs the last mapping. Both endpoints use the same
+    /// waitForDiff lifetime and _goTo path as VS Code's revealFirstDiff.
+    pub fn revealDiffBoundary(self: *Self, last: bool) !void {
         if (!self.hasModel()) return;
+        self.reveal_last = last;
         if (!self.view_model.isDiffUpToDate()) {
-            if (self.reveal_first_listener == null)
-                self.reveal_first_listener = try self.on_did_update_diff.listenDisposable(self, onFirstDiff);
+            if (self.reveal_boundary_listener == null)
+                self.reveal_boundary_listener = try self.on_did_update_diff.listenDisposable(self, onDiffBoundary);
             return;
         }
-        self.goToFirstDiff();
+        self.goToDiffBoundary();
     }
 
-    fn onFirstDiff(_: void, self: *Self) !void {
-        if (self.view_model.isDiffUpToDate()) self.goToFirstDiff();
+    fn onDiffBoundary(_: void, self: *Self) !void {
+        if (self.view_model.isDiffUpToDate()) self.goToDiffBoundary();
     }
 
-    fn goToFirstDiff(self: *Self) void {
-        if (self.reveal_first_listener) |listener| listener.dispose();
-        self.reveal_first_listener = null;
+    fn goToDiffBoundary(self: *Self) void {
+        if (self.reveal_boundary_listener) |listener| listener.dispose();
+        self.reveal_boundary_listener = null;
         const diff_state = self.state() orelse return;
         if (diff_state.mappings.len == 0) return;
-        self.current_change = 0;
-        self.revealChange(0);
+        const index = if (self.reveal_last) diff_state.mappings.len - 1 else 0;
+        self.current_change = index;
+        self.revealChange(index);
     }
 
     pub fn changeCount(self: *const Self) usize {

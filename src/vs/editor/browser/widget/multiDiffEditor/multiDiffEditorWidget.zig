@@ -142,6 +142,9 @@ pub const MultiDiffEditorWidget = struct {
     pub fn goToPreviousChange(self: *Self) !void {
         try self.impl.goToPreviousChange();
     }
+    pub fn goToChangeBoundary(self: *Self, last: bool) !void {
+        try self.impl.goToChangeBoundary(last);
+    }
     pub fn collapseAll(self: *Self) !void {
         try self.impl.collapseAll();
     }
