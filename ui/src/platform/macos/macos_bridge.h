@@ -199,6 +199,14 @@ bool ui_mac_metal_upload_image_png(
     const uint8_t *png_bytes,
     size_t png_len
 );
+bool ui_mac_metal_update_image_png_region(
+    UiMacMetal *metal,
+    uint32_t image_id,
+    uint32_t x,
+    uint32_t y,
+    const uint8_t *png_bytes,
+    size_t png_len
+);
 void ui_mac_metal_release_image(UiMacMetal *metal, uint32_t image_id);
 bool ui_mac_metal_submit(
     UiMacMetal *metal,

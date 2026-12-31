@@ -99,6 +99,14 @@ extern "c" fn ui_mac_metal_upload_image_png(
     png_bytes: [*]const u8,
     png_len: usize,
 ) bool;
+extern "c" fn ui_mac_metal_update_image_png_region(
+    metal: *UiMacMetal,
+    image_id: u32,
+    x: u32,
+    y: u32,
+    png_bytes: [*]const u8,
+    png_len: usize,
+) bool;
 extern "c" fn ui_mac_metal_release_image(metal: *UiMacMetal, image_id: u32) void;
 extern "c" fn ui_mac_metal_submit(
     metal: *UiMacMetal,
@@ -208,6 +216,11 @@ pub const MetalRenderer = struct {
     pub fn uploadImagePng(self: *MetalRenderer, id: u32, png_bytes: []const u8) !void {
         if (png_bytes.len == 0) return;
         if (!ui_mac_metal_upload_image_png(self.handle, id, png_bytes.ptr, png_bytes.len)) return error.ImageUploadFailed;
+    }
+
+    pub fn updateImagePngRegion(self: *MetalRenderer, id: u32, x: u32, y: u32, png_bytes: []const u8) !void {
+        if (png_bytes.len == 0) return;
+        if (!ui_mac_metal_update_image_png_region(self.handle, id, x, y, png_bytes.ptr, png_bytes.len)) return error.ImageUploadFailed;
     }
 
     pub fn releaseImage(self: *MetalRenderer, id: u32) void {

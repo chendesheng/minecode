@@ -33,6 +33,7 @@ const Runner = struct {
     options: GuiExampleOptions,
     worker_io: ?*ui.WorkerIo = null,
     animation_scheduled: bool = false,
+    spinner_delay_ms: ?u64 = null,
 
     fn currentSize(self: *const Runner) common.Size {
         const doc = self.host.document();
@@ -75,6 +76,19 @@ const Runner = struct {
     fn scheduleAnimation(context: *anyopaque, delay_ms: ?u64) void {
         const self: *Runner = @ptrCast(@alignCast(context));
         self.animation_scheduled = delay_ms != null;
+        self.spinner_delay_ms = delay_ms;
+        self.syncWakeTimer();
+    }
+
+    fn syncWakeTimer(self: *Runner) void {
+        const worker_ms: ?u64 = if (self.worker_io) |worker|
+            if (worker.nextTimeoutMs(-1)) |ms| @intCast(@max(ms, 0)) else null
+        else
+            null;
+        const delay_ms: ?u64 = if (self.spinner_delay_ms) |s|
+            (if (worker_ms) |w| @min(s, w) else s)
+        else
+            worker_ms;
         self.host.app.wakeAfter(delay_ms);
     }
 
@@ -144,6 +158,9 @@ const Runner = struct {
                     self.rebuild() catch {};
                 }
             },
+            .redraw => {
+                self.syncWakeTimer();
+            },
             .wake => {
                 var drained = false;
                 if (self.worker_io) |worker| {
@@ -151,10 +168,12 @@ const Runner = struct {
                 }
                 if (self.animation_scheduled) {
                     self.animation_scheduled = false;
+                    self.spinner_delay_ms = null;
                     self.host.window().tickAnimations();
                     drained = true;
                 }
                 if (drained) self.host.window().requestPresentation();
+                self.syncWakeTimer();
             },
             else => {},
         }

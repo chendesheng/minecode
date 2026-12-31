@@ -453,6 +453,41 @@ pub const Store = struct {
         try s.on_frame_update(s.context, entry, payload, patch);
     }
 
+    /// Begins a GUI frame's visibility sweep for animated images on a custom
+    /// sink. Call `markPresented` for each painted entry, then `endPresented`.
+    pub fn beginPresented(self: *Store) void {
+        if (self.custom_sink == null) return;
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry_ptr| {
+            const entry = entry_ptr.*;
+            if (entry.animation != null) entry.client.visible = false;
+        }
+    }
+
+    /// Marks an animated entry as presented in the current GUI frame.
+    pub fn markPresented(self: *Store, entry: *const Entry) void {
+        if (self.custom_sink == null or entry.animation == null) return;
+        const owned = self.entries.get(entry.src) orelse return;
+        owned.client.visible = true;
+        owned.client.queued = false;
+    }
+
+    /// Finishes the GUI frame's visibility sweep: starts/resumes playback for
+    /// visible animated entries and releases streams for hidden ones.
+    pub fn endPresented(self: *Store) void {
+        if (self.custom_sink == null) return;
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry_ptr| {
+            const entry = entry_ptr.*;
+            if (entry.animation == null) continue;
+            if (entry.client.visible) {
+                Store.presented(&entry.client);
+            } else if (!entry.animation_started) {
+                releaseStream(entry);
+            }
+        }
+    }
+
     /// Declares the virtual placement for the rendered `cols x rows` grid. The
     /// painter calls this before writing placeholder cells; a grid change
     /// replaces the previous placement.

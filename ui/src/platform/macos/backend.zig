@@ -380,6 +380,17 @@ pub const Window = struct {
     }
 
     pub fn setCursor(self: *Window, pointer: style_mod.Pointer) void {
+        comptime {
+            std.debug.assert(@intFromEnum(style_mod.Pointer.default) == 0);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.no_drop) == 14);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.not_allowed) == 15);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.ns_resize) == 16);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.pointer) == 19);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.s_resize) == 21);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.text) == 24);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.vertical_text) == 25);
+            std.debug.assert(@intFromEnum(style_mod.Pointer.w_resize) == 26);
+        }
         ui_mac_window_set_cursor(self.handle, @intFromEnum(pointer));
     }
 
@@ -442,6 +453,10 @@ pub const Renderer = struct {
         try self.metal.uploadImagePng(id, png_bytes);
     }
 
+    pub fn updateImagePngRegion(self: *Renderer, id: u32, x: u32, y: u32, png_bytes: []const u8) !void {
+        try self.metal.updateImagePngRegion(id, x, y, png_bytes);
+    }
+
     pub fn releaseImage(self: *Renderer, id: u32) void {
         self.metal.releaseImage(id);
     }
@@ -500,14 +515,18 @@ pub const ImageSink = struct {
         entry.uploaded = true;
     }
 
-    fn onFrameUpdate(context: *anyopaque, entry: *image_loader.Entry, payload: decode.Payload, _: ?decode.Frame.Rect) anyerror!void {
+    fn onFrameUpdate(context: *anyopaque, entry: *image_loader.Entry, payload: decode.Payload, patch: ?decode.Frame.Rect) anyerror!void {
         const self = fromCtx(context);
         if (self.renderer) |r| {
             switch (payload) {
                 .rgba => |bytes| try r.uploadImage(entry.image_id, @intCast(entry.width_px), @intCast(entry.height_px), bytes),
-                .png => |bytes| try r.uploadImagePng(entry.image_id, bytes),
+                .png => |bytes| if (patch) |rect|
+                    try r.updateImagePngRegion(entry.image_id, @intCast(rect.x), @intCast(rect.y), bytes)
+                else
+                    try r.uploadImagePng(entry.image_id, bytes),
             }
         }
+        entry.client.queued = true;
     }
 
     fn onEntryDestroyed(context: *anyopaque, entry: *image_loader.Entry) void {

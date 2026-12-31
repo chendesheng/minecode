@@ -3,7 +3,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -152,11 +152,16 @@ void ui_mac_metal_destroy(UiMacMetal *metal) {
 void ui_mac_metal_resize(UiMacMetal *metal, uint32_t width_px, uint32_t height_px, float scale) {
     if (!metal || !metal->layer) return;
     @autoreleasepool {
-        metal->layer.contentsScale = (CGFloat)(scale > 0.0f ? scale : 1.0f);
-        metal->layer.drawableSize = CGSizeMake(
+        CGFloat next_scale = (CGFloat)(scale > 0.0f ? scale : 1.0f);
+        CGSize next_size = CGSizeMake(
             (CGFloat)(width_px > 0 ? width_px : 1),
             (CGFloat)(height_px > 0 ? height_px : 1)
         );
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (metal->layer.contentsScale != next_scale) metal->layer.contentsScale = next_scale;
+        if (!CGSizeEqualToSize(metal->layer.drawableSize, next_size)) metal->layer.drawableSize = next_size;
+        [CATransaction commit];
     }
 }
 
@@ -215,6 +220,71 @@ bool ui_mac_metal_upload_image(
     }
 }
 
+static uint8_t *decode_png_rgba(
+    const uint8_t *png_bytes,
+    size_t png_len,
+    uint32_t *out_w,
+    uint32_t *out_h
+) {
+    if (!png_bytes || png_len == 0) return NULL;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, png_bytes, png_len, NULL);
+    if (!provider) return NULL;
+    CGImageRef img = CGImageCreateWithPNGDataProvider(provider, NULL, true, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    if (!img) return NULL;
+
+    size_t w = CGImageGetWidth(img);
+    size_t h = CGImageGetHeight(img);
+    if (w == 0 || h == 0 || w > 16384 || h > 16384) {
+        CGImageRelease(img);
+        return NULL;
+    }
+
+    size_t stride = w * 4;
+    uint8_t *rgba = (uint8_t *)calloc(1, stride * h);
+    if (!rgba) {
+        CGImageRelease(img);
+        return NULL;
+    }
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        rgba,
+        w,
+        h,
+        8,
+        stride,
+        cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+    );
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+        free(rgba);
+        CGImageRelease(img);
+        return NULL;
+    }
+
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
+    CGContextRelease(ctx);
+    CGImageRelease(img);
+
+    // Unpremultiply so Metal's standard SourceAlpha blending matches raw RGBA images.
+    size_t count = w * h;
+    for (size_t i = 0; i < count; i++) {
+        uint8_t *px = rgba + i * 4;
+        uint8_t a = px[3];
+        if (a > 0 && a < 255) {
+            px[0] = (uint8_t)((uint32_t)px[0] * 255u / a);
+            px[1] = (uint8_t)((uint32_t)px[1] * 255u / a);
+            px[2] = (uint8_t)((uint32_t)px[2] * 255u / a);
+        }
+    }
+
+    *out_w = (uint32_t)w;
+    *out_h = (uint32_t)h;
+    return rgba;
+}
+
 bool ui_mac_metal_upload_image_png(
     UiMacMetal *metal,
     uint32_t image_id,
@@ -223,60 +293,40 @@ bool ui_mac_metal_upload_image_png(
 ) {
     if (!metal || !png_bytes || png_len == 0 || image_id == 0) return false;
     @autoreleasepool {
-        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, png_bytes, png_len, NULL);
-        if (!provider) return false;
-        CGImageRef img = CGImageCreateWithPNGDataProvider(provider, NULL, true, kCGRenderingIntentDefault);
-        CGDataProviderRelease(provider);
-        if (!img) return false;
+        uint32_t w = 0, h = 0;
+        uint8_t *rgba = decode_png_rgba(png_bytes, png_len, &w, &h);
+        if (!rgba) return false;
+        bool ok = ui_mac_metal_upload_image(metal, image_id, w, h, rgba);
+        free(rgba);
+        return ok;
+    }
+}
 
-        size_t w = CGImageGetWidth(img);
-        size_t h = CGImageGetHeight(img);
-        if (w == 0 || h == 0 || w > 16384 || h > 16384) {
-            CGImageRelease(img);
-            return false;
+bool ui_mac_metal_update_image_png_region(
+    UiMacMetal *metal,
+    uint32_t image_id,
+    uint32_t x,
+    uint32_t y,
+    const uint8_t *png_bytes,
+    size_t png_len
+) {
+    if (!metal || !png_bytes || png_len == 0 || image_id == 0) return false;
+    @autoreleasepool {
+        id<MTLTexture> tex = metal->images[@(image_id)];
+        if (!tex) {
+            return (x == 0 && y == 0) ? ui_mac_metal_upload_image_png(metal, image_id, png_bytes, png_len) : false;
         }
-
-        size_t stride = w * 4;
-        uint8_t *rgba = (uint8_t *)calloc(1, stride * h);
-        if (!rgba) {
-            CGImageRelease(img);
-            return false;
+        uint32_t w = 0, h = 0;
+        uint8_t *rgba = decode_png_rgba(png_bytes, png_len, &w, &h);
+        if (!rgba) return false;
+        bool ok = false;
+        if ((NSUInteger)x + (NSUInteger)w <= tex.width && (NSUInteger)y + (NSUInteger)h <= tex.height) {
+            [tex replaceRegion:MTLRegionMake2D(x, y, w, h)
+                   mipmapLevel:0
+                     withBytes:rgba
+                   bytesPerRow:(NSUInteger)w * 4];
+            ok = true;
         }
-
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGContextRef ctx = CGBitmapContextCreate(
-            rgba,
-            w,
-            h,
-            8,
-            stride,
-            cs,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
-        );
-        CGColorSpaceRelease(cs);
-        if (!ctx) {
-            free(rgba);
-            CGImageRelease(img);
-            return false;
-        }
-
-        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
-        CGContextRelease(ctx);
-        CGImageRelease(img);
-
-        // Unpremultiply so Metal's standard SourceAlpha blending matches raw RGBA images.
-        size_t count = w * h;
-        for (size_t i = 0; i < count; i++) {
-            uint8_t *px = rgba + i * 4;
-            uint8_t a = px[3];
-            if (a > 0 && a < 255) {
-                px[0] = (uint8_t)((uint32_t)px[0] * 255u / a);
-                px[1] = (uint8_t)((uint32_t)px[1] * 255u / a);
-                px[2] = (uint8_t)((uint32_t)px[2] * 255u / a);
-            }
-        }
-
-        bool ok = ui_mac_metal_upload_image(metal, image_id, (uint32_t)w, (uint32_t)h, rgba);
         free(rgba);
         return ok;
     }
@@ -378,8 +428,14 @@ bool ui_mac_metal_submit(
         }
 
         [enc endEncoding];
-        [cmd presentDrawable:drawable];
-        [cmd commit];
+        if (metal->layer.presentsWithTransaction) {
+            [cmd commit];
+            [cmd waitUntilScheduled];
+            [drawable present];
+        } else {
+            [cmd presentDrawable:drawable];
+            [cmd commit];
+        }
         return true;
     }
 }

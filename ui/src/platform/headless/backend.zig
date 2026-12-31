@@ -325,6 +325,7 @@ pub const Text = struct {
 /// tracks ready/destroyed entries for headless verification.
 pub const ImageSink = struct {
     ready_count: usize = 0,
+    frame_update_count: usize = 0,
     destroyed_count: usize = 0,
     next_id: u32 = 1,
 
@@ -366,7 +367,11 @@ pub const ImageSink = struct {
         self.ready_count += 1;
     }
 
-    fn onFrameUpdate(_: *anyopaque, _: *image_loader.Entry, _: decode.Payload, _: ?decode.Frame.Rect) anyerror!void {}
+    fn onFrameUpdate(context: *anyopaque, entry: *image_loader.Entry, _: decode.Payload, _: ?decode.Frame.Rect) anyerror!void {
+        const self = fromCtx(context);
+        entry.client.queued = true;
+        self.frame_update_count += 1;
+    }
 
     fn onEntryDestroyed(context: *anyopaque, _: *image_loader.Entry) void {
         const self = fromCtx(context);

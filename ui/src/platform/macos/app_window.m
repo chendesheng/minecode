@@ -2,7 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreFoundation/CoreFoundation.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <stdlib.h>
 #import <string.h>
@@ -33,7 +33,7 @@ static uint8_t convert_mods(NSEventModifierFlags flags) {
 }
 
 static NSCursor *cursor_for_pointer(uint8_t pointer_id) {
-    // Matches `ui.style.Pointer` enum order.
+    // Matches `ui.style.Pointer` enum order (verified by comptime checks in backend.zig).
     switch (pointer_id) {
         case 0:  return [NSCursor arrowCursor]; // default
         case 1:  return [NSCursor dragLinkCursor]; // alias
@@ -45,14 +45,14 @@ static NSCursor *cursor_for_pointer(uint8_t pointer_id) {
         case 7:  return [NSCursor openHandCursor]; // grab
         case 8:  return [NSCursor closedHandCursor]; // grabbing
         case 11: return [NSCursor resizeUpCursor]; // n_resize
-        case 15: return [NSCursor operationNotAllowedCursor]; // no_drop
-        case 16: return [NSCursor operationNotAllowedCursor]; // not_allowed
-        case 17: return [NSCursor resizeUpDownCursor]; // ns_resize
-        case 20: return [NSCursor pointingHandCursor]; // pointer
-        case 22: return [NSCursor resizeDownCursor]; // s_resize
-        case 25: return [NSCursor IBeamCursor]; // text
-        case 26: return [NSCursor IBeamCursorForVerticalLayout]; // vertical_text
-        case 27: return [NSCursor resizeLeftCursor]; // w_resize
+        case 14: return [NSCursor operationNotAllowedCursor]; // no_drop
+        case 15: return [NSCursor operationNotAllowedCursor]; // not_allowed
+        case 16: return [NSCursor resizeUpDownCursor]; // ns_resize
+        case 19: return [NSCursor pointingHandCursor]; // pointer
+        case 21: return [NSCursor resizeDownCursor]; // s_resize
+        case 24: return [NSCursor IBeamCursor]; // text
+        case 25: return [NSCursor IBeamCursorForVerticalLayout]; // vertical_text
+        case 26: return [NSCursor resizeLeftCursor]; // w_resize
         default: return [NSCursor arrowCursor];
     }
 }
@@ -100,6 +100,7 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
 @property (nonatomic, strong) NSMutableString *markedText;
 @property (nonatomic, assign) NSRange markedSelectedRange;
 @property (nonatomic, assign) bool redrawScheduled;
+@property (nonatomic, assign) bool resizingSync;
 - (void)scheduleRedraw;
 - (void)cancelMarked;
 @end
@@ -117,13 +118,21 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
         _markedSelectedRange = NSMakeRange(0, 0);
         self.wantsLayer = YES;
         self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+        self.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     }
     return self;
 }
 
 - (CALayer *)makeBackingLayer {
     CAMetalLayer *layer = [CAMetalLayer layer];
+    layer.opaque = YES;
     layer.contentsScale = self.window ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
+    layer.actions = @{
+        @"bounds": [NSNull null],
+        @"position": [NSNull null],
+        @"contentsScale": [NSNull null],
+        @"drawableSize": [NSNull null],
+    };
     return layer;
 }
 
@@ -155,7 +164,7 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
 }
 
 - (void)scheduleRedraw {
-    if (self.redrawScheduled) return;
+    if (self.resizingSync || self.redrawScheduled) return;
     self.redrawScheduled = YES;
     __weak UiMetalView *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -190,6 +199,16 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
     [self notifyResize];
 }
 
+- (void)viewWillStartLiveResize {
+    [super viewWillStartLiveResize];
+    ((CAMetalLayer *)self.layer).presentsWithTransaction = YES;
+}
+
+- (void)viewDidEndLiveResize {
+    [super viewDidEndLiveResize];
+    ((CAMetalLayer *)self.layer).presentsWithTransaction = NO;
+}
+
 - (void)notifyResize {
     UiMacWindow *w = self.owner;
     if (!w || !w->app) return;
@@ -197,11 +216,25 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
     if (scale <= 0.0) scale = 1.0;
     NSSize bounds = self.bounds.size;
     CAMetalLayer *ml = (CAMetalLayer *)self.layer;
-    ml.contentsScale = scale;
-    ml.drawableSize = CGSizeMake(fmax(bounds.width * scale, 1.0), fmax(bounds.height * scale, 1.0));
+    CGSize target_size = CGSizeMake(fmax(bounds.width * scale, 1.0), fmax(bounds.height * scale, 1.0));
+    BOOL prev_tx = ml.presentsWithTransaction;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (ml.contentsScale != scale) ml.contentsScale = scale;
+    if (!CGSizeEqualToSize(ml.drawableSize, target_size)) ml.drawableSize = target_size;
+    ml.presentsWithTransaction = YES;
+    [CATransaction commit];
+
+    self.resizingSync = true;
     if (w->app->callbacks.on_resize) {
         w->app->callbacks.on_resize(w->app->callbacks.context, (float)bounds.width, (float)bounds.height, (float)scale);
     }
+    self.redrawScheduled = NO;
+    if (w->app->callbacks.on_redraw) {
+        w->app->callbacks.on_redraw(w->app->callbacks.context);
+    }
+    self.resizingSync = false;
+    ml.presentsWithTransaction = self.inLiveResize ? YES : prev_tx;
 }
 
 // --- Mouse Events ---
@@ -622,6 +655,7 @@ UiMacWindow *ui_mac_window_create(
                                                            defer:NO];
         ns_win.minSize = NSMakeSize(min_width_pt, min_height_pt);
         ns_win.releasedWhenClosed = NO;
+        ns_win.backgroundColor = [NSColor colorWithRed:18.0/255.0 green:18.0/255.0 blue:22.0/255.0 alpha:1.0];
         if (title_utf8) {
             ns_win.title = [NSString stringWithUTF8String:title_utf8];
         }

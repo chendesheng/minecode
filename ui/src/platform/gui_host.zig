@@ -188,6 +188,14 @@ pub fn GuiHost(comptime P: type) type {
             self.native_window.setCursor(self.ui_window.pointer);
             self.syncImeState();
             try self.renderer.submitFrame(list, self.clear_color);
+            const images = self.ui_window.document().images;
+            images.beginPresented();
+            for (list.items()) |cmd| {
+                if (cmd == .draw_image) {
+                    if (cmd.draw_image.entry) |entry| images.markPresented(entry);
+                }
+            }
+            images.endPresented();
             return list;
         }
 
