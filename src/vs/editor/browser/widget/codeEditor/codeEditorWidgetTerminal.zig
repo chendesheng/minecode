@@ -7,6 +7,8 @@
 // `EditorDocument` (shared model, undo, language services, saved/dirty state)
 // plus `Editor` (one independent view: wrapping, cursors, folding, scroll).
 // Split editor groups create a second `Editor` over the same document.
+// The stable widget address serves as the editor ID for decoration changes
+// and injected-text projection, with ID zero reserved for shared decorations.
 // Native block cursors may paint a selected grapheme separately. Their
 // owner supplies the inverse mapping for selected-text matching.
 //
@@ -30,6 +32,7 @@ const editorBrowser = @import("../../editorBrowser.zig");
 const view_input = @import("../../view/viewUserInputEvents.zig");
 const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const ModelDecorationsChangeAccessor = @import("../../../common/model/textModel.zig").ModelDecorationsChangeAccessor;
 const TextModelCreationOptions = @import("../../../common/model.zig").TextModelCreationOptions;
 const PositionAffinity = @import("../../../common/model.zig").PositionAffinity;
 const IdentifiedSingleEditOperation = @import("../../../common/model.zig").IdentifiedSingleEditOperation;
@@ -1219,7 +1222,15 @@ pub const Editor = struct {
         self.gutter_width = self.gutter_number_width + self.gutter_fold_width + self.line_decorations_width;
         self.scrollbar_width = @min(self.scrollbar_width, self.screen_width -| self.gutter_width -| 1);
         const text_width = self.textAreaWidth();
-        self.view_lines = try ProjectedViewModelLines.init(allocator, model, self.effectiveWrappingColumn(text_width), resolved.tabSize, self.wrapping_indent, .normal);
+        self.view_lines = try ProjectedViewModelLines.initForEditor(
+            allocator,
+            @intFromPtr(self),
+            model,
+            self.effectiveWrappingColumn(text_width),
+            resolved.tabSize,
+            self.wrapping_indent,
+            .normal,
+        );
         errdefer self.view_lines.deinit();
         self.view_event_dispatcher = .init(allocator);
         errdefer self.view_event_dispatcher.deinit();
@@ -2593,6 +2604,16 @@ pub const Editor = struct {
     pub fn registerOwnedContribution(self: *Editor, comptime Contribution: type, value: *Contribution, comptime dispose: fn (*Contribution) void) !void {
         const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
         try self.contributions.register(self.allocator, Contribution, value, Disposable.from(Contribution, value, dispose));
+    }
+
+    pub fn changeDecorations(
+        self: *Editor,
+        comptime T: type,
+        context: anytype,
+        comptime callback: fn (*ModelDecorationsChangeAccessor, @TypeOf(context)) anyerror!T,
+    ) !?T {
+        const model = self.getModel() orelse return null;
+        return try model.changeDecorations(T, context, callback, @intFromPtr(self));
     }
 
     pub fn createDecorationsCollection(self: *Editor) EditorDecorationsCollection {

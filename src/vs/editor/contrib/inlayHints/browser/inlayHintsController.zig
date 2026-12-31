@@ -2,6 +2,10 @@
 // Provider fragments become tracked injected-text decorations and retain their
 // label-part metadata through view projection and mouse hit testing. Window
 // deadlines replace browser timers. Fixed terminal cells replace pixel fonts.
+// The native provider currently returns a single viewport fragment per
+// request. Replace that fragment in one editor-owned decoration transaction.
+const StableEditorScrollState = @import("../../../browser/stableEditorScroll.zig").StableEditorScrollState;
+const ModelDecorationsChangeAccessor = @import("../../../common/model/textModel.zig").ModelDecorationsChangeAccessor;
 const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -296,20 +300,27 @@ pub const InlayHintsController = struct {
             request.deinit();
             return self.schedule();
         }
-        self.clearActive();
+        // Keep the old fragment's label data alive until the model has
+        // replaced its decorations and dispatched the injected-text event.
+        const previous = self.active;
+        defer if (previous) |old| old.deinit();
+        self.resetInteraction();
         self.active = request;
         self.active_version = self.request_version;
         self.renderHints() catch self.clearActive();
     }
-    fn clearActive(self: *InlayHintsController) void {
+    fn resetInteraction(self: *InlayHintsController) void {
         self.cancelClick();
         self.last_click_part = null;
         self.active_item = null;
         self.active_part_index = null;
         if (self.active != null) self.on_will_change_hints.fire({}) catch {};
+    }
+    fn clearActive(self: *InlayHintsController) void {
+        self.resetInteraction();
         if (self.model) |model| {
             if (self.decorations.len > 0) {
-                const empty = model.deltaDecorations(self.decorations, &.{}, 0) catch &.{};
+                const empty = model.deltaDecorations(self.decorations, &.{}, @intFromPtr(self.editor)) catch &.{};
                 model.getAllocator().free(empty);
             }
             model.getAllocator().free(self.decorations);
@@ -324,6 +335,7 @@ pub const InlayHintsController = struct {
     fn appendDecoration(a: std.mem.Allocator, list: *std.ArrayList(model_types.ModelDeltaDecoration), item: *fragments.InlayHintItem, label: []const u8, class: ?[]const u8, data: ?*anyopaque, stop: model_types.InjectedTextCursorStops) !void {
         const options = try a.create(model_types.ModelDecorationOptions);
         options.* = .init("InlayHint", .AlwaysGrowsWhenTypingAtEdges);
+        options.editor_scoped = true;
         options.showIfCollapsed = item.anchor.range.isEmpty();
         options.collapseOnReplaceEdit = !item.anchor.range.isEmpty();
         const injected: model_types.InjectedTextOptions = .{ .content = label, .inlineClassName = class, .inlineClassNameAffectsLetterSpacing = false, .attachedData = data, .cursorStops = stop };
@@ -409,10 +421,27 @@ pub const InlayHintsController = struct {
             self.fixed_widths.clearRetainingCapacity();
             self.typing_line = null;
         }
-        self.parts = parts.items;
-        const next = try request.model.deltaDecorations(self.decorations, decorations.items, 0);
-        request.model.getAllocator().free(self.decorations);
+        const scroll_state = StableEditorScrollState.capture(self.editor);
+        _ = try self.editor.changeDecorations(void, DecorationUpdate{
+            .controller = self,
+            .decorations = decorations.items,
+            .parts = parts.items,
+        }, replaceDecorations);
+        scroll_state.restore(self.editor);
+    }
+
+    const DecorationUpdate = struct {
+        controller: *InlayHintsController,
+        decorations: []const model_types.ModelDeltaDecoration,
+        parts: []const *Part,
+    };
+
+    fn replaceDecorations(accessor: *ModelDecorationsChangeAccessor, update: DecorationUpdate) !void {
+        const self = update.controller;
+        const next = try accessor.deltaDecorations(self.decorations, update.decorations);
+        accessor.model.getAllocator().free(self.decorations);
         self.decorations = next;
+        self.parts = update.parts;
     }
 
     pub fn partAt(self: *InlayHintsController, event: EditorMouseEvent) ?*Part {
@@ -558,7 +587,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer registry.deinit();
             var queue: dispatch.Queue = .{ .io = io };
             defer queue.deinitWindowEvents();
-            const editor = try editor_factory.createFromText(allocator, io, "const x = 1;", "inlay-rerender.ts", 40, 5);
+            const editor = try editor_factory.createFromText(allocator, io, "const x = 1;\nanchor\n3\n4\n5\n6\n7\n8", "inlay-rerender.ts", 40, 5);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -593,8 +622,26 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 .window = &queue,
                 .commands = .{ .context = @ptrFromInt(@alignOf(usize)), .execute = NoopHost.execute },
             }, .{});
+            // A hint above the viewport wraps the first line. Preserve the
+            // same model text at the top even when this editor has focus.
+            editor.setWordWrapOptions(.word_wrap_column, 14, .None, false);
+            editor.setViewFocus(true);
+            _ = editor.setTopViewLine(2);
             try controller.begin();
+            try std.testing.expect(editor.viewLineCount() > editor.model.getLineCount());
+            try std.testing.expectEqualStrings("anchor", (try editor.viewLineData(editor.topViewLine())).content);
             try std.testing.expectEqual(@as(usize, 1), controller.parts.len);
+
+            // A new split builds projections while the original editor's
+            // hints are already on the model. Only its own hints may wrap it.
+            const split = try Editor.createViewFromEditor(editor, 40, 5);
+            defer {
+                split.deinit();
+                allocator.destroy(split);
+            }
+            try std.testing.expectEqualStrings("const x = 1;", (try split.viewLineData(1)).content);
+            split.setWordWrapOptions(.word_wrap_column, 14, .None, false);
+            try std.testing.expectEqual(split.model.getLineCount(), split.viewLineCount());
 
             // Re-rendering (as happens on Ctrl/Alt hover) must replace the existing
             // model decorations rather than leaving the first batch orphaned.
@@ -603,6 +650,9 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer editor.model.getAllocator().free(injected);
             try std.testing.expectEqual(@as(usize, 1), injected.len);
             try std.testing.expectEqualStrings(": number", injected[0].options.content);
+            try std.testing.expectEqual(@intFromPtr(editor), injected[0].ownerId);
+            try std.testing.expectEqual(split.model.getLineCount(), split.viewLineCount());
+            try std.testing.expectEqualStrings("const x = 1;", (try split.viewLineData(1)).content);
 
             // Clearing the active fragments destroys their arena; no orphaned
             // decorations may remain on the model.

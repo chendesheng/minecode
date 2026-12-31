@@ -1,6 +1,6 @@
-file("groups.txt").write("SplitUniqueContents\n")
+file("groups.txt").write("SplitUniqueContents\n02\n03\n04\n05\n06\nSplitRow07\n08\n09\nSplitRow10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n")
 file("other.txt").write("OtherGroupContents\n")
-app.launch("groups.txt")
+app.launch("groups.txt", rows=16)
 expect screen() contains "SplitUniqueContents"
 expect app.extensionHost.ready
 app.type(key("Ctrl+P"), ">Split Editor Right")
@@ -10,6 +10,29 @@ expect {
     screen(.editor.content).count("SplitUniqueContents") == 2
     screen(onRow="SplitUniqueContents") matches "SplitUniqueContents.*SplitUniqueContents"
 }
+
+# The first match is in the left group. The right group still has focus.
+screen(.editor.content).scroll("SplitUniqueContents", "down", 2)
+expect {
+    screen(.editor.content).count("SplitUniqueContents") == 1
+    screen(onRow="SplitUniqueContents") matches "SplitRow07.*SplitUniqueContents"
+}
+
+# Focus the scrolled pane, scroll it again, then return focus to the right.
+screen(.editor.content).click("SplitRow07")
+expect {
+    screen(.status) contains "Ln 7,"
+    screen(onRow="SplitUniqueContents") matches "SplitRow07.*SplitUniqueContents"
+}
+screen(.editor.content).scroll("SplitRow07", "down", 1)
+expect screen(onRow="SplitUniqueContents") matches "SplitRow10.*SplitUniqueContents"
+screen(.editor.content).click("SplitUniqueContents")
+expect {
+    screen(.status) contains "Ln 1,"
+    screen(onRow="SplitUniqueContents") matches "SplitRow10.*SplitUniqueContents"
+}
+screen(.editor.content).scroll("SplitRow10", "up", 3)
+expect screen(onRow="SplitUniqueContents") matches "SplitUniqueContents.*SplitUniqueContents"
 
 app.type(key("Ctrl+P"), "other.txt")
 expect screen(.picker) contains "other.txt"
@@ -22,11 +45,11 @@ expect {
 app.type(key("Ctrl+P"), ">Focus Next Editor Group")
 expect screen(.picker) contains "Focus Next Editor Group"
 app.press("Enter")
-app.press("Home")
+app.press("Ctrl+Home")
 app.type("Focused")
 app.press("Ctrl+S")
 expect {
-    file("groups.txt").text == "FocusedSplitUniqueContents\n"
+    file("groups.txt").text == "FocusedSplitUniqueContents\n02\n03\n04\n05\n06\nSplitRow07\n08\n09\nSplitRow10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"
     file("other.txt").text == "OtherGroupContents\n"
 }
 

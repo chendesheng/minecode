@@ -30,6 +30,7 @@ const ICursorSimpleModel = @import("../cursorCommon.zig").ICursorSimpleModel;
 const ICoordinatesConverter = @import("../coordinatesConverter.zig").ICoordinatesConverter;
 const ModelLineProjection = @import("./modelLineProjection.zig").ModelLineProjection;
 const ModelDecorationOptions = @import("../model.zig").ModelDecorationOptions;
+const ModelDecoration = @import("../model.zig").ModelDecoration;
 const ModelDeltaDecoration = @import("../model.zig").ModelDeltaDecoration;
 const inline_mod = @import("./inlineDecorations.zig");
 const InlineDecoration = inline_mod.InlineDecoration;
@@ -60,6 +61,7 @@ pub const ViewLineInfo = struct {
 pub const ProjectedViewModelLines = struct {
     allocator: Allocator,
     model: *TextModel,
+    editor_id: usize,
     /// Upstream `ViewModelImpl` (`USE_IDENTITY_LINES_COLLECTION &&
     /// model.isTooLargeForTokenization()`): uses a 1:1 identity view over the
     /// model (`ViewModelLinesFromModelAsIs`) with no projections or prefix sum.
@@ -100,6 +102,18 @@ pub const ProjectedViewModelLines = struct {
         wrapping_indent: WrappingIndent,
         word_break: WordBreak,
     ) !ProjectedViewModelLines {
+        return initForEditor(allocator, 0, model, wrapping_column, tab_size, wrapping_indent, word_break);
+    }
+
+    pub fn initForEditor(
+        allocator: Allocator,
+        editor_id: usize,
+        model: *TextModel,
+        wrapping_column: usize,
+        tab_size: usize,
+        wrapping_indent: WrappingIndent,
+        word_break: WordBreak,
+    ) !ProjectedViewModelLines {
         var classifier = try WrappingCharacterClassifier.init(
             allocator,
             monospace.default_break_before_characters,
@@ -119,6 +133,7 @@ pub const ProjectedViewModelLines = struct {
         var result = ProjectedViewModelLines{
             .allocator = allocator,
             .model = model,
+            .editor_id = editor_id,
             .identity = model.isTooLargeForTokenization(),
             .classifier = classifier,
             .projections = projections,
@@ -169,7 +184,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     fn computeProjectionForLine(self: *ProjectedViewModelLines, line_number: usize) !ModelLineProjection {
-        const injected = try self.model.getInjectedTextInLine(line_number);
+        const injected = try self.model.getLineInjectedText(line_number, self.editor_id);
         defer self.model.getAllocator().free(injected);
         return self.computeProjection(line_number, null, injected);
     }
@@ -286,7 +301,7 @@ pub const ProjectedViewModelLines = struct {
         try counts.ensureTotalCapacityPrecise(self.allocator, line_count);
         const decorations = try self.model.getInjectedTextDecorations(0);
         defer self.model.getAllocator().free(decorations);
-        var injected = try LineInjectedText.fromDecorations(self.allocator, decorations);
+        var injected = try LineInjectedText.fromDecorations(self.allocator, ModelDecoration.forEditor(decorations, self.editor_id));
         defer injected.deinit(self.allocator);
         var injection_index: usize = 0;
         var line_number: usize = 1;

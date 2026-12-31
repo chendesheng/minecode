@@ -452,8 +452,9 @@ pub const ViewModel = struct {
             .allocator = allocator,
             .model = model,
             .configuration = configuration,
-            .lines = try view_model_lines.ProjectedViewModelLines.init(
+            .lines = try view_model_lines.ProjectedViewModelLines.initForEditor(
                 allocator,
+                @intCast(@max(editor_id, 0)),
                 model,
                 wrapping_column,
                 tab_size,

@@ -3,6 +3,9 @@
 // All columns and offsets are UTF-8 bytes (see AGENTS.md). Font decorations
 // are not tracked because the terminal has one font/size/line height; the
 // parameter is documented on the decoration provider instead.
+// Native decoration sinks also use nonzero owner IDs for shared decorations.
+// Injected text uses ModelDecoration.visibleTo like the other view queries,
+// so only editor-scoped decorations are restricted to the owning widget.
 const std = @import("std");
 const Uri = std.Uri;
 const unicode = std.unicode;
@@ -2158,17 +2161,17 @@ pub const TextModel = struct {
         }
     }
 
-    pub fn changeDecorations(self: *TextModel, comptime T: type, callback: fn (changeAccessor: ModelDecorationsChangeAccessor) anyerror!T, ownerId: usize) !?T {
+    pub fn changeDecorations(
+        self: *TextModel,
+        comptime T: type,
+        context: anytype,
+        comptime callback: fn (*ModelDecorationsChangeAccessor, @TypeOf(context)) anyerror!T,
+        ownerId: usize,
+    ) !T {
         self._onDidChangeDecorations.beginDeferredEmit();
         defer self._onDidChangeDecorations.endDeferredEmit();
-        return self._changeDecorations(T, ownerId, callback);
-    }
-
-    fn _changeDecorations(comptime T: type, self: *TextModel, ownerId: usize, callback: fn (changeAccessor: ModelDecorationsChangeAccessor) anyerror!T) !?T {
-        const changeAccessor = ModelDecorationsChangeAccessor.init(self, ownerId);
-        var result: ?T = null;
-        result = try callback(changeAccessor);
-        return result;
+        var accessor = ModelDecorationsChangeAccessor.init(self, ownerId);
+        return callback(&accessor, context);
     }
 
     pub fn deltaDecorations(self: *TextModel, oldDecorations: []const u64, newDecorations: []const ModelDeltaDecoration, ownerId: usize) ![]u64 {
@@ -2370,6 +2373,10 @@ pub const TextModel = struct {
     }
 
     pub fn getInjectedTextInLine(self: *TextModel, lineNumber: usize) ![]LineInjectedText {
+        return self.getLineInjectedText(lineNumber, 0);
+    }
+
+    pub fn getLineInjectedText(self: *TextModel, lineNumber: usize, editor_id: usize) ![]LineInjectedText {
         if (self._decorationsTree._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
             return &[_]LineInjectedText{};
         }
@@ -2387,12 +2394,16 @@ pub const TextModel = struct {
         }
 
         var count: usize = 0;
+        var visible: usize = 0;
         for (nodes.items) |node| {
             if (node.range == null) {
                 node.range = self.getRangeAt(node.cachedAbsoluteStart, node.cachedAbsoluteEnd);
             }
             const range = node.range.?;
             if (!((node.options.showIfCollapsed orelse false) or !range.isEmpty())) continue;
+            if (!node.toModelDecoration().visibleTo(editor_id)) continue;
+            nodes.items[visible] = node;
+            visible += 1;
             if (node.options.before) |before| {
                 if (before.content.len > 0 and range.startLineNumber == lineNumber) count += 1;
             }
@@ -2406,9 +2417,8 @@ pub const TextModel = struct {
 
         const out = try self.getAllocator().alloc(LineInjectedText, count);
         var idx: usize = 0;
-        for (nodes.items) |node| {
+        for (nodes.items[0..visible]) |node| {
             const range = node.range.?;
-            if (!((node.options.showIfCollapsed orelse false) or !range.isEmpty())) continue;
             if (node.options.before) |before| {
                 if (before.content.len > 0 and range.startLineNumber == lineNumber) {
                     out[idx] = LineInjectedText.init(node.ownerId, range.startLineNumber, range.startColumn, before, 0);
@@ -3809,9 +3819,9 @@ pub const DidChangeContentEmitter = struct {
 // @internal
 pub const ModelDecorationsChangeAccessor = struct {
     model: *TextModel,
-    ownerId: u64,
+    ownerId: usize,
 
-    pub fn init(model: *TextModel, ownerId: u64) ModelDecorationsChangeAccessor {
+    pub fn init(model: *TextModel, ownerId: usize) ModelDecorationsChangeAccessor {
         return ModelDecorationsChangeAccessor{
             .model = model,
             .ownerId = ownerId,
@@ -3853,7 +3863,7 @@ pub const ModelDecorationsChangeAccessor = struct {
         if (oldDecorations.len == 0 and newDecorations.len == 0) {
             return &[_]u64{};
         }
-        return try self.model._deltaDecorationsImpl(self.ownerId, oldDecorations, newDecorations);
+        return try self.model._deltaDecorationsImpl(self.ownerId, oldDecorations, newDecorations, false);
     }
 };
 

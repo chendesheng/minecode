@@ -154,7 +154,16 @@ connection.languages.semanticTokens.on(({ textDocument }) => {
 });
 connection.languages.semanticTokens.onDelta(() => { bump('semanticDelta'); return { resultId: 'mock-2', edits: [{ start: 2, deleteCount: 1, data: [4] }] }; });
 connection.languages.semanticTokens.onRange(() => { bump('semanticRange'); return { data: [0, 0, 5, 1, 1] }; });
-connection.languages.inlayHint.on(() => { bump('inlayHints'); return [{ position: pos(0, 6), label: 'value:', kind: InlayHintKind.Parameter, paddingRight: true, data: { resolve: true } }]; });
+connection.languages.inlayHint.on(({ textDocument, range }) => {
+  bump('inlayHints');
+  const hint = (line, label) => ({ position: pos(line, 6), label, kind: InlayHintKind.Parameter, paddingRight: true, data: { resolve: true } });
+  const hints = [hint(0, 'value:')];
+  // The split case scrolls to a second call outside the initial hint range.
+  const lines = documents.get(textDocument.uri)?.getText().split('\n') ?? [];
+  const second = lines.findIndex(line => line.startsWith('bravo('));
+  if (second >= 0) hints.push(hint(second, 'other:'));
+  return hints.filter(({ position }) => position.line >= range.start.line && position.line <= range.end.line);
+});
 connection.languages.inlayHint.resolve(hint => { bump('resolveInlayHint'); return { ...hint, tooltip: 'Mock resolved hint' }; });
 connection.onRequest('fixture/status', async () => ({ counts, initial, lastChange, lastSaveText, watched, folders, configuration: await pendingConfiguration }));
 connection.onRequest('fixture/applyEdit', async () => {

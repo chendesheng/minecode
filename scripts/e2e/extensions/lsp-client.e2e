@@ -245,3 +245,42 @@ expect screen(.editor) not contains "fixed"
 # underlying text after the mock server's will-save edit.
 app.type(":w", key("Enter"))
 expect file("source.txt").text == "// mock save\nomegack save\n// nested edit\nalpha(1)é\n  beta\n}\n"
+
+# Each split requests its own LSP hints. One parameter label fits in 22
+# columns, but a duplicate wraps the call and moves the following line.
+app.press("Alt+Q")
+expect app.stopped
+app.setSettings({
+    "helix.enabled": false,
+    "editor.stickyScroll.enabled": false,
+    "editor.inlayHints.enabled": "on",
+    "editor.wordWrap": "wordWrapColumn",
+    "editor.wordWrapColumn": 22
+})
+file("split-inlays.txt").write("alpha(123456)\nRightAnchor\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\nbravo(654321)\nLeftAnchor\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n")
+app.launch("split-inlays.txt", rows=16)
+expect app.extensionHost.ready
+expect screen(.editor.content) contains "alpha(value:"
+app.type(key("Ctrl+P"), ">Split Editor Right")
+expect screen(.picker) contains "Split Editor Right"
+app.press("Enter")
+expect screen(.editor.tabs).count("split-inlays.txt") == 2
+expect screen(onRow="alpha(") matches "alpha\\(value:.*alpha\\(value:"
+expect(for=1s) {
+    screen(.editor.content).count("value:") == 2
+    screen(onRow="RightAnchor") matches "RightAnchor.*RightAnchor"
+}
+
+# The first match targets the left group. Wait for its new provider result
+# and check the two calls and their following lines on the same frame.
+screen(.editor.content).scroll("RightAnchor", "down", 20)
+expect {
+    screen(onRow="alpha(") matches "bravo\\(other:.*alpha\\(value:"
+    screen(onRow="RightAnchor") matches "LeftAnchor.*RightAnchor"
+    screen(.editor.content).count("value:") == 1
+}
+screen(.editor.content).scroll("LeftAnchor", "up", 20)
+expect {
+    screen(.editor.content).count("value:") == 2
+    screen(onRow="RightAnchor") matches "RightAnchor.*RightAnchor"
+}
