@@ -67,7 +67,7 @@ pub const Icon = struct {
                 if (icon_svgs.renderDataUrl(&url_buf, cp, tint)) |data_url| {
                     // Reuse existing <img> child if present to avoid DOM churn on retained rows.
                     if (container.firstChild()) |first| {
-                        if (first.tag() == .img and first.nextSibling() == null) {
+                        if (first.isTag(.img) and first.nextSibling() == null) {
                             try first.setStyle(.{
                                 .display = .block,
                                 .width = .{ .px = icon_px },

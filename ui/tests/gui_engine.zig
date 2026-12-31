@@ -1643,4 +1643,26 @@ test "gui: Icon SVG catalog maps core VS Code codicons including folder-opened" 
     try std.testing.expect(ui.Icon.svgs.hasSvg(0xEBD2)); // layers
     try std.testing.expect(ui.Icon.svgs.hasSvg(0xEC6F)); // git-branch
     try std.testing.expect(ui.Icon.svgs.hasSvg(0x00D7)); // × close
+
+    // Icon.setContent safely replaces an existing text child with an SVG <img>,
+    // reuses the <img> on subsequent SVG updates, and falls back to text cleanly.
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(std.testing.allocator, .{ .width = 200, .height = 100 });
+    defer host.destroy();
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const slot = try doc.createElement(.div);
+    _ = try slot.appendChild(try doc.createText(""));
+    _ = try root.appendChild(slot);
+
+    const used_svg = try ui.Icon.setContent(slot, "\u{ea83}", .{ .r = 200, .g = 200, .b = 200 }, 14);
+    if (ui.Icon.canRenderSvg(doc, "\u{ea83}")) {
+        try std.testing.expect(used_svg);
+        try std.testing.expect(slot.firstChild().?.isTag(.img));
+        try std.testing.expect(try ui.Icon.setContent(slot, "\u{eaf7}", .{ .r = 220, .g = 220, .b = 220 }, 14));
+        try std.testing.expect(slot.firstChild().?.isTag(.img));
+    }
+    try std.testing.expect(!try ui.Icon.setContent(slot, "plain", .{ .r = 200, .g = 200, .b = 200 }, 14));
+    try std.testing.expect(slot.firstChild().?.kind() == .text);
 }
