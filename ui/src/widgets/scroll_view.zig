@@ -308,12 +308,12 @@ pub const ScrollView = struct {
             const thumb_node = try doc.createElement(.div);
             try thumb_node.setStyle(.{
                 .position = .absolute,
-                .left = if (is_gui) .{ .px = 2.0 } else .{ .cells = 0 },
-                .top = if (is_gui) .{ .px = 4.0 } else .{ .cells = 0 },
-                .width = if (is_gui) .{ .px = gui_bar_w - 4.0 } else .{ .cells = @floatFromInt(options.scrollbar_width) },
+                .left = if (is_gui) .{ .px = gui_thumb_left } else .{ .cells = 0 },
+                .top = if (is_gui) .{ .px = 1.0 } else .{ .cells = 0 },
+                .width = if (is_gui) .{ .px = gui_thumb_width } else .{ .cells = @floatFromInt(options.scrollbar_width) },
                 .height = if (is_gui) .{ .px = 32.0 } else .{ .cells = @floatFromInt(thumb_height) },
                 .background = options.thumb_color,
-                .border_radius = if (is_gui) style.CornerRadiiDecl.all(3) else null,
+                .border_radius = if (is_gui) style.CornerRadiiDecl.all(2) else null,
                 .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
@@ -519,38 +519,18 @@ pub const ScrollView = struct {
         };
     }
 
+    const gui_scrollbar_width: f32 = 10.0;
+    const gui_thumb_left: f32 = 1.0;
+    const gui_thumb_width: f32 = gui_scrollbar_width - gui_thumb_left;
+
     /// Moves/resizes the viewport. Scrollbars are created at `init`; callers
     /// that toggle overflow after construction re-create the view.
     pub fn setViewportRect(self: *ScrollView, left: f64, top: f64, width: usize, height: usize) void {
+        const is_gui = self.doc.viewport.mode == .gui;
         const vertical_bar: usize = if (self.has_scrollbar) self.scrollbar_width else 0;
         const horizontal_bar: usize = if (self.has_horizontal_scrollbar) self.horizontal_scrollbar_height else 0;
         const viewport_width = @max(1, width -| vertical_bar);
         const viewport_height = @max(1, height -| horizontal_bar);
-
-        var root_style = self.root.style();
-        root_style.left = .{ .cells = @floatCast(left) };
-        root_style.top = .{ .cells = @floatCast(top) };
-        root_style.width = .{ .cells = @floatFromInt(width) };
-        root_style.height = .{ .cells = @floatFromInt(height) };
-        self.root.setStyle(root_style) catch {};
-
-        var viewport_style = self.viewport.style();
-        viewport_style.width = .{ .cells = @floatFromInt(viewport_width) };
-        viewport_style.height = .{ .cells = @floatFromInt(viewport_height) };
-        self.viewport.setStyle(viewport_style) catch {};
-
-        if (self.track) |track| {
-            var track_style = track.style();
-            track_style.left = .{ .cells = @floatFromInt(viewport_width) };
-            track_style.height = .{ .cells = @floatFromInt(viewport_height) };
-            track.setStyle(track_style) catch {};
-        }
-        if (self.horizontal_track) |track| {
-            var track_style = track.style();
-            track_style.top = .{ .cells = @floatFromInt(viewport_height) };
-            track_style.width = .{ .cells = @floatFromInt(viewport_width) };
-            track.setStyle(track_style) catch {};
-        }
 
         self.viewport_width = viewport_width;
         self.viewport_height = viewport_height;
@@ -559,6 +539,66 @@ pub const ScrollView = struct {
         self.top = top;
         self.width = width;
         self.height = height;
+
+        if (is_gui) {
+            const gui_total_w = self.guiTotalWidthPx();
+            const gui_total_h = self.guiTotalHeightPx();
+            const gui_vp_w = self.guiViewportWidthPx();
+            const gui_vp_h = self.guiViewportHeightPx();
+
+            var root_style = self.root.style();
+            root_style.left = .{ .cells = @floatCast(left) };
+            root_style.top = .{ .cells = @floatCast(top) };
+            root_style.width = .{ .px = gui_total_w };
+            root_style.height = .{ .px = gui_total_h };
+            self.root.setStyle(root_style) catch {};
+
+            var viewport_style = self.viewport.style();
+            viewport_style.width = .{ .px = gui_vp_w };
+            viewport_style.height = .{ .px = gui_vp_h };
+            self.viewport.setStyle(viewport_style) catch {};
+
+            if (self.track) |track| {
+                var track_style = track.style();
+                track_style.left = .{ .px = gui_vp_w };
+                track_style.width = .{ .px = gui_scrollbar_width };
+                track_style.height = .{ .px = gui_vp_h };
+                track.setStyle(track_style) catch {};
+            }
+            if (self.horizontal_track) |track| {
+                var track_style = track.style();
+                track_style.top = .{ .px = gui_vp_h };
+                track_style.width = .{ .px = gui_vp_w };
+                track_style.height = .{ .px = gui_scrollbar_width };
+                track.setStyle(track_style) catch {};
+            }
+        } else {
+            var root_style = self.root.style();
+            root_style.left = .{ .cells = @floatCast(left) };
+            root_style.top = .{ .cells = @floatCast(top) };
+            root_style.width = .{ .cells = @floatFromInt(width) };
+            root_style.height = .{ .cells = @floatFromInt(height) };
+            self.root.setStyle(root_style) catch {};
+
+            var viewport_style = self.viewport.style();
+            viewport_style.width = .{ .cells = @floatFromInt(viewport_width) };
+            viewport_style.height = .{ .cells = @floatFromInt(viewport_height) };
+            self.viewport.setStyle(viewport_style) catch {};
+
+            if (self.track) |track| {
+                var track_style = track.style();
+                track_style.left = .{ .cells = @floatFromInt(viewport_width) };
+                track_style.height = .{ .cells = @floatFromInt(viewport_height) };
+                track.setStyle(track_style) catch {};
+            }
+            if (self.horizontal_track) |track| {
+                var track_style = track.style();
+                track_style.top = .{ .cells = @floatFromInt(viewport_height) };
+                track_style.width = .{ .cells = @floatFromInt(viewport_width) };
+                track.setStyle(track_style) catch {};
+            }
+        }
+
         self.scroll_x.setExtents(viewport_width, self.scroll_x.content);
         self.scroll_y.setExtents(viewport_height, self.scroll_y.content);
         self.scroll_left = self.scroll_x.offset;
@@ -586,14 +626,15 @@ pub const ScrollView = struct {
             return;
         }
         if (visible) {
+            const is_gui = self.doc.viewport.mode == .gui;
             const track_node = try self.doc.createElement(.div);
             errdefer track_node.remove();
             try track_node.setStyle(.{
                 .position = .absolute,
-                .left = .{ .cells = @floatFromInt(self.viewport_width) },
+                .left = if (is_gui) .{ .px = self.guiViewportWidthPx() } else .{ .cells = @floatFromInt(self.viewport_width) },
                 .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
-                .height = .{ .cells = @floatFromInt(self.viewport_height) },
+                .width = if (is_gui) .{ .px = gui_scrollbar_width } else .{ .cells = @floatFromInt(self.scrollbar_width) },
+                .height = if (is_gui) .{ .px = self.guiViewportHeightPx() } else .{ .cells = @floatFromInt(self.viewport_height) },
                 .background = track_color,
                 .pointer = .default,
             });
@@ -604,12 +645,12 @@ pub const ScrollView = struct {
             errdefer thumb_node.remove();
             try thumb_node.setStyle(.{
                 .position = .absolute,
-                .left = .{ .cells = 0 },
+                .left = if (is_gui) .{ .px = gui_thumb_left } else .{ .cells = 0 },
                 .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
+                .width = if (is_gui) .{ .px = gui_thumb_width } else .{ .cells = @floatFromInt(self.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(thumb_height) },
                 .background = thumb_color,
-                .border_radius = if (self.doc.viewport.mode == .gui) style.CornerRadiiDecl.all(4) else null,
+                .border_radius = if (is_gui) style.CornerRadiiDecl.all(2) else null,
                 .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
@@ -805,26 +846,32 @@ pub const ScrollView = struct {
         return self.scrollToPxY(next);
     }
 
-    pub fn guiViewportWidthPx(self: *const ScrollView) f32 {
+    fn guiTotalWidthPx(self: *const ScrollView) f32 {
         const cell_w: f32 = @max(1.0, @as(f32, @floatCast(self.doc.viewport.cell_width.toFloat())));
-        const total_w: f32 = if (self.gui_width_px) |w|
+        return if (self.gui_width_px) |w|
             w
         else if (self.width == self.doc.cols and self.left == 0)
             @floatCast(self.doc.viewport.width.toFloat())
         else
             @as(f32, @floatFromInt(self.width)) * cell_w;
-        return @max(1.0, total_w - (if (self.has_scrollbar) @as(f32, 10.0) else 0.0));
     }
 
-    fn guiViewportHeightPx(self: *const ScrollView) f32 {
+    fn guiTotalHeightPx(self: *const ScrollView) f32 {
         const cell_h: f32 = @max(1.0, @as(f32, @floatCast(self.doc.viewport.cell_height.toFloat())));
-        const total_h: f32 = if (self.gui_height_px) |h|
+        return if (self.gui_height_px) |h|
             h
         else if (self.height == self.doc.rows and self.top == 0)
             @floatCast(self.doc.viewport.height.toFloat())
         else
             @as(f32, @floatFromInt(self.height)) * cell_h;
-        return @max(1.0, total_h - (if (self.has_horizontal_scrollbar) @as(f32, 10.0) else 0.0));
+    }
+
+    pub fn guiViewportWidthPx(self: *const ScrollView) f32 {
+        return @max(1.0, self.guiTotalWidthPx() - (if (self.has_scrollbar) gui_scrollbar_width else 0.0));
+    }
+
+    fn guiViewportHeightPx(self: *const ScrollView) f32 {
+        return @max(1.0, self.guiTotalHeightPx() - (if (self.has_horizontal_scrollbar) gui_scrollbar_width else 0.0));
     }
 
     fn guiContentHeightPx(self: *const ScrollView) f64 {
@@ -842,7 +889,7 @@ pub const ScrollView = struct {
     }
 
     fn guiThumbMetrics(self: *const ScrollView) struct { top: f64, height: f64, travel: f64, inset: f64 } {
-        const inset_y: f64 = 4.0;
+        const inset_y: f64 = 1.0;
         const track_h: f64 = self.guiViewportHeightPx();
         const usable_h: f64 = @max(12.0, track_h - inset_y * 2.0);
         const content_h = self.guiContentHeightPx();
@@ -970,9 +1017,9 @@ pub const ScrollView = struct {
                 const tm = self.guiThumbMetrics();
                 thumb_style.top = .{ .px = @floatCast(tm.top) };
                 thumb_style.height = .{ .px = @floatCast(tm.height) };
-                thumb_style.left = .{ .px = 2.0 };
-                thumb_style.width = .{ .px = 6.0 };
-                thumb_style.border_radius = style.CornerRadiiDecl.all(3);
+                thumb_style.left = .{ .px = gui_thumb_left };
+                thumb_style.width = .{ .px = gui_thumb_width };
+                thumb_style.border_radius = style.CornerRadiiDecl.all(2);
             } else {
                 thumb_style.top = .{ .cells = @floatFromInt(self.verticalThumbTop()) };
                 thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };

@@ -21,6 +21,83 @@ const text_width = @import("../text_width.zig");
 pub const svgs = icon_svgs;
 
 pub const Icon = struct {
+    pub const svgs = icon_svgs;
+
+    /// True when the document is in GUI mode with SVG rasterization enabled
+    /// and `text` is a single codepoint mapped in `icon_svgs`.
+    pub fn canRenderSvg(doc: *const dom.Document, text: []const u8) bool {
+        if (doc.viewport.mode != .gui or !image_decode.magickwand_available or !doc.supportsImages()) return false;
+        const cp = singleCodepoint(text) orelse return false;
+        return icon_svgs.hasSvg(cp);
+    }
+
+    /// Appends a crisp 2x Retina SVG `<img>` child into `parent` when `text`
+    /// is a mapped icon codepoint in GUI mode. Returns `true` when an SVG
+    /// child was appended, or `false` so callers can fall back to text.
+    pub fn appendSvg(parent: *dom.Node, text: []const u8, color: ?style.Color, icon_px: f32) !bool {
+        const doc = parent.ownerDocument();
+        if (doc.viewport.mode != .gui or !image_decode.magickwand_available or !doc.supportsImages()) return false;
+        const cp = singleCodepoint(text) orelse return false;
+        const tint = color orelse doc.computedStyle(parent).color orelse style.Color{ .r = 232, .g = 232, .b = 242 };
+        var url_buf: [1536]u8 = undefined;
+        const data_url = icon_svgs.renderDataUrl(&url_buf, cp, tint) orelse return false;
+        const img = try doc.createElement(.img);
+        try img.setStyle(.{
+            .display = .block,
+            .width = .{ .px = icon_px },
+            .height = .{ .px = icon_px },
+            .flex_shrink = 0,
+            .pointer_events = .none,
+        });
+        try img.setDataUrlSrc(data_url);
+        _ = try parent.appendChild(img);
+        return true;
+    }
+
+    /// Replaces `container`'s content with a mapped SVG `<img>` in GUI mode,
+    /// or plain text in TUI mode / for unmapped glyphs. Keeps the caller's
+    /// exact VS Code DOM container node (e.g. `.monaco-tl-twistie`).
+    pub fn setContent(container: *dom.Node, text: []const u8, color: ?style.Color, icon_px: f32) !bool {
+        const doc = container.ownerDocument();
+        if (doc.viewport.mode == .gui and image_decode.magickwand_available and doc.supportsImages()) {
+            const trimmed = std.mem.trim(u8, text, " ");
+            if (singleCodepoint(trimmed)) |cp| {
+                const tint = color orelse doc.computedStyle(container).color orelse style.Color{ .r = 232, .g = 232, .b = 242 };
+                var url_buf: [1536]u8 = undefined;
+                if (icon_svgs.renderDataUrl(&url_buf, cp, tint)) |data_url| {
+                    // Reuse existing <img> child if present to avoid DOM churn on retained rows.
+                    if (container.firstChild()) |first| {
+                        if (first.tag() == .img and first.nextSibling() == null) {
+                            try first.setStyle(.{
+                                .display = .block,
+                                .width = .{ .px = icon_px },
+                                .height = .{ .px = icon_px },
+                                .flex_shrink = 0,
+                                .pointer_events = .none,
+                            });
+                            try first.setDataUrlSrc(data_url);
+                            return true;
+                        }
+                    }
+                    container.clearChildren();
+                    const img = try doc.createElement(.img);
+                    try img.setStyle(.{
+                        .display = .block,
+                        .width = .{ .px = icon_px },
+                        .height = .{ .px = icon_px },
+                        .flex_shrink = 0,
+                        .pointer_events = .none,
+                    });
+                    try img.setDataUrlSrc(data_url);
+                    _ = try container.appendChild(img);
+                    return true;
+                }
+            }
+        }
+        try container.setTextContent(text);
+        return false;
+    }
+
     /// Creates the icon span for `text` and appends it to `parent`.
     ///
     /// `value` carries the caller's paint and placement; the cell width and

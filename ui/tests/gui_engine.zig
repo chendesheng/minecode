@@ -1541,3 +1541,106 @@ test "gui: close request veto and FdWatcher registration" {
     watcher.unregisterFd(reg);
     try std.testing.expectEqual(@as(usize, 0), host.app.active_fd_watches);
 }
+
+test "gui: ScrollView keeps scrollbar thumb flush to right edge after setViewportRect" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 400, .height = 200 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    var sv: ui.ScrollView = undefined;
+    try sv.init(doc, root, .{
+        .left = 0,
+        .top = 0,
+        .width = 25,
+        .height = 10,
+        .content_height = 40,
+        .scrollbar = true,
+        .thumb_color = .{ .r = 120, .g = 120, .b = 120 },
+    });
+    sv.setViewportRect(0, 0, 25, 10);
+    _ = try host.renderFrame();
+
+    const root_rect = sv.root.boundingRect();
+    const track_rect = sv.track.?.boundingRect();
+    const thumb_rect = sv.thumb.?.boundingRect();
+    try std.testing.expectApproxEqAbs(root_rect.floatRight(), track_rect.floatRight(), 0.5);
+    try std.testing.expectApproxEqAbs(root_rect.floatRight(), thumb_rect.floatRight(), 0.5);
+}
+
+test "gui: rule and hairline decorations emit 1px edge lines and cell_borders keeps CSS borders" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 400, .height = 200 });
+    defer host.destroy();
+
+    host.window().setCellBorders(true);
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .px = 400 },
+        .height = .{ .px = 200 },
+    });
+    doc.setRoot(root);
+
+    const panel = try doc.createElement(.div);
+    try panel.setStyle(.{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .px = 180 },
+        .height = .{ .px = 200 },
+        .border = .{ .left = 1 },
+        .border_color = .{ .r = 90, .g = 100, .b = 110 },
+    });
+    try panel.setDecoration(.{ .rule = .{
+        .edge = .right,
+        .color = .{ .r = 70, .g = 70, .b = 70 },
+        .background = .{ .r = 30, .g = 30, .b = 30 },
+    } });
+    _ = try root.appendChild(panel);
+
+    const list = try host.renderFrame();
+    var saw_border = false;
+    var saw_right_rule = false;
+    for (list.items()) |cmd| {
+        switch (cmd) {
+            .stroke_border => |b| {
+                if (b.color.r == 90 and b.widths.left.toFloat() >= 0.9) saw_border = true;
+            },
+            .draw_rule => |r| {
+                if (r.color.r == 70 and @abs(r.rect.floatX() - 179.0) <= 0.5 and @abs(r.rect.floatW() - 1.0) <= 0.5) {
+                    saw_right_rule = true;
+                }
+            },
+            else => {},
+        }
+    }
+    try std.testing.expect(saw_border);
+    try std.testing.expect(saw_right_rule);
+}
+
+test "gui: Icon SVG catalog maps core VS Code codicons including folder-opened" {
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEAF0)); // files
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEAF7)); // folder-opened
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEA68)); // source-control
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEAE6)); // extensions
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEA79)); // beaker
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEBD2)); // layers
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0xEC6F)); // git-branch
+    try std.testing.expect(ui.Icon.svgs.hasSvg(0x00D7)); // × close
+}

@@ -274,7 +274,10 @@ pub const DisplayListRecorder = struct {
     ) !void {
         const computed = &elem.style;
         const radii = resolvedRadii(computed);
-        const border = if (has_border) style_mod.borderWidthsPtr(computed) else Edges{};
+        const border = if (has_border)
+            (if (self.tree.cell_borders) self.tree.cellBorderFor(current) else style_mod.borderWidthsPtr(computed))
+        else
+            Edges{};
         const border_color = if (has_border)
             (if (hover) |h| h.border_color orelse computed.border_color else computed.border_color) orelse own.resolvedFg(self.list.default_foreground)
         else
@@ -505,8 +508,35 @@ pub const DisplayListRecorder = struct {
             .rounded_focus_ring => |color| try self.list.append(.{ .stroke_border = .{ .rect = rect, .widths = Edges.all(1), .color = color, .style = .rounded, .corner_radii = CornerRadii.all(4) } }),
             .rounded_frame => |f| try self.list.append(.{ .stroke_border = .{ .rect = rect, .widths = Edges.all(1), .color = f.color, .style = .rounded, .corner_radii = CornerRadii.all(4) } }),
             .outline => |o| try self.list.append(.{ .stroke_border = .{ .rect = rect, .widths = Edges.all(1), .color = o.color, .style = .single } }),
-            .rule => |r| try self.list.append(.{ .draw_rule = .{ .rect = clipped, .color = r.color } }),
-            .hairline => |h| try self.list.append(.{ .draw_rule = .{ .rect = clipped, .color = h.color } }),
+            .rule => |r| {
+                const thickness = if (r.highlighted) Unit.fromFloat(2.0) else Unit.one;
+                const edge_rect: Rect = switch (r.edge) {
+                    .top => .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = thickness },
+                    .bottom => .{ .x = rect.x, .y = rect.bottom().sub(thickness), .w = rect.w, .h = thickness },
+                    .left => .{ .x = rect.x, .y = rect.y, .w = thickness, .h = rect.h },
+                    .right => .{ .x = rect.right().sub(thickness), .y = rect.y, .w = thickness, .h = rect.h },
+                };
+                const line = Rect.intersect(edge_rect, clip);
+                if (!line.isEmpty()) {
+                    if (r.highlighted) {
+                        try self.list.append(.{ .fill_rect = .{ .rect = line, .color = r.color } });
+                    } else {
+                        try self.list.append(.{ .draw_rule = .{ .rect = line, .color = r.color } });
+                    }
+                }
+            },
+            .hairline => |h| {
+                const edge_rect: Rect = switch (h.edge) {
+                    .top => .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = Unit.one },
+                    .bottom => .{ .x = rect.x, .y = rect.bottom().sub(Unit.one), .w = rect.w, .h = Unit.one },
+                    .left => .{ .x = rect.x, .y = rect.y, .w = Unit.one, .h = rect.h },
+                    .right => .{ .x = rect.right().sub(Unit.one), .y = rect.y, .w = Unit.one, .h = rect.h },
+                };
+                const line = Rect.intersect(edge_rect, clip);
+                if (!line.isEmpty()) {
+                    try self.list.append(.{ .draw_rule = .{ .rect = line, .color = h.color } });
+                }
+            },
             .indent_guide => |g| try self.list.append(.{ .draw_rule = .{ .rect = .{ .x = clipped.x, .y = clipped.y, .w = Unit.one, .h = clipped.h }, .color = g.color } }),
             .underline, .progress_underline => |color| try self.list.append(.{ .draw_rule = .{ .rect = .{ .x = clipped.x, .y = clipped.bottom().sub(Unit.one), .w = clipped.w, .h = Unit.one }, .color = color } }),
             .text_effects, .stroke, .graph_connector => {},
