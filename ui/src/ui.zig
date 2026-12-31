@@ -84,6 +84,7 @@ pub const AlignItems = style.AlignItems;
 pub const AlignSelf = style.AlignSelf;
 pub const Axis = style.Axis;
 pub const BackendMode = style.BackendMode;
+pub const BoxShadow = style.BoxShadow;
 pub const BoxTree = box.BoxTree;
 pub const BorderStyle = style.BorderStyle;
 pub const CellGrid = cell.CellGrid;

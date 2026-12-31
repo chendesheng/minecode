@@ -796,9 +796,13 @@ pub const Window = struct {
                 state.caret_height
             else
                 self.doc.viewport.cell_height;
+            const centered_y = if (self.doc.viewport.mode == .gui and !current.isText() and current.styleConst().align_items == .center and content.h.raw > h.raw)
+                content.h.sub(h).mulFloat(0.5)
+            else
+                style.LayoutUnit.zero;
             state.caret_rect = .{
                 .x = content.x.add(state.caret_offset_x),
-                .y = content.y.add(state.caret_offset_y),
+                .y = content.y.add(centered_y).add(state.caret_offset_y),
                 .w = w,
                 .h = h,
             };

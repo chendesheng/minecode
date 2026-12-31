@@ -21,6 +21,7 @@ pub const App = struct {
     callbacks: types.AppCallbacks,
     running: bool = false,
     wake_count: usize = 0,
+    scheduled_wake_ms: ?u64 = null,
     clipboard: ?[]u8 = null,
     last_opened_url: ?[]u8 = null,
 
@@ -46,6 +47,10 @@ pub const App = struct {
     pub fn wake(self: *App) void {
         self.wake_count += 1;
         self.callbacks.on_event(self.callbacks.context, .wake);
+    }
+
+    pub fn wakeAfter(self: *App, delay_ms: ?u64) void {
+        self.scheduled_wake_ms = delay_ms;
     }
 
     pub fn clipboardRead(self: *App, allocator: Allocator) !?[]u8 {

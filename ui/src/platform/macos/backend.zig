@@ -43,6 +43,8 @@ extern "c" fn ui_mac_app_destroy(app: *UiMacApp) void;
 extern "c" fn ui_mac_app_run(app: *UiMacApp) void;
 extern "c" fn ui_mac_app_stop(app: *UiMacApp) void;
 extern "c" fn ui_mac_app_wake(app: *UiMacApp) void;
+extern "c" fn ui_mac_app_wake_after(app: *UiMacApp, delay_ms: u64) void;
+extern "c" fn ui_mac_app_cancel_wake_timer(app: *UiMacApp) void;
 extern "c" fn ui_mac_clipboard_read(out_len: *usize) ?[*]u8;
 extern "c" fn ui_mac_clipboard_write(utf8: [*]const u8, len: usize) bool;
 extern "c" fn ui_mac_open_url(utf8: [*]const u8, len: usize) bool;
@@ -123,6 +125,14 @@ pub const App = struct {
 
     pub fn wake(self: *App) void {
         ui_mac_app_wake(self.handle);
+    }
+
+    pub fn wakeAfter(self: *App, delay_ms: ?u64) void {
+        if (delay_ms) |ms| {
+            ui_mac_app_wake_after(self.handle, ms);
+        } else {
+            ui_mac_app_cancel_wake_timer(self.handle);
+        }
     }
 
     pub fn clipboardRead(_: *App, allocator: Allocator) !?[]u8 {

@@ -62,6 +62,10 @@ const quad_diagonal: u32 = 1;
 const quad_curly: u32 = 2;
 const quad_dotted: u32 = 3;
 const quad_dashed: u32 = 4;
+const quad_shadow: u32 = 5;
+const quad_border_dashed: u32 = 6;
+const quad_border_dotted: u32 = 7;
+const quad_border_double: u32 = 8;
 
 extern "c" fn ui_mac_metal_create(
     metal_layer: ?*anyopaque,
@@ -239,6 +243,38 @@ pub const MetalRenderer = struct {
                 .pop_opacity => {
                     if (self.opacity_stack.items.len > 1) _ = self.opacity_stack.pop();
                 },
+                .draw_shadow => |sh| {
+                    const spread = sh.shadow.spread_radius;
+                    const sigma = @max(@as(f32, 0.0), sh.shadow.blur_radius * 0.5);
+                    const pad = @ceil(sigma * 3.0) + 1.0;
+                    const cx: f32 = @as(f32, @floatCast(sh.rect.floatX())) + sh.shadow.offset_x - spread;
+                    const cy: f32 = @as(f32, @floatCast(sh.rect.floatY())) + sh.shadow.offset_y - spread;
+                    const cw: f32 = @max(@as(f32, 0.0), @as(f32, @floatCast(sh.rect.floatW())) + spread * 2.0);
+                    const ch: f32 = @max(@as(f32, 0.0), @as(f32, @floatCast(sh.rect.floatH())) + spread * 2.0);
+                    if (cw > 0.0 and ch > 0.0) {
+                        const r = sh.corner_radii;
+                        const adj = struct {
+                            fn f(rad: f32, sp: f32) f32 {
+                                if (rad <= 0.0 and sp <= 0.0) return 0.0;
+                                return @max(@as(f32, 0.0), rad + sp);
+                            }
+                        }.f;
+                        try self.pushQuad(.{
+                            .rect = .{ cx - pad, cy - pad, cw + pad * 2.0, ch + pad * 2.0 },
+                            .fill_color = colorToF32(sh.shadow.color),
+                            .border_color = .{ 0, 0, 0, 0 },
+                            .border_widths = .{ cw * 0.5, ch * 0.5, sigma, 0.0 },
+                            .corner_radii = .{
+                                adj(r.top_left, spread),
+                                adj(r.top_right, spread),
+                                adj(r.bottom_right, spread),
+                                adj(r.bottom_left, spread),
+                            },
+                            .mode = quad_shadow,
+                            .opacity = self.currentOpacity(),
+                        });
+                    }
+                },
                 .fill_rect => |r| {
                     try self.pushQuad(.{
                         .rect = rectToF32(r.rect),
@@ -251,6 +287,12 @@ pub const MetalRenderer = struct {
                     });
                 },
                 .stroke_border => |b| {
+                    const border_mode: u32 = switch (b.style) {
+                        .dashed => quad_border_dashed,
+                        .dotted => quad_border_dotted,
+                        .double => quad_border_double,
+                        else => quad_solid,
+                    };
                     try self.pushQuad(.{
                         .rect = rectToF32(b.rect),
                         .fill_color = .{ 0, 0, 0, 0 },
@@ -262,7 +304,7 @@ pub const MetalRenderer = struct {
                             @floatCast(b.widths.left.toFloat()),
                         },
                         .corner_radii = radiiToF32(b.corner_radii),
-                        .mode = quad_solid,
+                        .mode = border_mode,
                         .opacity = self.currentOpacity(),
                     });
                 },
@@ -299,15 +341,22 @@ pub const MetalRenderer = struct {
                 },
                 .draw_spinner => |s| {
                     const glyph = @import("../../spinner.zig").frameGlyph(s.variant, s.frame);
+                    const rect_h: f32 = @floatCast(s.rect.floatH());
+                    const baseline: f32 = if (self.text) |text| blk: {
+                        const metrics = text.textEngine().fontMetrics(s.font);
+                        const line_h: f32 = @floatCast(metrics.line_height.toFloat());
+                        const ascent: f32 = @floatCast(metrics.ascent.toFloat());
+                        break :blk @max(0.0, (rect_h - line_h) * 0.5) + ascent;
+                    } else rect_h * 0.8;
                     try self.emitTextRun(
                         @floatCast(s.rect.floatX()),
                         @floatCast(s.rect.floatY()),
                         @floatCast(s.rect.floatW()),
-                        @floatCast(s.rect.floatH()),
-                        @floatCast(s.rect.floatH() * 0.8),
+                        rect_h,
+                        baseline,
                         glyph,
                         text_engine.no_shaped_run,
-                        .{ .family = .monospace, .size_px = 13.0 },
+                        s.font,
                         s.color,
                         null,
                         false,

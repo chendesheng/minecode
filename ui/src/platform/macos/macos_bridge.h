@@ -101,6 +101,8 @@ void ui_mac_app_destroy(UiMacApp *app);
 void ui_mac_app_run(UiMacApp *app);
 void ui_mac_app_stop(UiMacApp *app);
 void ui_mac_app_wake(UiMacApp *app);
+void ui_mac_app_wake_after(UiMacApp *app, uint64_t delay_ms);
+void ui_mac_app_cancel_wake_timer(UiMacApp *app);
 uint8_t *ui_mac_clipboard_read(size_t *out_len);
 bool ui_mac_clipboard_write(const uint8_t *utf8, size_t len);
 bool ui_mac_open_url(const uint8_t *utf8, size_t len);

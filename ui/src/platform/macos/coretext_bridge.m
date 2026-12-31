@@ -10,7 +10,117 @@
 
 struct UiMacText {
     CFMutableArrayRef fonts; // array of CTFontRef; index = font_id
+    CTFontDescriptorRef pua_fallback_desc; // installed Nerd Font / Codicon fallback
 };
+
+static bool font_has_codicon_glyph(CTFontDescriptorRef desc) {
+    if (!desc) return false;
+    CTFontRef probe = CTFontCreateWithFontDescriptor(desc, 13.0, NULL);
+    if (!probe) return false;
+    UniChar ch = 0xEA62; // Codicon `repo`
+    CGGlyph glyph = 0;
+    bool ok = CTFontGetGlyphsForCharacters(probe, &ch, &glyph, 1) && glyph != 0;
+    CFRelease(probe);
+    return ok;
+}
+
+static CTFontDescriptorRef discover_pua_fallback(void) {
+    // Prefer dedicated Nerd Font Symbols / Codicon fonts first.
+    const char *preferred[] = {
+        "Symbols Nerd Font Mono",
+        "Symbols Nerd Font",
+        "codicon",
+        "CaskaydiaCove Nerd Font Mono",
+        "JetBrainsMono Nerd Font Mono",
+        "MesloLGS Nerd Font Mono",
+        "Hack Nerd Font Mono",
+        "FiraCode Nerd Font Mono",
+    };
+    for (size_t i = 0; i < sizeof(preferred) / sizeof(preferred[0]); i++) {
+        CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, preferred[i], kCFStringEncodingUTF8);
+        if (!name) continue;
+        CTFontDescriptorRef desc = CTFontDescriptorCreateWithNameAndSize(name, 0.0);
+        CFRelease(name);
+        if (desc) {
+            if (font_has_codicon_glyph(desc)) return desc;
+            CFRelease(desc);
+        }
+    }
+
+    // Fallback scan across all installed fonts for any Nerd Font / Codicon family.
+    CTFontCollectionRef collection = CTFontCollectionCreateFromAvailableFonts(NULL);
+    if (!collection) return NULL;
+    CFArrayRef descs = CTFontCollectionCreateMatchingFontDescriptors(collection);
+    CFRelease(collection);
+    if (!descs) return NULL;
+
+    CTFontDescriptorRef found = NULL;
+    CFIndex count = CFArrayGetCount(descs);
+    for (CFIndex i = 0; i < count && !found; i++) {
+        CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descs, i);
+        CFStringRef family = (CFStringRef)CTFontDescriptorCopyAttribute(desc, kCTFontFamilyNameAttribute);
+        if (!family) continue;
+        bool is_candidate =
+            CFStringFind(family, CFSTR("Nerd"), kCFCompareCaseInsensitive).location != kCFNotFound ||
+            CFStringFind(family, CFSTR("Codicon"), kCFCompareCaseInsensitive).location != kCFNotFound;
+        CFRelease(family);
+        if (!is_candidate) continue;
+
+        CFStringRef style = (CFStringRef)CTFontDescriptorCopyAttribute(desc, kCTFontStyleNameAttribute);
+        bool is_regular = true;
+        if (style) {
+            is_regular = CFStringFind(style, CFSTR("Regular"), kCFCompareCaseInsensitive).location != kCFNotFound;
+            CFRelease(style);
+        }
+        if (!is_regular) continue;
+
+        if (font_has_codicon_glyph(desc)) {
+            CFRetain(desc);
+            found = desc;
+        }
+    }
+    CFRelease(descs);
+    return found;
+}
+
+static CTFontRef attach_pua_cascade(UiMacText *text, CTFontRef font, CGFloat size) {
+    if (!text || !text->pua_fallback_desc || !font) {
+        if (font) CFRetain(font);
+        return font;
+    }
+    CFArrayRef defaults = CTFontCopyDefaultCascadeListForLanguages(font, NULL);
+    CFMutableArrayRef cascade = defaults
+        ? CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, defaults)
+        : CFArrayCreateMutable(kCFAllocatorDefault, 2, &kCFTypeArrayCallBacks);
+    if (defaults) CFRelease(defaults);
+    if (!cascade) {
+        CFRetain(font);
+        return font;
+    }
+    CFArrayAppendValue(cascade, text->pua_fallback_desc);
+
+    const void *keys[] = { kCTFontCascadeListAttribute };
+    const void *vals[] = { cascade };
+    CFDictionaryRef attrs = CFDictionaryCreate(
+        kCFAllocatorDefault, keys, vals, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks
+    );
+    CFRelease(cascade);
+
+    CTFontDescriptorRef base_desc = CTFontCopyFontDescriptor(font);
+    CTFontDescriptorRef new_desc = attrs && base_desc
+        ? CTFontDescriptorCreateCopyWithAttributes(base_desc, attrs)
+        : NULL;
+    CTFontRef result = new_desc ? CTFontCreateCopyWithAttributes(font, size, NULL, new_desc) : NULL;
+    if (new_desc) CFRelease(new_desc);
+    if (base_desc) CFRelease(base_desc);
+    if (attrs) CFRelease(attrs);
+    if (!result) {
+        CFRetain(font);
+        return font;
+    }
+    return result;
+}
 
 static uint32_t intern_ctfont(UiMacText *text, CTFontRef font) {
     CFIndex count = CFArrayGetCount(text->fonts);
@@ -51,17 +161,23 @@ UiMacText *ui_mac_text_create(void) {
         free(text);
         return NULL;
     }
+    text->pua_fallback_desc = discover_pua_fallback();
     // Seed font_id 0 with the default 13pt system UI font.
     CTFontRef def = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13.0, NULL);
     if (def) {
-        CFArrayAppendValue(text->fonts, def);
+        CTFontRef with_pua = attach_pua_cascade(text, def, 13.0);
         CFRelease(def);
+        if (with_pua) {
+            CFArrayAppendValue(text->fonts, with_pua);
+            CFRelease(with_pua);
+        }
     }
     return text;
 }
 
 void ui_mac_text_destroy(UiMacText *text) {
     if (!text) return;
+    if (text->pua_fallback_desc) CFRelease(text->pua_fallback_desc);
     if (text->fonts) CFRelease(text->fonts);
     free(text);
 }
@@ -131,8 +247,10 @@ uint32_t ui_mac_text_resolve_font(
         if (w_num) CFRelease(w_num);
     }
 
-    uint32_t id = intern_ctfont(text, styled);
+    CTFontRef with_pua = attach_pua_cascade(text, styled, size);
     CFRelease(styled);
+    uint32_t id = intern_ctfont(text, with_pua);
+    CFRelease(with_pua);
     CFRelease(base);
     return id;
 }

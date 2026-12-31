@@ -92,6 +92,17 @@ pub const ViewportMetrics = struct {
         };
     }
 
+    /// Resolves a border width scalar. In TUI mode borders occupy terminal
+    /// cells; in GUI mode borders always resolve in CSS logical pixels so
+    /// cell-authored `border = all(1)` renders as a crisp 1px CSS border and
+    /// explicit pixel borders (`allPx(4)`, `allPx(8)`) preserve exact thickness.
+    pub inline fn resolveBorderScalar(self: ViewportMetrics, value: f32, unit: LengthUnit, axis: Axis) LayoutUnit {
+        return switch (self.mode) {
+            .tui => self.resolveScalar(value, unit, axis),
+            .gui => LayoutUnit.fromFloat(value),
+        };
+    }
+
     pub inline fn resolveLengthUnit(self: ViewportMetrics, value: LayoutUnit, unit: LengthUnit, axis: Axis) LayoutUnit {
         return switch (self.mode) {
             .tui => switch (unit) {
@@ -167,6 +178,49 @@ pub const CornerRadiiDecl = struct {
 
     pub fn all(radius: f32) CornerRadiiDecl {
         return .{ .top_left = radius, .top_right = radius, .bottom_right = radius, .bottom_left = radius };
+    }
+};
+
+/// Basic CSS `box-shadow` (outer drop shadow rendered analytically in GUI mode).
+pub const BoxShadow = struct {
+    offset_x: f32 = 0,
+    offset_y: f32 = 0,
+    blur_radius: f32 = 0,
+    spread_radius: f32 = 0,
+    color: Color = .{ .r = 0, .g = 0, .b = 0, .a = 96 },
+};
+
+/// Compact 8-byte representation of `BoxShadow` used inside `StoredStyle` and
+/// `ComputedStyle` to keep layout/style payloads within cache budgets.
+pub const PackedShadow = extern struct {
+    offset_x: i8 = 0,
+    offset_y: i8 = 0,
+    blur_radius: u8 = 0,
+    spread_radius: i8 = 0,
+    color: PackedColor = .{ .r = 0, .g = 0, .b = 0, .a = 0 },
+
+    pub fn fromShadow(sh: BoxShadow) PackedShadow {
+        return .{
+            .offset_x = @intFromFloat(std.math.clamp(@round(sh.offset_x), -127.0, 127.0)),
+            .offset_y = @intFromFloat(std.math.clamp(@round(sh.offset_y), -127.0, 127.0)),
+            .blur_radius = @intFromFloat(std.math.clamp(@round(sh.blur_radius), 0.0, 255.0)),
+            .spread_radius = @intFromFloat(std.math.clamp(@round(sh.spread_radius), -127.0, 127.0)),
+            .color = PackedColor.fromColor(sh.color),
+        };
+    }
+
+    pub fn toShadow(self: PackedShadow) BoxShadow {
+        return .{
+            .offset_x = @floatFromInt(self.offset_x),
+            .offset_y = @floatFromInt(self.offset_y),
+            .blur_radius = @floatFromInt(self.blur_radius),
+            .spread_radius = @floatFromInt(self.spread_radius),
+            .color = self.color.toColor(),
+        };
+    }
+
+    pub inline fn isVisible(self: PackedShadow) bool {
+        return self.color.a != 0;
     }
 };
 
@@ -246,7 +300,7 @@ pub const EdgeDecl = struct {
 };
 
 /// Rounded is the terminal representation of a single stroke with rounded corners.
-pub const BorderStyle = enum { none, single, rounded };
+pub const BorderStyle = enum { none, single, rounded, solid, double, dashed, dotted };
 
 /// Inherited CSS pointer-events for HTML boxes. SVG shape tests are
 /// outside the terminal renderer.
@@ -906,7 +960,7 @@ pub const StoredStyle = struct {
 
     const Enums = packed struct(u64) {
         position: u3 = 0,
-        border_style: u2 = 0,
+        border_style: u3 = 0,
         display: u4 = 0,
         overflow: u2 = 0,
         text_align: u2 = 0,
@@ -925,7 +979,8 @@ pub const StoredStyle = struct {
         user_select: u2 = 0,
         font_style: u2 = 0,
         line_height: LineHeightTag = .unset,
-        _pad: u10 = 0,
+        has_box_shadow: bool = false,
+        _pad: u8 = 0,
     };
 
     // Dimension payloads: [top, right, bottom, left, width, height, min_width, max_width, flex_basis]
@@ -949,6 +1004,7 @@ pub const StoredStyle = struct {
     color: PackedColor = .{},
     background: PackedColor = .{},
     border_color: PackedColor = .{},
+    box_shadow: PackedShadow = .{},
     dim_tags: DimTags = .{},
     tags: Tags = .{},
     enums: Enums = .{},
@@ -1092,6 +1148,7 @@ pub const StoredStyle = struct {
         if (style.color) |c| { s.tags.has_color = true; s.color = PackedColor.fromColor(c); }
         if (style.background) |c| { s.tags.has_background = true; s.background = PackedColor.fromColor(c); }
         if (style.border_color) |c| { s.tags.has_border_color = true; s.border_color = PackedColor.fromColor(c); }
+        if (style.box_shadow) |sh| s.box_shadow = PackedShadow.fromShadow(sh);
 
         s.tags.bold = encodeOptBool(style.bold);
         s.tags.italic = encodeOptBool(style.italic);
@@ -1112,7 +1169,7 @@ pub const StoredStyle = struct {
 
         s.enums = .{
             .position = encodeOptEnum(u3, style.position),
-            .border_style = encodeOptEnum(u2, style.border_style),
+            .border_style = encodeOptEnum(u3, style.border_style),
             .display = encodeOptEnum(u4, style.display),
             .overflow = encodeOptEnum(u2, style.overflow),
             .text_align = encodeOptEnum(u2, style.text_align),
@@ -1131,6 +1188,7 @@ pub const StoredStyle = struct {
             .user_select = encodeOptEnum(u2, style.user_select),
             .font_style = encodeOptEnum(u2, style.font_style),
             .line_height = lh_tag,
+            .has_box_shadow = style.box_shadow != null,
         };
         return s;
     }
@@ -1224,6 +1282,7 @@ pub const StoredStyle = struct {
             .translate_x = if (self.tags.has_translate_x) self.translate_x else null,
             .translate_y = if (self.tags.has_translate_y) self.translate_y else null,
             .opacity = if (self.tags.has_opacity) self.opacity else null,
+            .box_shadow = if (self.enums.has_box_shadow) self.box_shadow.toShadow() else null,
         };
     }
 
@@ -1274,10 +1333,10 @@ pub const StoredStyle = struct {
             }
             if (self.tags.has_border) {
                 const unit = decodeOptEnum(LengthUnit, self.tags.bdr_unit) orelse .cells;
-                if (self.tags.bdr_top) result.border.top = metrics.resolveScalar(self.border[0], unit, .vertical);
-                if (self.tags.bdr_right) result.border.right = metrics.resolveScalar(self.border[1], unit, .horizontal);
-                if (self.tags.bdr_bottom) result.border.bottom = metrics.resolveScalar(self.border[2], unit, .vertical);
-                if (self.tags.bdr_left) result.border.left = metrics.resolveScalar(self.border[3], unit, .horizontal);
+                if (self.tags.bdr_top) result.border.top = metrics.resolveBorderScalar(self.border[0], unit, .vertical);
+                if (self.tags.bdr_right) result.border.right = metrics.resolveBorderScalar(self.border[1], unit, .horizontal);
+                if (self.tags.bdr_bottom) result.border.bottom = metrics.resolveBorderScalar(self.border[2], unit, .vertical);
+                if (self.tags.bdr_left) result.border.left = metrics.resolveBorderScalar(self.border[3], unit, .horizontal);
             }
             if (decodeOptEnum(BorderStyle, self.enums.border_style)) |v| result.border_style = v;
             if (self.tags.has_border_color) result.border_color = self.border_color.toColor();
@@ -1347,6 +1406,7 @@ pub const StoredStyle = struct {
             if (self.tags.has_translate_x) result.translate_x = metrics.resolveScalar(self.translate_x, .cells, .horizontal);
             if (self.tags.has_translate_y) result.translate_y = metrics.resolveScalar(self.translate_y, .cells, .vertical);
             if (self.tags.has_opacity) result.opacity = self.opacity;
+            if (self.enums.has_box_shadow) result.box_shadow = self.box_shadow;
         }
     }
 };
@@ -1422,6 +1482,7 @@ pub const Style = struct {
     translate_x: ?f32 = null,
     translate_y: ?f32 = null,
     opacity: ?f32 = null,
+    box_shadow: ?BoxShadow = null,
 
     /// Merge `over` on top of `base`: later non-null declarations win, and
     /// per-side box declarations merge side by side.
@@ -1502,10 +1563,10 @@ pub const Style = struct {
             }
             if (self.border) |decl| {
                 const unit = decl.unit orelse .cells;
-                if (decl.top) |v| result.border.top = metrics.resolveScalar(v, unit, .vertical);
-                if (decl.right) |v| result.border.right = metrics.resolveScalar(v, unit, .horizontal);
-                if (decl.bottom) |v| result.border.bottom = metrics.resolveScalar(v, unit, .vertical);
-                if (decl.left) |v| result.border.left = metrics.resolveScalar(v, unit, .horizontal);
+                if (decl.top) |v| result.border.top = metrics.resolveBorderScalar(v, unit, .vertical);
+                if (decl.right) |v| result.border.right = metrics.resolveBorderScalar(v, unit, .horizontal);
+                if (decl.bottom) |v| result.border.bottom = metrics.resolveBorderScalar(v, unit, .vertical);
+                if (decl.left) |v| result.border.left = metrics.resolveBorderScalar(v, unit, .horizontal);
             }
             if (self.border_style) |v| result.border_style = v;
             if (self.border_color) |v| result.border_color = v;
@@ -1570,6 +1631,7 @@ pub const Style = struct {
             if (self.translate_x) |v| result.translate_x = metrics.resolveScalar(v, .cells, .horizontal);
             if (self.translate_y) |v| result.translate_y = metrics.resolveScalar(v, .cells, .vertical);
             if (self.opacity) |v| result.opacity = v;
+            if (self.box_shadow) |v| result.box_shadow = PackedShadow.fromShadow(v);
         }
     }
 
@@ -1581,7 +1643,7 @@ pub const Style = struct {
         if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap", "font_family", "font_size", "font_weight", "font_style", "line_height" })) return .text_flow;
         if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
         if (comptime inList(name, &.{ "color", "background", "background_pattern", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
-        if (comptime inList(name, &.{ "pointer", "pointer_events", "user_select", "z_index", "translate_x", "translate_y", "opacity" })) return .other;
+        if (comptime inList(name, &.{ "pointer", "pointer_events", "user_select", "z_index", "translate_x", "translate_y", "opacity", "box_shadow" })) return .other;
         @compileError("unmapped Style field: " ++ name);
     }
 
@@ -1656,6 +1718,11 @@ pub const ComputedStyle = struct {
     translate_x: LayoutUnit = LayoutUnit.zero,
     translate_y: LayoutUnit = LayoutUnit.zero,
     opacity: f32 = 1.0,
+    box_shadow: PackedShadow = .{},
+
+    pub inline fn boxShadow(self: ComputedStyle) ?BoxShadow {
+        return if (self.box_shadow.isVisible()) self.box_shadow.toShadow() else null;
+    }
 
     pub inline fn dim(self: ComputedStyle, comptime slot: DimSlot) ComputedDimension {
         return self.dims.get(slot);

@@ -31,6 +31,11 @@ pub const Command = union(enum) {
     pop_clip,
     push_opacity: f32,
     pop_opacity,
+    draw_shadow: struct {
+        rect: Rect,
+        corner_radii: CornerRadii = .{},
+        shadow: style_mod.BoxShadow,
+    },
     fill_rect: struct {
         rect: Rect,
         color: Color,
@@ -78,6 +83,7 @@ pub const Command = union(enum) {
         rect: Rect,
         frame: u8,
         variant: spinner_mod.SpinnerVariant,
+        font: text_engine.FontDesc = .{},
         color: Color,
     },
     draw_caret: struct {
@@ -304,6 +310,17 @@ pub const DisplayListRecorder = struct {
         }
 
         const rect = current.rect;
+        if (self.viewport.mode == .gui) {
+            if (computed.boxShadow()) |shadow| {
+                if (!rect.isEmpty()) {
+                    try self.list.append(.{ .draw_shadow = .{
+                        .rect = rect,
+                        .corner_radii = radii,
+                        .shadow = shadow,
+                    } });
+                }
+            }
+        }
         if (paints_background) {
             if (own.resolvedBg(self.list.default_foreground)) |bg| {
                 const clipped = Rect.intersect(rect, clip);
@@ -461,57 +478,9 @@ pub const DisplayListRecorder = struct {
         border_style: style_mod.BorderStyle,
         radii: CornerRadii,
     ) !void {
-        if (self.viewport.mode != .gui) {
-            try self.list.append(.{ .stroke_border = .{
-                .rect = rect,
-                .widths = border,
-                .color = color,
-                .style = border_style,
-                .corner_radii = radii,
-            } });
-            return;
-        }
-        // Cell-authored borders (e.g. `.border = .{ .bottom = 1 }`) reserve a
-        // full terminal cell track in layout (`cell_w`/`cell_h` logical px).
-        // Like box-drawing characters in a terminal cell, render a crisp
-        // hairline stroke centered inside that cell track instead of a solid
-        // cell-thick block; explicit pixel borders (< 0.75 cell) keep exact widths.
-        const hairline = Unit.fromFloat(1.5);
-        const h_thresh = self.viewport.cell_width.mulFloat(0.75);
-        const v_thresh = self.viewport.cell_height.mulFloat(0.75);
-
-        var stroke = border;
-        var inset_top = Unit.zero;
-        var inset_right = Unit.zero;
-        var inset_bottom = Unit.zero;
-        var inset_left = Unit.zero;
-
-        if (border.top.raw >= v_thresh.raw and v_thresh.raw > hairline.raw) {
-            inset_top = border.top.sub(hairline).mulFloat(0.5);
-            stroke.top = hairline;
-        }
-        if (border.bottom.raw >= v_thresh.raw and v_thresh.raw > hairline.raw) {
-            inset_bottom = border.bottom.sub(hairline).mulFloat(0.5);
-            stroke.bottom = hairline;
-        }
-        if (border.left.raw >= h_thresh.raw and h_thresh.raw > hairline.raw) {
-            inset_left = border.left.sub(hairline).mulFloat(0.5);
-            stroke.left = hairline;
-        }
-        if (border.right.raw >= h_thresh.raw and h_thresh.raw > hairline.raw) {
-            inset_right = border.right.sub(hairline).mulFloat(0.5);
-            stroke.right = hairline;
-        }
-
-        const stroke_rect = Rect{
-            .x = rect.x.add(inset_left),
-            .y = rect.y.add(inset_top),
-            .w = .{ .raw = @max(0, rect.w.raw - inset_left.raw - inset_right.raw) },
-            .h = .{ .raw = @max(0, rect.h.raw - inset_top.raw - inset_bottom.raw) },
-        };
         try self.list.append(.{ .stroke_border = .{
-            .rect = stroke_rect,
-            .widths = stroke,
+            .rect = rect,
+            .widths = border,
             .color = color,
             .style = border_style,
             .corner_radii = radii,
@@ -769,6 +738,7 @@ pub const DisplayListRecorder = struct {
             .rect = content_rect,
             .frame = @intCast(state.frame),
             .variant = state.variant,
+            .font = own.font,
             .color = own.resolvedFg(self.list.default_foreground),
         } });
     }

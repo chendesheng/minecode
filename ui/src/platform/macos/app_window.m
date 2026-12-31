@@ -1,6 +1,7 @@
 #import "macos_bridge.h"
 
 #import <AppKit/AppKit.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <dispatch/dispatch.h>
 #import <stdlib.h>
@@ -12,6 +13,7 @@
 struct UiMacApp {
     UiMacCallbacks callbacks;
     bool stopped;
+    CFRunLoopTimerRef wake_timer;
 };
 
 struct UiMacWindow {
@@ -454,7 +456,48 @@ UiMacApp *ui_mac_app_create(UiMacCallbacks callbacks) {
     }
 }
 
+static void ui_mac_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    UiMacApp *app = (UiMacApp *)info;
+    if (!app) return;
+    if (app->wake_timer == timer) {
+        CFRunLoopTimerInvalidate(app->wake_timer);
+        CFRelease(app->wake_timer);
+        app->wake_timer = NULL;
+    }
+    if (!app->stopped && app->callbacks.on_wake) {
+        app->callbacks.on_wake(app->callbacks.context);
+    }
+}
+
+void ui_mac_app_cancel_wake_timer(UiMacApp *app) {
+    if (!app || !app->wake_timer) return;
+    CFRunLoopTimerInvalidate(app->wake_timer);
+    CFRelease(app->wake_timer);
+    app->wake_timer = NULL;
+}
+
+void ui_mac_app_wake_after(UiMacApp *app, uint64_t delay_ms) {
+    if (!app || app->stopped) return;
+    ui_mac_app_cancel_wake_timer(app);
+    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + ((double)delay_ms / 1000.0);
+    CFRunLoopTimerContext ctx = { 0, app, NULL, NULL, NULL };
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+        kCFAllocatorDefault,
+        fire_at,
+        0,
+        0,
+        0,
+        ui_mac_timer_cb,
+        &ctx
+    );
+    if (!timer) return;
+    app->wake_timer = timer;
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+}
+
 void ui_mac_app_destroy(UiMacApp *app) {
+    if (!app) return;
+    ui_mac_app_cancel_wake_timer(app);
     free(app);
 }
 

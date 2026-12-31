@@ -405,6 +405,33 @@ fn replacedCells(ctx: *const LayoutContext, current: *const LayoutBox) ?ImageCel
     };
 }
 
+fn replacedIntrinsicSize(ctx: *const LayoutContext, current: *const LayoutBox, cells: ImageCells) Size {
+    if (ctx.doc.viewport.mode != .gui) {
+        return .{
+            .width = Unit.fromUsize(cells.width),
+            .height = Unit.fromUsize(cells.height),
+        };
+    }
+    if (current.owner) |owner| {
+        if (owner.isSpinner()) {
+            const metrics = ctx.doc.textEngine().fontMetrics(fontForBox(current));
+            const h = metrics.line_height.max(ctx.doc.viewport.cell_height);
+            const w = ctx.doc.viewport.cell_width.max(Unit.fromFloat(metrics.line_height.toFloat() * 0.7));
+            return .{ .width = w, .height = h };
+        }
+    }
+    return .{
+        .width = ctx.doc.viewport.cell_width.mulUsize(cells.width),
+        .height = ctx.doc.viewport.cell_height.mulUsize(cells.height),
+    };
+}
+
+fn scaledUnits(value: Unit, used: Unit, base: Unit) Unit {
+    if (used.raw <= 0 or value.raw <= 0 or base.raw <= 0) return Unit.zero;
+    const ratio = value.toFloat() * used.toFloat() / base.toFloat();
+    return Unit.fromFloat(@max(1.0, ratio));
+}
+
 /// Scales one axis of a replaced box from its intrinsic ratio, rounding up to
 /// whole cells. A zero used size stays zero, as CSS gives a zero-size replaced
 /// box a zero other axis.
@@ -966,11 +993,16 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
             // A definite height transfers through the intrinsic ratio even
             // when probing the width of an enclosing inline-block.
             if (replacedCells(ctx, current)) |cells| {
+                const intrinsic = replacedIntrinsicSize(ctx, current, cells);
                 if (style.dims.isAuto(.width)) {
-                    if (style.dims.resolveLength(.height, .vertical, ctx.doc.viewport)) |h|
-                        break :blk scaledCells(cells.width, h, cells.height);
+                    if (style.dims.resolveLength(.height, .vertical, ctx.doc.viewport)) |h| {
+                        break :blk if (ctx.doc.viewport.mode == .gui)
+                            scaledUnits(intrinsic.width, h, intrinsic.height)
+                        else
+                            scaledCells(cells.width, h, cells.height);
+                    }
                 }
-                break :blk Unit.fromUsize(cells.width);
+                break :blk intrinsic.width;
             }
             if (isFlexContainer(style)) {
                 if (axisIsRow(style)) {
@@ -1206,6 +1238,7 @@ fn layoutElement(
     const extra_height = padding.vertical().add(border.vertical());
 
     const replaced = replacedCells(ctx, current);
+    const replaced_intrinsic: ?Size = if (replaced) |cells| replacedIntrinsicSize(ctx, current, cells) else null;
     var content_width: Unit = Unit.zero;
     // True when neither the caller nor the style fixed the width, so a replaced
     // element falls back to its intrinsic width or its intrinsic ratio.
@@ -1214,10 +1247,10 @@ fn layoutElement(
         content_width = width.max(Unit.zero);
     } else if (resolveDim(ctx, style.width(), constraints.owner_width, .horizontal)) |width| {
         content_width = width.max(Unit.zero);
-    } else if (replaced) |cells| {
+    } else if (replaced_intrinsic) |intrinsic| {
         // A replaced element with `width: auto` uses its intrinsic width; it
         // does not fill a definite containing block.
-        content_width = Unit.fromUsize(cells.width);
+        content_width = intrinsic.width;
         width_auto = true;
     } else switch (constraints.width_sizing) {
         .definite => {
@@ -1239,11 +1272,11 @@ fn layoutElement(
         content_height = height.max(Unit.zero);
     } else if (resolveDim(ctx, style.height(), constraints.owner_height, .vertical)) |height| {
         content_height = height.max(Unit.zero);
-    } else if (replaced) |cells| {
+    } else if (replaced_intrinsic) |intrinsic| {
         // Replaced content keeps its intrinsic height instead of filling a
         // definite containing block; an auto height is resolved from the used
         // width below.
-        content_height = Unit.fromUsize(cells.height);
+        content_height = intrinsic.height;
         height_auto = true;
     } else switch (constraints.height_sizing) {
         .definite => {
@@ -1253,16 +1286,27 @@ fn layoutElement(
     }
 
     if (replaced) |cells| {
+        const intrinsic = replaced_intrinsic.?;
         if (width_auto and !height_auto) {
             // `height` is definite and `width` is auto: derive the width from
             // the intrinsic ratio.
-            content_width = scaledCells(cells.width, content_height, cells.height);
+            content_width = if (ctx.doc.viewport.mode == .gui)
+                scaledUnits(intrinsic.width, content_height, intrinsic.height)
+            else
+                scaledCells(cells.width, content_height, cells.height);
         }
-        content_width = constrainContentWidth(style, content_width, constraints.owner_width);
+        content_width = constrainContentWidthWithMetrics(style, content_width, constraints.owner_width, ctx.doc.viewport);
         if (height_auto) {
             // `width` is now the used content width (possibly constrained by
             // the caller, `min_width`/`max_width` or a shrink-to-fit line).
-            content_height = scaledCells(cells.height, content_width, cells.width);
+            if (ctx.doc.viewport.mode == .gui) {
+                content_height = if (content_width.raw == intrinsic.width.raw)
+                    intrinsic.height
+                else
+                    scaledUnits(intrinsic.height, content_width, intrinsic.width);
+            } else {
+                content_height = scaledCells(cells.height, content_width, cells.width);
+            }
             height_auto = false;
         }
     }

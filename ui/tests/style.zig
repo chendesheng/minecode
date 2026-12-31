@@ -113,14 +113,15 @@ test "compact layout and style payloads" {
     try std.testing.expectEqual(@as(usize, 20), @sizeOf(ui.box.LineEllipsis));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(ui.style.CompactPaint));
     // StoredStyle/Style/ComputedStyle/ElementLayoutBox include GUI typography,
-    // border-radius, opacity, and RGBA alpha fields while keeping TUI hot
-    // structs (Rect, Dimension, TextFragment, CompactPaint, LayoutBox) unchanged.
+    // border-radius, opacity, box-shadow (8B PackedShadow), and RGBA alpha
+    // fields while keeping TUI hot structs (Rect, Dimension, TextFragment,
+    // CompactPaint, LayoutBox) unchanged.
     try std.testing.expect(@sizeOf(ui.style.StoredStyle) <= 192);
-    try std.testing.expect(@sizeOf(Style) <= 464);
-    try std.testing.expect(@sizeOf(ComputedStyle) <= 208);
+    try std.testing.expect(@sizeOf(Style) <= 488);
+    try std.testing.expect(@sizeOf(ComputedStyle) <= 216);
     try std.testing.expectEqual(@as(usize, 56), @sizeOf(ui.LayoutBox));
     try std.testing.expect(@sizeOf(ui.box.TextLayoutBox) <= 104);
-    try std.testing.expect(@sizeOf(ui.box.ElementLayoutBox) <= 328);
+    try std.testing.expect(@sizeOf(ui.box.ElementLayoutBox) <= 336);
 }
 
 test "StoredStyle round-trips all Style fields losslessly" {
