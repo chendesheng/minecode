@@ -199,9 +199,9 @@ pub const Controller = struct {
         self.readiness = null;
     }
 
-    pub fn detachReadinessIf(self: *Controller, loop: *ui.HostLoop) void {
+    pub fn detachReadinessIf(self: *Controller, context: *anyopaque) void {
         const target = self.readiness orelse return;
-        if (target.loop == loop) self.detachReadiness();
+        if (target.loop.context == context) self.detachReadiness();
     }
 
     pub fn clearConfiguration(self: *Controller) void {

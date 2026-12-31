@@ -58,10 +58,21 @@ pub fn bindingOS() platform.OperatingSystem {
     };
 }
 
+/// Operating system used to resolve bindings for a given UI backend mode.
+/// Native GUI windows receive Cmd (`meta`) on macOS, so `.gui` restores
+/// upstream `platform.OS` semantics while `.tui` keeps Ctrl as `CtrlCmd`.
+pub fn bindingOSForMode(mode: ui.BackendMode) platform.OperatingSystem {
+    return switch (mode) {
+        .gui => platform.OS,
+        .tui => bindingOS(),
+    };
+}
+
 pub const Options = struct {
     rules: []const registry_module.IKeybindingRule,
     contributions: ?*registry_module.KeybindingsRegistry = null,
     executor: abstract_mod.CommandExecutor,
+    os: platform.OperatingSystem = bindingOS(),
     /// Shared workbench context key service. When null the service owns one
     /// (tests and standalone hosts).
     context: ?*contextkey.ContextKeyService = null,
@@ -249,6 +260,7 @@ pub const WindowKeybindings = struct {
                 .execute = executeCommand,
                 .execute_with_args = executeWithArgs,
             },
+            .os = bindingOSForMode(self.window.backendMode()),
             .context = self.context_keys,
             .overrides = overrides,
             .notification_service = self.notification_service,
@@ -332,6 +344,7 @@ pub const WindowKeybindings = struct {
 pub const KeybindingService = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
+    os: platform.OperatingSystem,
     context: *contextkey.ContextKeyService,
     owns_context: bool,
     noop_notification: notification_mod.NoOpNotification = .{},
@@ -353,7 +366,7 @@ pub const KeybindingService = struct {
         const self = try allocator.create(KeybindingService);
         errdefer allocator.destroy(self);
 
-        const target_os = bindingOS();
+        const target_os = options.os;
         const DefaultSource = struct {
             keybinding: key_bindings.Keybinding,
             command: ?[]const u8,
@@ -518,6 +531,7 @@ pub const KeybindingService = struct {
         self.* = .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
+            .os = target_os,
             .context = context,
             .owns_context = options.context == null,
             .commands = options.executor,
@@ -618,9 +632,9 @@ pub const KeybindingService = struct {
         self.last_command = null;
         // Paste content is text input, never a key press.
         if (event.from_paste) return false;
-        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+        const keyboard = keyboard_event.StandardKeyboardEvent.initForOs(event.asKeyboardEvent(), self.os);
         if (keyboard.key_code == .KEY_IN_COMPOSITION) return false;
-        var resolved = USLayoutResolvedKeybinding.StackSingleChord.init(bindingOS(), keyboard.toKeyCodeChord());
+        var resolved = USLayoutResolvedKeybinding.StackSingleChord.init(self.os, keyboard.toKeyCodeChord());
         return self.service.dispatchResolvedEvent(resolved.interface(), getContext(self.context, event.target));
     }
 
@@ -635,7 +649,7 @@ pub const KeybindingService = struct {
     pub fn softDispatch(self: *KeybindingService, event: input.KeyEvent) @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
         if (event.from_paste) return resolver.no_matching_kb;
-        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+        const keyboard = keyboard_event.StandardKeyboardEvent.initForOs(event.asKeyboardEvent(), self.os);
         if (keyboard.key_code == .KEY_IN_COMPOSITION or key_codes.isModifierKey(keyboard.key_code)) return resolver.no_matching_kb;
         var chord_buf: [64]u8 = undefined;
         const chord = USLayoutResolvedKeybinding.formatDispatchStr(&chord_buf, keyboard.toKeyCodeChord()) orelse return resolver.no_matching_kb;
@@ -678,7 +692,7 @@ pub const KeybindingService = struct {
             .alt_key = event.alt,
             .meta_key = event.meta,
             .key_code = event.key_code,
-        } }} }, bindingOS())) orelse return null;
+        } }} }, self.os)) orelse return null;
         const held = try allocator.create(USLayoutResolvedKeybinding);
         held.* = resolved;
         return held.interface();
@@ -687,7 +701,7 @@ pub const KeybindingService = struct {
     fn resolveKeybinding(context: *anyopaque, out_allocator: Allocator, keybinding: key_bindings.Keybinding) anyerror![]key_bindings.ResolvedKeybinding {
         const self: *KeybindingService = @ptrCast(@alignCast(context));
         const arena = self.arena.allocator();
-        const resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(arena, keybinding, bindingOS())) orelse return &.{};
+        const resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(arena, keybinding, self.os)) orelse return &.{};
         const held = try arena.create(USLayoutResolvedKeybinding);
         held.* = resolved;
         const result = try out_allocator.alloc(key_bindings.ResolvedKeybinding, 1);
@@ -825,7 +839,7 @@ pub const ExtensionKeybindings = struct {
         const command_value = object.get("command") orelse return;
         if (command_value != .string or command_value.string.len == 0) return;
 
-        const platform_key = switch (bindingOS()) {
+        const platform_key = switch (bindingOSForMode(self.window_keybindings.window.backendMode())) {
             .Macintosh => "mac",
             .Windows => "win",
             .Linux => "linux",

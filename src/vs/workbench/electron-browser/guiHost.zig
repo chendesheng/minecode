@@ -70,6 +70,16 @@ pub fn GuiHostLoop(comptime Platform: type) type {
         pub fn attach(self: *Self, restore_timer: ?*WindowTimer) !void {
             self.restore_timer = restore_timer;
             self.workbench.window_events.setWake(.{ .context = self.host, .signal = wakeFromWorker });
+            self.workbench.clipboard_service.attachNativeClipboard(.{
+                .context = self.host,
+                .read_text = readClipboard,
+                .write_text = writeClipboard,
+            });
+            try self.workbench.terminal_controller.attachReadiness(.{
+                .loop = self.host.fdWatcher(),
+                .window = &self.workbench.window_events,
+                .failure = &self.failure,
+            });
             self.workbench.ui_window.setPresentationScheduler(.{ .context = self, .request = requestFrame });
             self.animation_task = .{
                 .queue = &self.workbench.window_events,
@@ -98,8 +108,20 @@ pub fn GuiHostLoop(comptime Platform: type) type {
             self.host.app.wakeAfter(null);
             self.workbench.ui_window.setAnimationScheduler(null);
             self.animation_task.cancel();
+            self.workbench.terminal_controller.detachReadinessIf(&self.host.app);
+            self.workbench.clipboard_service.attachNativeClipboard(null);
             self.workbench.window_events.setWake(null);
             self.workbench.ui_window.setPresentationScheduler(null);
+        }
+
+        fn readClipboard(context: *anyopaque, allocator: Allocator) anyerror!?[]u8 {
+            const host: *HostType = @ptrCast(@alignCast(context));
+            return host.clipboardRead(allocator);
+        }
+
+        fn writeClipboard(context: *anyopaque, text: []const u8) anyerror!void {
+            const host: *HostType = @ptrCast(@alignCast(context));
+            try host.clipboardWrite(text);
         }
 
         pub fn run(self: *Self) !void {

@@ -51,3 +51,73 @@ test "guiHost: workbench mounts on GuiHost, renders DisplayList, resizes, and ve
     try std.testing.expect(native.shutdown.requested);
     try std.testing.expect(host.closed);
 }
+
+test "guiHost: native clipboard transport and macOS Cmd keybindings" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 800.0, .height = 600.0 });
+    defer host.destroy();
+    try gui_host.initGuiDocument(host.document(), gui_host.DefaultFontSizePx, .{ .r = 30, .g = 30, .b = 33 });
+
+    const workbench = try desktop_main.startWorkbenchWithOptions(allocator, io, host.window(), &.{}, null, .{
+        .pty_host = false,
+        .watch_user_files = false,
+    });
+    defer workbench.deinit();
+
+    const native = workbench.native_window.?;
+    var gui_loop = gui_host.GuiHostLoop(ui.HeadlessPlatform).init(workbench, host, &native.shutdown.requested);
+    try gui_loop.attach(null);
+    defer gui_loop.deinit();
+
+    // ClipboardService writes/reads through the native GUI clipboard transport.
+    try workbench.clipboard_api.writeText("gui-clipboard-value");
+    try std.testing.expectEqualStrings("gui-clipboard-value", host.app.clipboard.?);
+    try host.clipboardWrite("from-os-pasteboard");
+    const pasted = try workbench.clipboard_api.readText(allocator);
+    defer allocator.free(pasted);
+    try std.testing.expectEqualStrings("from-os-pasteboard", pasted);
+
+    // Terminal readiness is attached to the GUI FdWatcher.
+    try std.testing.expect(workbench.terminal_controller.readiness != null);
+    try std.testing.expectEqual(@as(*anyopaque, &host.app), workbench.terminal_controller.readiness.?.loop.context);
+
+    // StandardKeyboardEvent maps Cmd (meta) to CtrlCmd on Macintosh GUI.
+    const kb_event = @import("../../../base/browser/keyboardEvent.zig");
+    const key_codes = @import("../../../base/common/keyCodes.zig");
+    const cmd_p = ui.KeyEvent{
+        .key = .{ .char = 'p' },
+        .mods = .{ .meta = true },
+    };
+    const mac_ev = kb_event.StandardKeyboardEvent.initForOs(cmd_p.asKeyboardEvent(), .Macintosh);
+    try std.testing.expect(mac_ev.equals(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyP)));
+    const linux_ev = kb_event.StandardKeyboardEvent.initForOs(cmd_p.asKeyboardEvent(), .Linux);
+    try std.testing.expect(linux_ev.equals(key_codes.KeyMod.WinCtrl | @backingInt(key_codes.KeyCode.KeyP)));
+
+    // KeybindingService in Macintosh mode dispatches CtrlCmd rules via Cmd (meta).
+    const keybinding_service = @import("../../services/keybinding/browser/keybindingService.zig");
+    const registry_mod = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
+    const Probe = struct {
+        ran: bool = false,
+        fn exec(ctx: *anyopaque, id: []const u8) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (std.mem.eql(u8, id, "test.cmd")) self.ran = true;
+        }
+    };
+    var probe = Probe{};
+    const rules = [_]registry_mod.IKeybindingRule{.{
+        .id = "test.cmd",
+        .weight = 200,
+        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyP) },
+    }};
+    const svc = try keybinding_service.KeybindingService.initWithOptions(allocator, .{
+        .rules = &rules,
+        .executor = .{ .context = &probe, .execute = Probe.exec },
+        .os = .Macintosh,
+    });
+    defer svc.deinit();
+    try std.testing.expect(svc.dispatch(cmd_p));
+    try std.testing.expect(probe.ran);
+}

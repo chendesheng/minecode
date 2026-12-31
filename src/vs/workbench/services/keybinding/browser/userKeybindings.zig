@@ -29,6 +29,7 @@ const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const keybinding_service = @import("./keybindingService.zig");
+const platform = @import("../../../../base/common/platform.zig");
 
 const ResolvedKeybindingItem = resolved_item.ResolvedKeybindingItem;
 const USLayoutResolvedKeybinding = us_layout.USLayoutResolvedKeybinding;
@@ -37,6 +38,7 @@ pub const max_keybindings_file_size: usize = 10 * 1024 * 1024;
 
 pub const UserKeybindings = struct {
     allocator: Allocator,
+    os: platform.OperatingSystem = keybinding_service.bindingOS(),
     json_arena: std.heap.ArenaAllocator,
     key_arena: std.heap.ArenaAllocator,
     items: std.ArrayList(*const ResolvedKeybindingItem),
@@ -45,9 +47,14 @@ pub const UserKeybindings = struct {
     raw_keybindings: std.ArrayList(std.json.Value) = .empty,
 
     pub fn load(allocator: Allocator, io: Io, paths: []const []const u8) !*UserKeybindings {
+        return loadForOS(allocator, io, paths, keybinding_service.bindingOS());
+    }
+
+    pub fn loadForOS(allocator: Allocator, io: Io, paths: []const []const u8, os: platform.OperatingSystem) !*UserKeybindings {
         const self = try allocator.create(UserKeybindings);
         self.* = .{
             .allocator = allocator,
+            .os = os,
             .json_arena = std.heap.ArenaAllocator.init(allocator),
             .key_arena = std.heap.ArenaAllocator.init(allocator),
             .items = .empty,
@@ -137,7 +144,7 @@ pub const UserKeybindings = struct {
         const item = try allocator.create(ResolvedKeybindingItem);
         var resolved_interface: ?key_bindings.ResolvedKeybinding = null;
         if (parsed.keybinding) |keybinding| {
-            if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, keybinding_service.bindingOS())) |resolved| {
+            if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, self.os)) |resolved| {
                 const held = try allocator.create(USLayoutResolvedKeybinding);
                 held.* = resolved;
                 resolved_interface = held.interface();
@@ -168,6 +175,7 @@ pub const UserKeybindings = struct {
 /// onDidChange and replace resolvers that borrow its entries.
 pub const UserKeybindingsLoader = struct {
     allocator: Allocator,
+    os: platform.OperatingSystem = keybinding_service.bindingOS(),
     io: Io,
     async_io: Io,
     window: *dispatch.Queue,
@@ -184,6 +192,7 @@ pub const UserKeybindingsLoader = struct {
     const Outcome = union(enum) { bindings: *UserKeybindings, err: anyerror };
     const ReloadJob = struct {
         allocator: Allocator,
+        os: platform.OperatingSystem,
         io: Io,
         future: Io.Future(Outcome),
         completion: dispatch.Task,
@@ -302,7 +311,7 @@ pub const UserKeybindingsLoader = struct {
 
     pub fn reloadSync(self: *UserKeybindingsLoader) void {
         self.cancelReload();
-        const next = if (self.paths.len == 0) null else UserKeybindings.load(self.allocator, self.io, self.paths) catch null;
+        const next = if (self.paths.len == 0) null else UserKeybindings.loadForOS(self.allocator, self.io, self.paths, self.os) catch null;
         self.install(next);
     }
 
@@ -338,6 +347,7 @@ pub const UserKeybindingsLoader = struct {
         };
         job.* = .{
             .allocator = self.allocator,
+            .os = self.os,
             .io = self.async_io,
             .completion = .{ .queue = self.window, .context = self, .run = applyLoadedKeybindings, .progress = true },
             .future = undefined,
@@ -349,7 +359,7 @@ pub const UserKeybindingsLoader = struct {
 
     fn runReload(job: *ReloadJob) Outcome {
         defer job.completion.post();
-        const bindings = dispatch.workerCall(job.io, UserKeybindings.load, .{ job.allocator, dispatch.backingIo(job.io), job.paths }) catch |err| return .{ .err = err };
+        const bindings = dispatch.workerCall(job.io, UserKeybindings.loadForOS, .{ job.allocator, dispatch.backingIo(job.io), job.paths, job.os }) catch |err| return .{ .err = err };
         return .{ .bindings = bindings };
     }
 

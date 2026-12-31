@@ -20,9 +20,16 @@ const clipboard = @import("../common/clipboardService.zig");
 const std_uri = @import("../../../base/common/stdUri.zig");
 const IClipboardService = clipboard.IClipboardService;
 
+pub const NativeClipboard = struct {
+    context: *anyopaque,
+    read_text: *const fn (context: *anyopaque, allocator: std.mem.Allocator) anyerror!?[]u8,
+    write_text: *const fn (context: *anyopaque, text: []const u8) anyerror!void,
+};
+
 pub const ClipboardService = struct {
     allocator: std.mem.Allocator,
     native_io: ?std.Io = null,
+    native_clipboard: ?NativeClipboard = null,
     text: ?[]u8 = null,
     linewise: bool = false,
     segments: []const []const u8 = &.{},
@@ -45,6 +52,10 @@ pub const ClipboardService = struct {
 
     pub fn attachOutput(self: *ClipboardService, output: ?*std.Io.Writer) void {
         self.output = output;
+    }
+
+    pub fn attachNativeClipboard(self: *ClipboardService, native: ?NativeClipboard) void {
+        self.native_clipboard = native;
     }
 
     pub fn interface(self: *ClipboardService) IClipboardService {
@@ -133,6 +144,9 @@ pub const ClipboardService = struct {
 
     fn readText(context: *anyopaque, a: std.mem.Allocator) ![]u8 {
         const self: *ClipboardService = @ptrCast(@alignCast(context));
+        if (self.native_clipboard) |native| {
+            if (try native.read_text(native.context, a)) |text| return text;
+        }
         if (self.native_io) |io| {
             if (ui.clipboard.readSystemText(a, io)) |text| return text;
         }
@@ -171,7 +185,9 @@ pub const ClipboardService = struct {
             slot.* = try self.allocator.dupe(u8, segment);
             initialized += 1;
         }
-        if (self.output) |writer| {
+        if (self.native_clipboard) |native| {
+            try native.write_text(native.context, copy);
+        } else if (self.output) |writer| {
             try ui.clipboard.writeOsc52(self.allocator, writer, copy);
         }
         self.clear();

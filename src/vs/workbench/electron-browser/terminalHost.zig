@@ -63,7 +63,7 @@ pub const TerminalHostLoop = struct {
     /// instances register their own descriptor sources.
     pub fn attachReadiness(self: *TerminalHostLoop) !void {
         try self.workbench.terminal_controller.attachReadiness(.{
-            .loop = &self.loop,
+            .loop = self.loop.fdWatcher(),
             .window = &self.workbench.window_events,
             .failure = &self.failure,
         });

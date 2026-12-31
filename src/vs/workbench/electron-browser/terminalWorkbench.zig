@@ -624,6 +624,7 @@ pub const TerminalWorkbench = struct {
         self.bulk_edit_api = self.bulk_edit_service.interface();
         self.model_service_api = self.text_model_resolver.modelService();
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
+        self.user_keybindings.os = keybinding_service.bindingOSForMode(surface.backendMode());
         errdefer self.user_keybindings.destroy();
         self.window_keybindings = .{
             .window = surface,
@@ -1593,7 +1594,7 @@ pub const TerminalWorkbench = struct {
         try self.history.bindConfiguration(self.configuration_api);
         self.history.setWorkspaceContext(self.workspace);
 
-        self.commands = CommandRegistry.init(self.allocator);
+        self.commands = CommandRegistry.initForOS(self.allocator, keybinding_service.bindingOSForMode(self.ui_window.backendMode()));
         self.commands.context_keys = self.context_keys.interface();
         errdefer self.commands.deinit();
         self.working_copy_service = WorkingCopyService.init(self.allocator);

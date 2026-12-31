@@ -107,7 +107,7 @@ test "pty host serves a child process over the IPC boundary" {
     defer loop.deinit();
     var queue: @import("../../../../base/common/windowDispatch.zig").Queue = .{ .io = io };
     var failure: ?anyerror = null;
-    const target = service.Readiness{ .loop = &loop, .window = &queue, .failure = &failure };
+    const target = service.Readiness{ .loop = loop.fdWatcher(), .window = &queue, .failure = &failure };
     try client.attachReadiness(target);
     defer client.detachReadiness();
     client.detachReadiness();

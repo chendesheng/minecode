@@ -81,7 +81,7 @@ const ChildExitMonitor = struct {
 };
 
 pub const Readiness = struct {
-    loop: *ui.HostLoop,
+    loop: ui.FdWatcher,
     window: *window_dispatch.Queue,
     failure: *?anyerror,
 };
@@ -603,7 +603,7 @@ test "PtyHostService: idle pipe deadline polls after 16ms and cancels on detach"
     var loop = try ui.HostLoop.init(allocator, null);
     defer loop.deinit();
     var failure: ?anyerror = null;
-    try service.attachReadiness(.{ .loop = &loop, .window = &queue, .failure = &failure });
+    try service.attachReadiness(.{ .loop = loop.fdWatcher(), .window = &queue, .failure = &failure });
     // The Windows readiness path owns this deadline; install it directly so the
     // idle scheduling contract is also covered on platforms with fd polling.
     service.pipe_timer = .{ .queue = &queue, .context = service, .run = PtyHostService.onPipeDeadline };

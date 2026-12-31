@@ -563,7 +563,7 @@ pub const TerminalService = struct {
         }
     }
 
-    fn registerOutputSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
+    fn registerOutputSource(self: *TerminalService, loop: ui.FdWatcher, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
         const source = try self.allocator.create(ReadinessSource);
         errdefer self.allocator.destroy(source);
         source.* = .{
@@ -582,7 +582,7 @@ pub const TerminalService = struct {
         try self.readiness_sources.append(self.allocator, source);
     }
 
-    fn registerExitSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
+    fn registerExitSource(self: *TerminalService, loop: ui.FdWatcher, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
         const source = try self.allocator.create(ReadinessSource);
         errdefer self.allocator.destroy(source);
         source.* = .{

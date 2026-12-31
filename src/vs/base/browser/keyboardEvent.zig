@@ -46,6 +46,10 @@ pub const StandardKeyboardEvent = struct {
     as_key_code_chord: KeyCodeChord,
 
     pub fn init(source: KeyboardEvent) StandardKeyboardEvent {
+        return initForOs(source, .Linux);
+    }
+
+    pub fn initForOs(source: KeyboardEvent, os: platform.OperatingSystem) StandardKeyboardEvent {
         const key_code: KeyCode = if (source.is_composing) .KEY_IN_COMPOSITION else extractKeyCode(source);
         const ctrl = source.ctrl_key or key_code == .Ctrl;
         const shift = source.shift_key or key_code == .Shift;
@@ -64,7 +68,7 @@ pub const StandardKeyboardEvent = struct {
             .as_keybinding = 0,
             .as_key_code_chord = undefined,
         };
-        result.as_keybinding = result.computeKeybinding();
+        result.as_keybinding = result.computeKeybinding(os);
         result.as_key_code_chord = result.computeKeyCodeChord();
         return result;
     }
@@ -99,13 +103,18 @@ pub const StandardKeyboardEvent = struct {
         };
     }
 
-    fn computeKeybinding(self: *const StandardKeyboardEvent) u32 {
+    fn computeKeybinding(self: *const StandardKeyboardEvent, os: platform.OperatingSystem) u32 {
         const key: KeyCode = if (key_codes.isModifierKey(self.key_code)) .Unknown else self.key_code;
         var result: u32 = 0;
-        if (self.ctrl) result |= KeyMod.CtrlCmd;
+        if (os == .Macintosh) {
+            if (self.meta) result |= KeyMod.CtrlCmd;
+            if (self.ctrl) result |= KeyMod.WinCtrl;
+        } else {
+            if (self.ctrl) result |= KeyMod.CtrlCmd;
+            if (self.meta) result |= KeyMod.WinCtrl;
+        }
         if (self.alt) result |= KeyMod.Alt;
         if (self.shift) result |= KeyMod.Shift;
-        if (self.meta) result |= KeyMod.WinCtrl;
         result |= @intCast(@backingInt(key));
         return result;
     }

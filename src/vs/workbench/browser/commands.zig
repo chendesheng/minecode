@@ -46,10 +46,14 @@ pub const CommandRegistry = struct {
     is_editor_available: ?*const fn (context: *anyopaque) bool = null,
 
     pub fn init(allocator: Allocator) CommandRegistry {
+        return initForOS(allocator, @import("../services/keybinding/browser/keybindingService.zig").bindingOS());
+    }
+
+    pub fn initForOS(allocator: Allocator, os: @import("../../base/common/platform.zig").OperatingSystem) CommandRegistry {
         return .{
             .allocator = allocator,
             .menus = actions.MenuRegistry.init(allocator),
-            .bindings = KeybindingsRegistry.initForOS(allocator, @import("../services/keybinding/browser/keybindingService.zig").bindingOS()),
+            .bindings = KeybindingsRegistry.initForOS(allocator, os),
             .platform = platform_commands.CommandRegistry.init(allocator),
             .on_did_change_commands = .init(allocator),
         };

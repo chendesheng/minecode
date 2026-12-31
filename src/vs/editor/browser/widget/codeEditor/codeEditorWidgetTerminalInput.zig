@@ -51,14 +51,14 @@ pub fn dispatchWithResult(editor: *Editor, event: input.KeyEvent) bool {
         .paste_start, .paste_end => return false,
         .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => {},
         .text => |text| {
-            if (event.mods.ctrl or event.mods.alt) return false;
+            if (event.mods.ctrl or event.mods.alt or event.mods.meta) return false;
             return editor.dispatchTypeText(text) catch |err| blk: {
                 editor.setMessage("edit failed: {s}", .{@errorName(err)});
                 break :blk false;
             };
         },
         .char => |ch| {
-            if (event.mods.ctrl or event.mods.alt) return false;
+            if (event.mods.ctrl or event.mods.alt or event.mods.meta) return false;
             var buffer: [4]u8 = undefined;
             const encoded = std.unicode.utf8Encode(ch, &buffer) catch return false;
             return editor.dispatchTypeText(buffer[0..encoded]) catch |err| blk: {
