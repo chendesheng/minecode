@@ -136,6 +136,8 @@ pub fn build(b: *std.Build) void {
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
     const skip_boundaries = b.option(bool, "skip-boundaries", "Skip check-workbench when running `zig build test`") orelse false;
     const magickwand = b.option(bool, "magickwand", "Link ImageMagick and LunaSVG (disable for text-only fast dev builds)") orelse !watcher_only;
+    const native_macos = target.result.os.tag == .macos and b.graph.host.result.os.tag == .macos;
+    const gui_enabled = b.option(bool, "gui", "Build the native GUI executable (minecode-gui)") orelse native_macos;
     const codegen = CodegenOptions{
         .optimize = optimize,
         .strip = if (strip) true else null,
@@ -188,6 +190,7 @@ pub fn build(b: *std.Build) void {
         .url = b.option([]const u8, "url", "Image URL for the UI examples") orelse "",
     });
     const ui = ui_dep.module("ui");
+    const ui_gui = ui_dep.module("ui_gui");
     const host = setupExtensionHost(b, gallery_extensions, target);
     const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen, ui, magickwand);
 
@@ -327,6 +330,53 @@ pub fn build(b: *std.Build) void {
         // and can be selected like this: `zig build run`
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
+
+        // Native GUI executable (`minecode-gui`), importing `ui_gui` while
+        // keeping `minecode` strictly TUI-only.
+        const gui_exe = b.addExecutable(.{
+            .name = "minecode-gui",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/gui_main.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        applyCompileOptions(gui_exe, codegen);
+        gui_exe.root_module.addOptions("build_options", app_build_options);
+        gui_exe.root_module.addImport("oniguruma", onig);
+        addWorkspaceSearchDeps(gui_exe.root_module, workspace_search);
+        gui_exe.root_module.addImport("vscode_textmate", vscode_textmate);
+        gui_exe.root_module.addImport("ui", ui_gui);
+        gui_exe.root_module.addImport("minimist", minimist);
+        servers.addImports(gui_exe.root_module);
+        gui_exe.root_module.addImport("vscode-syntax", vscode_syntax);
+        gui_exe.root_module.addImport("terminal-vt", terminal_vt);
+        gui_exe.root_module.addImport("sqlite", sqlite);
+        if (!onig_static) {
+            addOnigLibraryPath(b, gui_exe.root_module, onig_paths);
+            gui_exe.root_module.linkSystemLibrary("onig", .{});
+        }
+        linkPtyLibraries(b, gui_exe.root_module, target);
+        linkMacFrameworks(gui_exe.root_module, target, enable_fsevents);
+        applyCodegenDeep(b, gui_exe.root_module, codegen);
+
+        const gui_install = b.addInstallArtifact(gui_exe, .{});
+        if (gui_enabled) b.getInstallStep().dependOn(&gui_install.step);
+        const gui_step = b.step("gui", "Install the native GUI minecode-gui binary and built-in extensions");
+        gui_step.dependOn(&gui_install.step);
+        gui_step.dependOn(catalog_step);
+
+        const check_gui_exe = b.addExecutable(.{
+            .name = "minecode-gui-check",
+            .root_module = gui_exe.root_module,
+        });
+        applyCompileOptions(check_gui_exe, codegen);
+        b.step("check-gui", "Type-check minecode-gui without LLVM codegen or linking").dependOn(&check_gui_exe.step);
+
+        const run_gui_cmd = b.addRunFile(b.graph.path(.install_bin, gui_exe.out_filename));
+        run_gui_cmd.step.dependOn(gui_step);
+        run_gui_cmd.addPassthruArgs();
+        b.step("run-gui", "Run the native GUI app (minecode-gui)").dependOn(&run_gui_cmd.step);
 
         const pool = TestPoolOptions{
             .workers = b.option(u16, "test-workers", "Shared unit and E2E worker limit (default: logical CPUs minus one)"),

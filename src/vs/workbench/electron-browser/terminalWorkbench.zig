@@ -2636,6 +2636,26 @@ pub const TerminalWorkbench = struct {
         self.layout.layout();
     }
 
+    /// Synchronizes workbench layout after a GUI `Window.resizeViewport` call
+    /// has already updated the document's logical viewport and cell counts.
+    pub fn resizeFromViewport(self: *TerminalWorkbench) !void {
+        const doc = self.ui_window.document();
+        const new_cols = @max(doc.cols, 1);
+        const new_rows = @max(doc.rows, 1);
+        if (new_cols == self.cols and new_rows == self.rows) return;
+        self.cancelPointer();
+        self.window_events.fireWindowEvent(.resize);
+        self.cols = new_cols;
+        self.rows = new_rows;
+        self.layout.terminal_geometry = self.geometry();
+        self.layout.layout();
+    }
+
+    /// Active window background color derived from the current color theme.
+    pub fn windowBackgroundColor(self: *const TerminalWorkbench) ui.Color {
+        return theme_colors_mod.windowBackground(self.theme_controller.theme_palette);
+    }
+
     /// Hosts call this after the terminal capability probe. Cell borders keep
     /// the split gutters from consuming a column/row; the fallback keeps them.
     pub fn setCellBorders(self: *TerminalWorkbench, enabled: bool) void {

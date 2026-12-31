@@ -351,6 +351,7 @@ const ui = @import("ui");
 const tui = ui.tty;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
 const terminal_workbench = @import("./terminalHost.zig");
+const gui_host_mod = @import("./guiHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
 const Workbench = terminal_workbench.TerminalWorkbench;
 const WindowSessionOnShutdown = SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
@@ -397,6 +398,23 @@ pub fn runWindowFromLauncher(
     invocation: ?*native_window.EditorInvocation,
 ) anyerror!u8 {
     return runWindow(window_init, allocator, args, profile, request, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
+}
+
+pub fn runGuiWindowFromLauncher(
+    _: ?*anyopaque,
+    window_init: std.process.Init,
+    allocator: std.mem.Allocator,
+    args: *const @import("../../platform/environment/common/argv.zig").NativeParsedArgs,
+    profile: *const vscode_profile.Profile,
+    request: PathsToOpen,
+    installed_extensions: []const u8,
+    executable_dir: []const u8,
+    log_service: ?log_module.ILogger,
+    reload_state: *const ReloadState,
+    next_reload_state: *ReloadState,
+    invocation: ?*native_window.EditorInvocation,
+) anyerror!u8 {
+    return runGuiWindow(window_init, allocator, args, profile, request, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
 }
 
 const BackupService = @import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
@@ -966,6 +984,197 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // Kick off non-blocking shutdown across all workbench workers and helper
     // processes before extension-host and workbench defers run, so their exits
     // overlap instead of serializing.
+    workbench.beginShutdown();
+    return status;
+}
+
+/// Native GUI counterpart of `runWindow`: mounts the shared portable workbench
+/// onto `ui.GuiHost(ui.platform.Native)` and drives its lifecycle on the OS run
+/// loop without entering raw terminal mode or sending ANSI capability probes.
+pub fn runGuiWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, request: PathsToOpen, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
+    const io = init.io;
+    const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
+    const reloading = reload_state.part != null;
+
+    const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
+    defer allocator.free(runtime_dir);
+
+    defer word_character_classifier.freeWordClassifierCache();
+
+    const host = try ui.GuiHost(ui.platform.Native).create(allocator, .{
+        .title = "Minecode",
+        .width = 1280.0,
+        .height = 800.0,
+        .min_width = 640.0,
+        .min_height = 420.0,
+        .resizable = true,
+    });
+    defer host.destroy();
+    const default_bg = ui.Color{ .r = 30, .g = 30, .b = 33 };
+    host.clear_color = default_bg;
+    try gui_host_mod.initGuiDocument(host.document(), gui_host_mod.DefaultFontSizePx, default_bg);
+    const surface = host.window();
+
+    var ext_bootstrap: ExtensionBootstrap = undefined;
+    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, request.folders, log_service, startup_start_ms);
+    defer ext_bootstrap.deinit();
+
+    var session_boot: SessionBootstrap = undefined;
+    try session_boot.initInPlace(allocator, io, args, profile, request, reloading, reload_state, log_service);
+    defer session_boot.deinit();
+
+    var startup_options = session_boot.workbenchOptions(
+        profile,
+        request.folders,
+        reloading,
+        reload_state,
+        if (ext_bootstrap.declarative) |*decl_ext| decl_ext else null,
+        false,
+    );
+    startup_options.embedded_desktop = true;
+
+    var workbench: *Workbench = undefined;
+    var restored = false;
+    if (reloading) {
+        workbench = try startWorkbenchWithOptions(allocator, io, surface, &.{}, .{ .data = reload_state.part, .registry = &session_boot.registry.? }, startup_options);
+        restored = true;
+    } else if (session_boot.session_path != null and (args.session != null or !request.hasFiles() or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
+        const loaded = session.loadPart(allocator, io, session_boot.session_path.?) catch |err| blk: {
+            report(log_service, "session load failed: {s}", .{@errorName(err)});
+            break :blk null;
+        };
+        if (loaded) |data| {
+            var owned = data;
+            defer owned.deinit(allocator);
+            const created = startWorkbenchWithOptions(allocator, io, surface, &.{}, .{ .data = data, .registry = &session_boot.registry.? }, startup_options) catch |err| blk: {
+                report(log_service, "session restore failed: {s}", .{@errorName(err)});
+                break :blk @as(?*Workbench, null);
+            };
+            if (created) |candidate| {
+                workbench = candidate;
+                restored = true;
+            }
+        }
+    }
+    if (!restored) {
+        workbench = try startWorkbenchWithOptions(allocator, io, surface, &.{}, if (session_boot.registry) |*value| .{ .registry = value } else null, startup_options);
+    }
+    if (session_boot.file_serializer) |*value| value.clearResolvedDocuments();
+    session_boot.untitled_serializer.models = workbench.text_model_api;
+
+    var extension_host: ?@import("./extensionHostRuntime.zig").WindowExtensionHost = null;
+    defer workbench.deinit();
+    defer {
+        if (extension_host) |*launch| {
+            if (launch.host) |ext| {
+                workbench.markers_controller.quickfix.deinit();
+                ext.deinit();
+            }
+        }
+    }
+
+    workbench.setCellBorders(false);
+    workbench.setPointerShapes(false);
+    if (ext_bootstrap.service) |service| {
+        workbench.setExtensionsService(service);
+        try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.core.storage_api);
+    }
+    workbench.enableAsyncTokenization();
+    workbench.language_extensions.enable() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
+    try workbench.setKeybindingsPaths(profile.keybindings_paths);
+    if (profile.user_data_dir) |dir| workbench.terminal_controller.tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};
+
+    try workbench.prepareSidebarFromWorkspace();
+    const LayoutStorage = @import("../services/storage/browser/layoutStorage.zig").LayoutStorage;
+    var layout_storage: ?LayoutStorage = if (session_boot.workspace_profile) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, session_boot.identity) else null;
+    defer if (layout_storage) |*storage| storage.deinit();
+    var saved_layout: ?@import("../browser/layout.zig").Layout.WorkspaceState = null;
+    if (layout_storage) |*storage| {
+        if (storage.load(workbench.layout.reset_layout)) |saved| {
+            saved_layout = saved;
+            _ = try workbench.core.on_will_shutdown.listen(storage, LayoutStorage.save);
+            _ = try workbench.core.storage_api.on_will_save_state.listen(storage, LayoutStorage.onWillSaveState);
+        } else |err| report(log_service, "layout restore failed: {s}", .{@errorName(err)});
+    }
+    if (reloading) {
+        saved_layout = reload_state.layout;
+        if (reload_state.layout_profile) |sizes| try workbench.layout.restorePartSizes(sizes);
+    }
+    try workbench.layout.initializeSidebarVisibility(saved_layout);
+    if (ext_bootstrap.declarative) |*decl_ext| {
+        workbench.theme_controller.registerThemeSources(decl_ext.themes) catch |err| {
+            report(log_service, "extension themes unavailable: {s}", .{@errorName(err)});
+        };
+    }
+    workbench.theme_controller.applyThemeSettings();
+
+    var merge_editor = MergeEditor{};
+    defer merge_editor.deinit();
+    try openLaunchEditors(workbench, request, &merge_editor, reloading);
+
+    if (session_boot.backup_service) |*backups| {
+        try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);
+        session_boot.file_serializer.?.clearResolvedDocuments();
+    }
+
+    const modal_extensions = try desktop_main.ModalExtensions.activate(workbench.builtin_host);
+    defer modal_extensions.deinit();
+
+    var session_writer: WindowSessionOnShutdown = undefined;
+    if (session_boot.session_path) |path| {
+        session_writer = .{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &session_boot.registry.?, .path = path, .log = log_service, .report_err = reportText };
+        _ = try workbench.core.on_will_shutdown.listen(&session_writer, WindowSessionOnShutdown.save);
+        _ = try workbench.core.storage_api.on_will_save_state.listen(&session_writer, WindowSessionOnShutdown.onWillSaveState);
+    }
+
+    try workbench.workspace_extensions.activate(workbench.instantiation, workbench.builtin_host, .{
+        .environ = init.minimal.environ,
+        .map = init.environ_map,
+    });
+    if (profile.user_data_dir) |user_data| workbench.view_descriptor_service.setSidebarStorage(workbench.io, workbench.workspace, user_data) catch {};
+    if (workbench.activeTab()) |active| try active.ensureControllers();
+
+    defer if (extension_host) |*launch| launch.detach();
+    extension_host = .{
+        .runtime_host = workbench.extensionHostRuntimeHost(),
+        .log = log_service,
+        .start_ms = startup_start_ms,
+    };
+    try extension_host.?.start(.{
+        .service = ext_bootstrap.service,
+        .catalog = if (ext_bootstrap.declarative) |catalog| catalog.extensions else &.{},
+        .user_data_dir = profile.user_data_dir,
+        .runtime_dir = runtime_dir,
+        .proposal_policy = .{
+            .enabled_extensions = args.proposedApiIds(),
+            .enable_all = args.enablesAllProposedApi(),
+        },
+    });
+
+    var restore_timer = @import("../../base/common/async.zig").WindowTimer{
+        .clock = .{ .context = workbench, .now = struct {
+            fn now(ctx: *anyopaque) i64 {
+                const wb: *Workbench = @ptrCast(@alignCast(ctx));
+                return std.Io.Timestamp.now(wb.io, .awake).toMilliseconds();
+            }
+        }.now },
+    };
+    workbench.core.provideRestoreState(&restore_timer, saved_layout) catch |err| report(log_service, "workbench restore failed: {s}", .{@errorName(err)});
+    if (args.zen and !reloading and !workbench.layout.isZenModeActive()) try workbench.layout_api.toggleZenMode();
+
+    const native = workbench.native_window.?;
+    if (invocation) |value| try native.trackClosedWaitFiles(value, io, &workbench.window_events, &workbench.working_copy_service);
+    defer native.stopTracking();
+    if (workbench.activeTab() == null) workbench.focusSidebar();
+
+    var gui_loop = gui_host_mod.NativeGuiHostLoop.init(workbench, host, &native.shutdown.requested);
+    try gui_loop.attach(&restore_timer);
+    defer gui_loop.deinit();
+
+    infoLog(log_service, "gui workbench ready: {d} tab(s)", .{workbench.tabCount()});
+    try gui_loop.run();
+
+    const status = try finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
     workbench.beginShutdown();
     return status;
 }
