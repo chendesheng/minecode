@@ -14,6 +14,8 @@ const window_dispatch = @import("../../base/common/windowDispatch.zig");
 const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
 const config = @import("../../platform/configuration/common/configuration.zig");
 const editor_options = @import("../../editor/common/config/editorOptions.zig");
+const editor_css = @import("../../editor/browser/editorCss.zig");
+const workbench_css = @import("../browser/workbenchCss.zig");
 const theme_colors_mod = @import("../browser/themeColors.zig");
 const shell = @import("./terminalWorkbench.zig");
 
@@ -21,10 +23,12 @@ pub const Workbench = shell.TerminalWorkbench;
 pub const NativeGuiHostLoop = GuiHostLoop(ui.platform.Native);
 
 pub const DefaultFontSizePx: f32 = 14.0;
+pub const DefaultChromeFontSizePx: f32 = 13.0;
 
-/// Mounts the root workbench container on a `GuiHost`'s document with the
-/// initial monospace font metrics and full-viewport sizing.
-pub fn initGuiDocument(doc: *ui.Document, font_size_px: f32, background: ui.Color) !void {
+/// Mounts the root workbench container on a `GuiHost`'s document with
+/// proportional UI chrome typography (`.system_ui`) and full-viewport sizing;
+/// code editors and integrated terminals override to `.monospace`.
+pub fn initGuiDocument(doc: *ui.Document, _: f32, background: ui.Color) !void {
     const root = try doc.createElement(.div);
     try root.setStyle(.{
         .position = .absolute,
@@ -32,8 +36,8 @@ pub fn initGuiDocument(doc: *ui.Document, font_size_px: f32, background: ui.Colo
         .top = .{ .cells = 0 },
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
-        .font_family = .monospace,
-        .font_size = font_size_px,
+        .font_family = .system_ui,
+        .font_size = DefaultChromeFontSizePx,
         .background = background,
         .overflow = .hidden,
     });
@@ -109,6 +113,8 @@ pub fn GuiHostLoop(comptime Platform: type) type {
             self.dirty_subscription = try self.workbench.working_copy_service.on_did_change_dirty.listenSignal(self, onTitleSourceChanged);
             self.workspace_subscription = try self.workbench.workspace.on_did_change_workspace_folders.listenSignal(self, onTitleSourceChanged);
             self.host.installDefaultMenu("Minecode");
+            workbench_css.registerGuiChrome(self.host.document()) catch {};
+            editor_css.registerGuiFont(self.host.document(), self.font_family_id, self.font_size_px) catch {};
             self.syncFontSettings();
             self.syncWindowTitle();
             self.syncThemeColors();
@@ -248,12 +254,7 @@ pub fn GuiHostLoop(comptime Platform: type) type {
             if (self.font_family_id == family_id and @abs(self.font_size_px - clamped) < 0.01) return;
             self.font_family_id = family_id;
             self.font_size_px = clamped;
-            if (self.host.document().root) |root| {
-                var s = root.style();
-                s.font_family = family_id;
-                s.font_size = clamped;
-                root.setStyle(s) catch {};
-            }
+            editor_css.registerGuiFont(self.host.document(), family_id, clamped) catch {};
             _ = self.host.setMonospaceFont(family_id, clamped);
             self.workbench.resizeFromViewport() catch |err| {
                 self.failure = err;

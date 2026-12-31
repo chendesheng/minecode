@@ -261,4 +261,22 @@ test "guiHost: menu commands, window title sync, and dynamic font metrics" {
     gui_loop.applyMonospaceFont(.monospace, 24.0);
     try std.testing.expect(workbench.cols < cols_before);
     try std.testing.expect(workbench.rows < rows_before);
+
+    // Dual-font split: workbench chrome uses proportional `.system_ui` while
+    // `.monaco-editor` uses the configured monospace font size, and floating
+    // surfaces receive GUI corner radii + elevation shadows.
+    const workbench_css = @import("../../browser/workbenchCss.zig");
+    const editor_css = @import("../../../editor/browser/editorCss.zig");
+    const quick_input_css = @import("../../../platform/quickinput/browser/media/quickInput_css.zig");
+    const wb_style = host.document().classStyle(@backingInt(workbench_css.workbench.Class.monaco_workbench)).?;
+    try std.testing.expectEqual(ui.FontFamilyId.system_ui, wb_style.font_family.?);
+    const ed_style = host.document().classStyle(@backingInt(editor_css.code_editor.Class.monaco_editor)).?;
+    try std.testing.expectEqual(ui.FontFamilyId.monospace, ed_style.font_family.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 24.0), ed_style.font_size.?, 0.01);
+    const hover_style = host.document().classStyle(@backingInt(editor_css.hover_widget.Class.monaco_hover)).?;
+    try std.testing.expect(hover_style.box_shadow != null);
+    try std.testing.expect(hover_style.border_radius != null);
+    const qi_style = host.document().classStyle(@backingInt(quick_input_css.Class.widget)).?;
+    try std.testing.expect(qi_style.box_shadow != null);
+    try std.testing.expect(qi_style.border_radius != null);
 }

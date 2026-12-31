@@ -141,6 +141,7 @@ pub fn render(emulator: *TerminalEmulator, parent: *ui.Node, left: usize, top: u
                     .top = .{ .cells = @floatFromInt(top + row) },
                     .width = .{ .cells = @floatFromInt(@min(end, cols - start) -| from) },
                     .height = .{ .cells = 1 },
+                    .font_family = .monospace,
                     .white_space = .pre,
                     .overflow = .hidden,
                     .color = if (first_fg == 0) null else ui.cell.unpackColor(first_fg),

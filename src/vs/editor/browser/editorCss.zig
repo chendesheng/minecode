@@ -43,6 +43,36 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(multi_diff_editor.sheet);
     _ = try doc.registerSheet(hover_widget.sheet);
     _ = try doc.registerSheet(markdown.sheet);
+    if (doc.viewport.mode == .gui) {
+        try registerGuiFont(doc, .monospace, 14.0);
+        try registerGuiHover(doc);
+    }
+}
+
+/// Applies the active monospace font to `.monaco-editor` in GUI mode so code
+/// editors keep monospace typography while workbench chrome uses `.system_ui`.
+pub fn registerGuiFont(doc: *ui.Document, family: ui.FontFamilyId, size_px: f32) !void {
+    const styles = [_]ui.Style{
+        .{ .position = .relative, .overflow = .visible, .font_family = family, .font_size = size_px },
+        .{ .position = .relative, .overflow = .hidden },
+    };
+    _ = try doc.registerSheet(.{ .base = code_editor.base, .styles = &styles });
+}
+
+fn registerGuiHover(doc: *ui.Document) !void {
+    const styles = [_]ui.Style{
+        .{
+            .position = .absolute,
+            .overflow = .hidden,
+            .pointer = .default,
+            .user_select = .text,
+            .border_radius = ui.CornerRadiiDecl.all(6.0),
+            .box_shadow = .{ .offset_y = 4.0, .blur_radius = 12.0, .color = .{ .r = 0, .g = 0, .b = 0, .a = 110 } },
+        },
+        .{ .position = .absolute, .overflow = .hidden },
+        .{ .display = .none },
+    };
+    _ = try doc.registerSheet(.{ .base = hover_widget.base, .styles = &styles });
 }
 
 test "editor css: sheets register into disjoint class ranges" {

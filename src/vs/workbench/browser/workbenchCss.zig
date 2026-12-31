@@ -22,6 +22,7 @@ pub const editor_group = @import("parts/editor/media/editorgroupview_css.zig");
 pub const notifications_list = @import("parts/notifications/media/notificationsList_css.zig");
 pub const notifications_actions = @import("parts/notifications/media/notificationsActions_css.zig");
 pub const notifications_center = @import("parts/notifications/media/notificationsCenter_css.zig");
+const quick_input_css = @import("../../platform/quickinput/browser/media/quickInput_css.zig");
 
 /// Registers every workbench sheet. Safe to call once per document;
 /// `Document.clear` keeps the stylesheet. Themed sheets re-register their own
@@ -39,6 +40,39 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(notifications_list.sheet);
     _ = try doc.registerSheet(notifications_actions.sheet);
     _ = try doc.registerSheet(notifications_center.sheet);
+    if (doc.viewport.mode == .gui) {
+        try registerGuiChrome(doc);
+    }
+}
+
+/// Applies GUI-mode proportional typography (`.system_ui`) to workbench chrome
+/// and subtle corner radii/elevation shadows to floating surfaces.
+pub fn registerGuiChrome(doc: *ui.Document) !void {
+    const wb_styles = [_]ui.Style{
+        .{
+            .position = .relative,
+            .overflow = .hidden,
+            .z_index = 1,
+            .font_family = .system_ui,
+            .font_size = 13.0,
+        },
+        .{},
+        .{},
+        .{},
+        .{},
+    };
+    _ = try doc.registerSheet(.{ .base = workbench.base, .styles = &wb_styles });
+
+    var qi_styles: [quick_input_css.sheet.styles.len]ui.Style = undefined;
+    @memcpy(&qi_styles, quick_input_css.sheet.styles);
+    const widget_idx = @backingInt(quick_input_css.Class.widget) - quick_input_css.base;
+    qi_styles[widget_idx].border_radius = ui.CornerRadiiDecl.all(6.0);
+    qi_styles[widget_idx].box_shadow = .{
+        .offset_y = 6.0,
+        .blur_radius = 18.0,
+        .color = .{ .r = 0, .g = 0, .b = 0, .a = 128 },
+    };
+    _ = try doc.registerSheet(.{ .base = quick_input_css.base, .styles = &qi_styles });
 }
 
 test "workbench css: registers the part and search sheets" {
