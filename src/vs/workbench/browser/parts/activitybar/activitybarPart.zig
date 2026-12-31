@@ -528,12 +528,17 @@ pub fn renderDom(
         height != part.dom_height or
         overflow != part.dom_overflow)
     {
+        const is_gui = doc.viewport.mode == .gui;
+        const rail_border = if (palette) |p| p.colorOr("activityBar.border", p.colorOr("sideBar.border", .{ .r = 43, .g = 43, .b = 43 })) else ui.Color{ .r = 43, .g = 43, .b = 43 };
         try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(height) },
+            .border = if (is_gui) .{ .right = 1 } else null,
+            .border_style = if (is_gui) .single else null,
+            .border_color = if (is_gui) rail_border else null,
             .background = colors.background,
             .overflow = .hidden,
             .display = .block,
@@ -697,7 +702,16 @@ fn buildActivityRows(
                 );
             }
         }
-        if (focused and is_active) try appendGlyph(doc, action, 0, 0, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
+        if (is_active and doc.viewport.mode == .gui) {
+            const active_border = if (palette) |p| p.colorOr("activityBar.activeBorder", colors.active_foreground) else colors.active_foreground;
+            var action_style = action.style();
+            action_style.border = .{ .left = 2 };
+            action_style.border_style = .single;
+            action_style.border_color = active_border;
+            try action.setStyle(action_style);
+        } else if (focused and is_active) {
+            try appendGlyph(doc, action, 0, 0, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
+        }
         visible_index += 1;
     }
 

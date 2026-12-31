@@ -327,4 +327,11 @@ test "guiHost: editor indent guides render as 1px CSS borders instead of box-dra
     try std.testing.expect(!saw_pipe_glyph);
     // Activity bar, tabs, and statusbar codicons render as SVG images in GUI mode.
     try std.testing.expect(list.countKind(.draw_image) > 0);
+
+    // Status bar is full-width with 1px top border and 12px UI font in GUI mode.
+    const sb_root = workbench.statusbar.main_part.element.?;
+    const sb_style = sb_root.style();
+    try std.testing.expectEqual(@as(?f32, 12.0), sb_style.font_size);
+    try std.testing.expect(sb_style.border != null and sb_style.border.?.top.? == 1.0);
+    try std.testing.expectApproxEqAbs(@as(f64, 800.0), sb_root.boundingRect().floatW(), 1.0);
 }

@@ -909,6 +909,9 @@ pub const TabDom = struct {
         var separator_style = base_separator_style;
         var last_pinned_style = base_last_pinned_style;
         var active_top_color: ?ui.Color = null;
+        var active_bottom_color: ?ui.Color = null;
+        var tabs_border_color: ui.Color = .{ .r = 43, .g = 43, .b = 43 };
+        var tab_border_color: ui.Color = .{ .r = 43, .g = 43, .b = 43 };
         var dirty_style = base_dirty_style;
         var title_action_style = base_title_action_style;
         var title_action_hover_style = base_title_action_hover_style;
@@ -949,6 +952,12 @@ pub const TabDom = struct {
             if (colors.rawColor(top_id)) |raw| {
                 if (raw.a > 0.001) active_top_color = colors.compositeColor(raw);
             }
+            const bottom_id = if (options.group_active) "tab.activeBorder" else "tab.unfocusedActiveBorder";
+            if (colors.rawColor(bottom_id)) |raw| {
+                if (raw.a > 0.001) active_bottom_color = colors.compositeColor(raw);
+            }
+            tab_border_color = colors.color("tab.border", .{ 43, 43, 43 });
+            tabs_border_color = colors.colorOr("editorGroupHeader.tabsBorder", tab_border_color);
             dirty_style = .{
                 .color = colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }),
                 .bold = true,
@@ -1020,10 +1029,21 @@ pub const TabDom = struct {
             try more.glyph(0, 0x2026, separator_style);
         }
 
+        const is_gui = self.doc.viewport.mode == .gui;
+        if (is_gui) {
+            // Upstream `.tabs-and-actions-container`: 1px bottom border across
+            // the full tab strip (`editorGroupHeader.tabsBorder`).
+            var strip_style = self.root.style();
+            strip_style.border = .{ .bottom = 1 };
+            strip_style.border_style = .single;
+            strip_style.border_color = tabs_border_color;
+            try self.root.setStyle(strip_style);
+        }
+
         var col: usize = if (first > 0) 2 else 0;
         var index = first;
         while (index < tabs.len and col < layout_cols) : (index += 1) {
-            if (index > first) {
+            if (index > first and !is_gui) {
                 if (col >= layout_cols) break;
                 const separator = if (index > 0 and tabs[index - 1].pinned and !tabs[index].pinned)
                     last_pinned_style
@@ -1063,7 +1083,49 @@ pub const TabDom = struct {
             tab_view.root.setFocusable(true);
             try tab_view.root.setTabIndex(if (is_active) 0 else -1);
             try tab_view.fill(col, tab_width, paint);
-            if (is_active and options.cell_borders) {
+            if (is_gui) {
+                // Upstream `multieditortabscontrol.css`: each tab has a 1px right
+                // border (`tab.border` or `tab.lastPinnedBorder`), inactive tabs
+                // keep the bottom hairline while the active tab connects cleanly
+                // to the editor/breadcrumbs below (plus optional `tab.activeBorderTop`
+                // / `tab.activeBorder`).
+                const is_last_pinned = tab.pinned and index + 1 < tabs.len and !tabs[index + 1].pinned;
+                const right_color = if (is_last_pinned) (last_pinned_style.color orelse tab_border_color) else tab_border_color;
+                const tab_border_node = try self.doc.createElement(.div);
+                try tab_border_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .percent = 100 },
+                    .height = .{ .percent = 100 },
+                    .pointer_events = .none,
+                    .border = .{
+                        .right = 1,
+                        .bottom = if (!is_active) 1 else null,
+                    },
+                    .border_style = .single,
+                    .border_color = right_color,
+                });
+                _ = try tab_view.root.appendChild(tab_border_node);
+                if (is_active) {
+                    if (active_top_color) |border_color| try tab_view.borderTop(col, tab_width, border_color);
+                    if (active_bottom_color) |border_color| {
+                        const bottom_node = try self.doc.createElement(.div);
+                        try bottom_node.setStyle(.{
+                            .position = .absolute,
+                            .left = .{ .cells = 0 },
+                            .top = .{ .cells = 0 },
+                            .width = .{ .percent = 100 },
+                            .height = .{ .percent = 100 },
+                            .pointer_events = .none,
+                            .border = .{ .bottom = 1 },
+                            .border_style = .single,
+                            .border_color = border_color,
+                        });
+                        _ = try tab_view.root.appendChild(bottom_node);
+                    }
+                }
+            } else if (is_active and options.cell_borders) {
                 if (active_top_color) |border_color| try tab_view.borderTop(col, tab_width, border_color);
             }
 
@@ -1174,7 +1236,7 @@ pub const TabDom = struct {
                 try control.fill(start, width, paint);
                 const action_icon = title_control.EditorTitleControl.glyphIcon(action);
                 const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
-                try control.iconCell(start + 1, 1, action_text, icon_presentation.codiconText(action_icon), paint, 15);
+                try control.iconCell(start + 1, 2, action_text, icon_presentation.codiconText(action_icon), paint, 15);
                 if (dropdown) {
                     var arrow = try control.item(start + 3, 2, "button");
                     try arrow.root.setAttribute("data-dropdown", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));

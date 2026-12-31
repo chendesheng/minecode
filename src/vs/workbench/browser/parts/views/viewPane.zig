@@ -161,8 +161,13 @@ pub const Header = struct {
 
             const root = try doc.createElement(.div);
             try root.addClass(css.Class.pane_header);
+            const is_gui = doc.viewport.mode == .gui;
+            const section_border = if (palette) |p| p.colorOr("sideBarSectionHeader.border", p.colorOr("sideBar.border", .{ .r = 50, .g = 50, .b = 54 })) else ui.Color{ .r = 50, .g = 50, .b = 54 };
             try root.setStyle(.{
                 .height = .{ .cells = @floatFromInt(height) },
+                .border = if (is_gui) .{ .top = 1 } else null,
+                .border_style = if (is_gui) .single else null,
+                .border_color = if (is_gui) section_border else null,
                 .background = colors.background,
                 .color = colors.foreground,
             });

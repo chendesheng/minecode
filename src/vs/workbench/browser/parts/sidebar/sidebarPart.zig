@@ -1003,6 +1003,10 @@ pub fn renderCompositeBar(
         part.bar_element = node.retain();
         break :blk node;
     };
+    const is_gui = doc.viewport.mode == .gui;
+    const bar_pos = part.pane.getCompositeBarPosition();
+    const bar_border_color = if (palette) |p| p.colorOr("activityBarTop.border", p.colorOr("sideBar.border", .{ .r = 43, .g = 43, .b = 43 })) else ui.Color{ .r = 43, .g = 43, .b = 43 };
+    const bar_active_border = if (palette) |p| p.colorOr("activityBarTop.activeBorder", colors.bar_foreground) else colors.bar_foreground;
     root.clearChildren();
     const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
@@ -1015,6 +1019,9 @@ pub fn renderCompositeBar(
         .justify_content = .flex_start,
         .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
+        .border = if (is_gui) (if (bar_pos == .bottom) .{ .top = 1 } else .{ .bottom = 1 }) else null,
+        .border_style = if (is_gui) .single else null,
+        .border_color = if (is_gui) bar_border_color else null,
         .overflow = .hidden,
         .background = colors.bar_background,
         .color = colors.bar_inactive_foreground,
@@ -1040,6 +1047,9 @@ pub fn renderCompositeBar(
             .height = .{ .percent = 100 },
             .width = .{ .cells = 3 },
             .flex_shrink = 0,
+            .border = if (is_gui and active) (if (bar_pos == .bottom) .{ .top = 2 } else .{ .bottom = 2 }) else null,
+            .border_style = if (is_gui and active) .single else null,
+            .border_color = if (is_gui and active) bar_active_border else null,
             .background = if (active) colors.bar_active_background else null,
             .color = if (active) colors.bar_foreground else colors.bar_inactive_foreground,
         });

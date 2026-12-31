@@ -736,15 +736,23 @@ pub const StatusbarPart = struct {
             box.currentNode() == null or box.currentNode() == doc.focusedElement()
         else
             false;
+        const is_gui = doc.viewport.mode == .gui;
         root.clearChildren();
         try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
             .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
-            .width = .{ .cells = @floatFromInt(width -| @min(width, 2)) },
+            .width = .{ .cells = @floatFromInt(if (is_gui) width else width -| @min(width, 2)) },
             .display = .flex,
             .height = .{ .cells = 1 },
-            .padding = .{ .left = 1, .right = if (width > 1) 1 else 0 },
+            .padding = if (is_gui)
+                null
+            else
+                .{ .left = 1, .right = if (width > 1) 1 else 0 },
+            .border = if (is_gui) .{ .top = 1 } else null,
+            .border_style = if (is_gui) .single else null,
+            .border_color = if (is_gui) self.color("statusBar.border", .{ .r = 43, .g = 43, .b = 43 }) else null,
+            .font_size = if (is_gui) 12.0 else null,
             .overflow = .hidden,
             .background = background,
             .color = foreground,

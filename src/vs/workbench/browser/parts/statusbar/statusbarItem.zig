@@ -272,7 +272,16 @@ pub const StatusbarItem = struct {
             .color = if (standard) null else self.foreground(state.hovered),
         });
 
+        const is_gui = doc.viewport.mode == .gui;
         const padding = labelPadding(options);
+        const hover_bg: ?ui.Color = if (!standard)
+            null
+        else if (state.hovered and state.compact_hovered)
+            self.theme.compact_hover_background
+        else if (state.hovered or state.compact_hovered)
+            self.theme.standard_hover_background
+        else
+            null;
 
         const actionable = self.command() != null and options.input == null;
         const label = try doc.createElement(if (actionable) .button else .span);
@@ -287,7 +296,11 @@ pub const StatusbarItem = struct {
             .height = .{ .percent = 100 },
             .white_space = .pre,
             .overflow = .hidden,
-            .padding = .{ .left = padding.left, .right = if (options.input != null) 0 else padding.right },
+            .padding = if (is_gui)
+                .{ .left = 6, .right = if (options.input != null) 0 else 6, .unit = .px }
+            else
+                .{ .left = padding.left, .right = if (options.input != null) 0 else padding.right },
+            .background = if (is_gui) hover_bg else null,
             .underline = state.focused,
         });
 
@@ -295,11 +308,8 @@ pub const StatusbarItem = struct {
         // where its 5-8px horizontal padding is part of the highlight. A cell
         // grid cannot express that sub-cell padding: a whole padding cell next
         // to a one-cell icon reads as a misplaced, too-wide background. Paint
-        // the content instead and keep the padding as layout spacing.
-        // The label content is one inline line: the leading glyph and the
-        // entry text flow together and clip with the shared text ellipsis at
-        // the item's width.
-        const is_gui = doc.viewport.mode == .gui;
+        // the content instead in TUI mode; GUI mode paints the padded anchor
+        // directly like upstream `statusbarpart.css`.
         const content = try doc.createElement(.span);
         try content.setStyle(.{
             .display = if (is_gui) .flex else .block,
@@ -310,17 +320,10 @@ pub const StatusbarItem = struct {
             .white_space = .pre,
             .overflow = .hidden,
             .text_overflow = .ellipsis,
-            .background = if (!standard)
-                null
-            else if (state.hovered and state.compact_hovered)
-                self.theme.compact_hover_background
-            else if (state.hovered or state.compact_hovered)
-                self.theme.standard_hover_background
-            else
-                null,
+            .background = if (is_gui) null else hover_bg,
         });
 
-        const item_fg = self.foreground(state.hovered);
+        const item_fg: ?ui.Color = if (standard) null else self.foreground(state.hovered);
         var scratch = std.heap.ArenaAllocator.init(doc.allocator);
         defer scratch.deinit();
         const scratch_allocator = scratch.allocator();
