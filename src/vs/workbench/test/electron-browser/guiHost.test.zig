@@ -282,3 +282,47 @@ test "guiHost: menu commands, window title sync, and dynamic font metrics" {
     try std.testing.expect(qi_style.box_shadow != null);
     try std.testing.expect(qi_style.border_radius != null);
 }
+
+test "guiHost: editor indent guides render as 1px CSS borders instead of box-drawing glyphs" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 800.0, .height = 480.0 });
+    defer host.destroy();
+    try gui_host.initGuiDocument(host.document(), gui_host.DefaultFontSizePx, .{ .r = 30, .g = 30, .b = 33 });
+
+    const workbench = try desktop_main.startWorkbenchWithOptions(allocator, io, host.window(), &.{}, null, .{
+        .pty_host = false,
+        .watch_user_files = false,
+    });
+    defer workbench.deinit();
+
+    try workbench.commands.execute("workbench.action.files.newUntitledFile");
+    const native = workbench.native_window.?;
+    var gui_loop = gui_host.GuiHostLoop(ui.HeadlessPlatform).init(workbench, host, &native.shutdown.requested);
+    try gui_loop.attach(null);
+    defer gui_loop.deinit();
+
+    const tab = workbench.activeTab().?;
+    try tab.editor.insertText("fn main() {\n    const x = 1;\n}\n");
+    try gui_loop.renderFrame();
+    const list = try host.renderFrame();
+    var saw_css_guide = false;
+    var saw_pipe_glyph = false;
+    for (list.items()) |cmd| {
+        switch (cmd) {
+            .stroke_border => |b| {
+                if (b.widths.left.toFloat() >= 0.9 and @abs(b.rect.floatW() - 1.0) <= 0.5) {
+                    saw_css_guide = true;
+                }
+            },
+            .draw_text => |t| {
+                if (std.mem.indexOf(u8, t.text, "\u{2502}") != null) saw_pipe_glyph = true;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expect(saw_css_guide);
+    try std.testing.expect(!saw_pipe_glyph);
+}

@@ -773,23 +773,48 @@ pub const CustomTreeView = struct {
         });
 
         const indent_levels = row_data.depth -| 1;
+        const doc = template.surface.ownerDocument();
         if (indent_levels > 0) {
-            try template.guides.setStyle(.{
-                .width = .{ .cells = @floatFromInt(indent_levels * 2) },
-                .flex_shrink = 0,
-                .white_space = .pre,
-                .overflow = .hidden,
-                .color = tree_row_foreground,
-            });
-            if (details.render_indent_guides) {
-                var guides: std.ArrayList(u8) = .empty;
-                defer guides.deinit(self.allocator);
-                for (0..indent_levels) |_| try guides.appendSlice(self.allocator, "│ ");
-                try template.guides.setTextContent(guides.items);
+            if (doc.viewport.mode == .gui) {
+                template.guides.clearChildren();
+                try template.guides.addClass(tree_css.Class.monaco_tl_indent);
+                try template.guides.setStyle(.{
+                    .position = .relative,
+                    .width = .{ .cells = @floatFromInt(indent_levels * 2) },
+                    .height = .{ .percent = 100 },
+                    .flex_shrink = 0,
+                });
+                if (details.render_indent_guides) {
+                    const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+                    for (0..indent_levels) |level| {
+                        const guide = try doc.createElement(.div);
+                        try guide.addClass(tree_css.Class.indent_guide);
+                        try guide.setStyle(.{
+                            .left = .{ .px = @as(f32, @floatFromInt(level * 2)) * cell_w + cell_w * 0.5 },
+                            .border_color = ui.Color{ .r = 80, .g = 80, .b = 80 },
+                        });
+                        _ = try template.guides.appendChild(guide);
+                    }
+                }
             } else {
-                try template.guides.setTextContent("");
+                try template.guides.setStyle(.{
+                    .width = .{ .cells = @floatFromInt(indent_levels * 2) },
+                    .flex_shrink = 0,
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .color = tree_row_foreground,
+                });
+                if (details.render_indent_guides) {
+                    var guides: std.ArrayList(u8) = .empty;
+                    defer guides.deinit(self.allocator);
+                    for (0..indent_levels) |_| try guides.appendSlice(self.allocator, "│ ");
+                    try template.guides.setTextContent(guides.items);
+                } else {
+                    try template.guides.setTextContent("");
+                }
             }
         } else {
+            if (doc.viewport.mode == .gui) template.guides.clearChildren();
             try hideFlexSpan(template.guides);
         }
 

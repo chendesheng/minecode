@@ -2252,6 +2252,7 @@ pub const Sidebar = struct {
         // Like the upstream tree twistie's indentation padding, this is
         // structural space, not an anonymous flex item that a label can shrink.
         const indent = try doc.createElement(.div);
+        try indent.addClass(tree_css.Class.monaco_tl_indent);
         _ = try surface.appendChild(indent);
 
         const twistie = try doc.createElement(.div);
@@ -2473,27 +2474,51 @@ pub const Sidebar = struct {
             try template.surface.setDecoration(null);
         }
 
-        const indent_width = (row_data.depth -| 1) * self.indent_cells;
-        var indent_text: std.ArrayList(u8) = .empty;
-        defer indent_text.deinit(self.allocator);
+        const indent_levels = row_data.depth -| 1;
+        const indent_width = indent_levels * self.indent_cells;
         const guide_color = if (self.theme) |palette|
             palette.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
         else
             ui.Color{ .r = 80, .g = 80, .b = 80 };
-        for (0..indent_width) |cell| {
-            if (details.render_indent_guides and cell % self.indent_cells == 0) {
-                try indent_text.appendSlice(self.allocator, "│");
-            } else {
-                try indent_text.append(self.allocator, ' ');
+        const doc = template.surface.ownerDocument();
+        if (doc.viewport.mode == .gui) {
+            template.indent.clearChildren();
+            try template.indent.setStyle(.{
+                .position = .relative,
+                .width = .{ .cells = @floatFromInt(indent_width) },
+                .height = .{ .percent = 100 },
+                .flex_shrink = 0,
+            });
+            if (details.render_indent_guides and indent_levels > 0) {
+                const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+                for (0..indent_levels) |level| {
+                    const guide = try doc.createElement(.div);
+                    try guide.addClass(tree_css.Class.indent_guide);
+                    try guide.setStyle(.{
+                        .left = .{ .px = @as(f32, @floatFromInt(level * self.indent_cells)) * cell_w + cell_w * 0.5 },
+                        .border_color = guide_color,
+                    });
+                    _ = try template.indent.appendChild(guide);
+                }
             }
+        } else {
+            var indent_text: std.ArrayList(u8) = .empty;
+            defer indent_text.deinit(self.allocator);
+            for (0..indent_width) |cell| {
+                if (details.render_indent_guides and cell % self.indent_cells == 0) {
+                    try indent_text.appendSlice(self.allocator, "│");
+                } else {
+                    try indent_text.append(self.allocator, ' ');
+                }
+            }
+            try template.indent.setTextContent(indent_text.items);
+            try template.indent.setStyle(.{
+                .width = .{ .cells = @floatFromInt(indent_width) },
+                .flex_shrink = 0,
+                .white_space = .pre,
+                .color = if (details.render_indent_guides) guide_color else fg,
+            });
         }
-        try template.indent.setTextContent(indent_text.items);
-        try template.indent.setStyle(.{
-            .width = .{ .cells = @floatFromInt(indent_width) },
-            .flex_shrink = 0,
-            .white_space = .pre,
-            .color = if (details.render_indent_guides) guide_color else fg,
-        });
 
         // The twistie belongs to the row's final element; an editable stat may
         // be an earlier segment of a compressed chain.

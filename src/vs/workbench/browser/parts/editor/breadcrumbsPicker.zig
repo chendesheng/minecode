@@ -616,9 +616,25 @@ pub const FilePicker = struct {
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
             if (state.render_indent_guides and indent % tree_indent == 0) {
-                _ = try textSpan(doc, row, col, 0, "│", .{
-                    .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
-                });
+                const guide_color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 });
+                if (doc.viewport.mode == .gui) {
+                    const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+                    const guide = try doc.createElement(.div);
+                    try guide.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .px = @as(f32, @floatFromInt(col)) * cell_w + cell_w * 0.5 },
+                        .top = .{ .px = 0 },
+                        .width = .{ .px = 1 },
+                        .height = .{ .percent = 100 },
+                        .border = .{ .left = 1 },
+                        .border_style = .single,
+                        .border_color = guide_color,
+                        .pointer_events = .none,
+                    });
+                    _ = try row.appendChild(guide);
+                } else {
+                    _ = try textSpan(doc, row, col, 0, "│", .{ .color = guide_color });
+                }
             }
             col += 1;
         }
@@ -980,9 +996,25 @@ pub const OutlinePicker = struct {
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
             if (state.render_indent_guides and indent % tree_indent == 0) {
-                _ = try textSpan(doc, row, col, 0, "│", .{
-                    .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
-                });
+                const guide_color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 });
+                if (doc.viewport.mode == .gui) {
+                    const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+                    const guide = try doc.createElement(.div);
+                    try guide.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .px = @as(f32, @floatFromInt(col)) * cell_w + cell_w * 0.5 },
+                        .top = .{ .px = 0 },
+                        .width = .{ .px = 1 },
+                        .height = .{ .percent = 100 },
+                        .border = .{ .left = 1 },
+                        .border_style = .single,
+                        .border_color = guide_color,
+                        .pointer_events = .none,
+                    });
+                    _ = try row.appendChild(guide);
+                } else {
+                    _ = try textSpan(doc, row, col, 0, "│", .{ .color = guide_color });
+                }
             }
             col += 1;
         }

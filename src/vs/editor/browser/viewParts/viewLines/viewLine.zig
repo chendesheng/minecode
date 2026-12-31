@@ -669,23 +669,38 @@ pub const ViewLine = struct {
             _ = try line.appendChild(arrow_node);
         }
 
-        // Indent/bracket guides are overlay paint in the browser; terminal
-        // cells are children of the line so they can share its clipping.
-        // They are appended after the text runs so a guide wins the cell over
-        // a rendered whitespace glyph (`·`/`→`) at the same column.
+        // Indent/bracket guides are overlay paint in the browser; in GUI mode
+        // render each guide as a continuous 1px vertical CSS left border
+        // spanning 100% of the line height (matching upstream `indentGuides.css`),
+        // and in TUI mode fall back to a `│` cell glyph.
+        const is_gui = doc.viewport.mode == .gui;
         for (options.guides) |guide| {
             const guide_node = try doc.createElement(.div);
-            try guide_node.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(guide.column) },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-            });
-            const glyph = try doc.createText("\u{2502}");
-            try glyph.setStyle(.{ .color = guide.color });
-            _ = try guide_node.appendChild(glyph);
+            if (is_gui) {
+                try guide_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(guide.column) },
+                    .top = .{ .px = 0 },
+                    .width = .{ .px = 1 },
+                    .height = .{ .percent = 100 },
+                    .border = .{ .left = 1 },
+                    .border_style = .single,
+                    .border_color = guide.color,
+                    .pointer_events = .none,
+                });
+            } else {
+                try guide_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(guide.column) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                });
+                const glyph = try doc.createText("\u{2502}");
+                try glyph.setStyle(.{ .color = guide.color });
+                _ = try guide_node.appendChild(glyph);
+            }
             _ = try line.appendChild(guide_node);
         }
     }

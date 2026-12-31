@@ -2728,37 +2728,96 @@ pub const SCMViewPane = struct {
                 guide_cells += 1;
             }
         }
-        if (has_inactive_guide) {
-            const fallback = ui.Color{ .r = 57, .g = 57, .b = 57 };
-            const color = if (self.theme) |theme| theme.colorOr("tree.inactiveIndentGuidesStroke", fallback) else fallback;
-            try template.guides.setTextContent(guide_text.items);
-            try template.guides.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 1 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(guide_cells) },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .color = color,
-            });
+        const scm_doc = template.guides.ownerDocument();
+        if (scm_doc.viewport.mode == .gui) {
+            template.guides.clearChildren();
+            template.active_guide.clearChildren();
+            if (has_inactive_guide) {
+                const fallback = ui.Color{ .r = 57, .g = 57, .b = 57 };
+                const color = if (self.theme) |theme| theme.colorOr("tree.inactiveIndentGuidesStroke", fallback) else fallback;
+                const cell_w: f32 = @max(1.0, @as(f32, @floatCast(scm_doc.viewport.cell_width.toFloat())));
+                try template.guides.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 1 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(guide_cells) },
+                    .height = .{ .percent = 100 },
+                    .pointer_events = .none,
+                });
+                const active_guide = self.activeGuide();
+                for (0..row.depth) |depth| {
+                    const col = 1 + depth * 2;
+                    if (col >= width) break;
+                    const active = if (active_guide) |g| g.depth == depth and index >= g.first and index < g.end else false;
+                    if (active) continue;
+                    const guide = try scm_doc.createElement(.div);
+                    try guide.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .px = @as(f32, @floatFromInt(depth * 2)) * cell_w + cell_w * 0.5 },
+                        .top = .{ .px = 0 },
+                        .width = .{ .px = 1 },
+                        .height = .{ .percent = 100 },
+                        .border = .{ .left = 1 },
+                        .border_style = .single,
+                        .border_color = color,
+                        .pointer_events = .none,
+                    });
+                    _ = try template.guides.appendChild(guide);
+                }
+            } else {
+                try template.guides.setStyle(scmHiddenStyle());
+            }
+            if (active_depth) |depth| {
+                const fallback = ui.Color{ .r = 88, .g = 88, .b = 88 };
+                const color = if (self.theme) |theme| theme.colorOr("tree.indentGuidesStroke", fallback) else fallback;
+                const cell_w: f32 = @max(1.0, @as(f32, @floatCast(scm_doc.viewport.cell_width.toFloat())));
+                try template.active_guide.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .px = @as(f32, @floatFromInt(1 + depth * 2)) * cell_w + cell_w * 0.5 },
+                    .top = .{ .px = 0 },
+                    .width = .{ .px = 1 },
+                    .height = .{ .percent = 100 },
+                    .border = .{ .left = 1 },
+                    .border_style = .single,
+                    .border_color = color,
+                    .pointer_events = .none,
+                });
+            } else {
+                try template.active_guide.setStyle(scmHiddenStyle());
+            }
         } else {
-            try template.guides.setStyle(scmHiddenStyle());
-        }
-        if (active_depth) |depth| {
-            const fallback = ui.Color{ .r = 88, .g = 88, .b = 88 };
-            const color = if (self.theme) |theme| theme.colorOr("tree.indentGuidesStroke", fallback) else fallback;
-            try template.active_guide.setTextContent("│");
-            try template.active_guide.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(1 + depth * 2) },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .color = color,
-            });
-        } else {
-            try template.active_guide.setStyle(scmHiddenStyle());
+            if (has_inactive_guide) {
+                const fallback = ui.Color{ .r = 57, .g = 57, .b = 57 };
+                const color = if (self.theme) |theme| theme.colorOr("tree.inactiveIndentGuidesStroke", fallback) else fallback;
+                try template.guides.setTextContent(guide_text.items);
+                try template.guides.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 1 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(guide_cells) },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .color = color,
+                });
+            } else {
+                try template.guides.setStyle(scmHiddenStyle());
+            }
+            if (active_depth) |depth| {
+                const fallback = ui.Color{ .r = 88, .g = 88, .b = 88 };
+                const color = if (self.theme) |theme| theme.colorOr("tree.indentGuidesStroke", fallback) else fallback;
+                try template.active_guide.setTextContent("│");
+                try template.active_guide.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(1 + depth * 2) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .color = color,
+                });
+            } else {
+                try template.active_guide.setStyle(scmHiddenStyle());
+            }
         }
 
         const label_col = 3 + row.depth * 2;
