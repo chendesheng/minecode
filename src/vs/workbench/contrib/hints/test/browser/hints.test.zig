@@ -205,6 +205,56 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             }
         }
 
+        test "Workbench: F4 skips inline deletions and jumps to the labeled word" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const window = try TestWindow.init(a, io, &.{}, 88, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const left = try std.Uri.parse("test:/before.txt");
+            const right = try std.Uri.parse("test:/after.txt");
+            const prefix = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n";
+            var before = try wb.text_model_api.createModelFromText(left, "before.txt", prefix ++ "deleted\nremoved\n  target\n", null, true);
+            defer before.dispose();
+            var after = try wb.text_model_api.createModelFromText(right, "after.txt", prefix ++ "  target\n", null, true);
+            defer after.dispose();
+            try wb.editor_api.openDiff(.{ .resource = left }, .{ .resource = right });
+            for (0..5000) |_| {
+                if (!wb.editor_opening.isResolvingDiff()) break;
+                _ = try wb.window_events.dispatchChecked(time_compat.milliTimestamp(io));
+                try io.sleep(.fromMilliseconds(1), .awake);
+            } else return error.DiffTimeout;
+            const widget = wb.activeTab().?.diff.?.widget;
+            var options = widget.currentOptions();
+            options.render_side_by_side = false;
+            options.hide_unchanged_regions = true;
+            _ = try widget.updateOptions(options);
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+            try std.testing.expect(widget.inlineMode());
+            try std.testing.expect(!widget.modified_editor.isModelLineVisible(1));
+            const grid = wb.ui_window.grid();
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .f4 }));
+            const overlay = &wb.focus_hints.?.overlay.?;
+            var target: ?*const @import("../../browser/focusHints.zig").HintNode = null;
+            for (overlay.level) |hint| {
+                if (hint.action != .word) continue;
+                try std.testing.expect(hint.action.word.view == widget.modified_view);
+                if (hint.action.word.range.startLineNumber == 17) target = hint;
+            }
+            const node = target orelse return error.MissingWordHint;
+            for ("target", 0..) |ch, i| {
+                try std.testing.expectEqual(ch, grid.cluster[grid.index(node.label_x + i, node.label_y)]);
+            }
+            for (node.label[0..node.label_len]) |ch| {
+                try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+            }
+            const cursor = widget.modified_editor.modelCursorPosition();
+            try std.testing.expectEqual(17, cursor.lineNumber);
+            try std.testing.expectEqual(3, cursor.column);
+        }
+
         test "Workbench: Vim normal gw opens mixed focus hints" {
             const a = std.testing.allocator;
             var tmp = std.testing.tmpDir(.{});

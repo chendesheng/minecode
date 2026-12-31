@@ -22,6 +22,8 @@
 //! The vertical scroll position comes from the editor's
 //! line-granular `ViewLayout` (upstream `viewLayout.ts`), and the render pass
 //! uses the ported `ViewLines` window instead of forcing a full line pass. The
+//! terminal equivalent of `CodeEditorWidget.getScrolledVisiblePosition`
+//! returns a visible cell (including the pane inset) or null when clipped. The
 //! view also owns the terminal mouse adaptation: click/drag caret placement,
 //! drag selection, click synthesis and the scrollbar-owned wheel path.
 //!
@@ -1386,14 +1388,6 @@ pub const View = struct {
         return changed;
     }
 
-    fn positionAtCell(self: *const View, view_line: usize, x: usize) !Position {
-        const gutter = self.editor.gutterWidth();
-        const signed: isize = @as(isize, @intCast(x)) - @as(isize, @intCast(gutter)) +
-            @as(isize, @intCast(self.editor.scrollLeft()));
-        const offset: usize = if (signed <= 0) 0 else @intCast(signed);
-        return self.editor.viewPositionAtViewPoint(view_line, offset);
-    }
-
     /// Mirrors the editor's horizontal scroll range into the UI scroll view.
     /// Returns the whole-cell offset actually applied by the view.
     fn syncLineScroll(self: *View, gutter: usize, text_width: usize, text_height: usize) !usize {
@@ -1782,34 +1776,25 @@ pub const View = struct {
         try self.render(true, false);
     }
 
-    /// The text row of a model position, or null when it is outside the
-    /// viewport. Content widgets use this to decide above/below placement.
-    /// Exact surface cell for a model position: gutter, horizontal scroll,
-    /// tabs, wide glyphs and wrapped lines are resolved through the same
-    /// view-line mapping as pointer placement.
+    /// Use the cursor's layout row and rendered column. View zones occupy
+    /// screen rows without adding any view lines.
     pub fn cellForModelPosition(self: *View, position: Position) ?Cell {
         self.ensureRendered() catch return null;
         const view_position = self.editor.viewPositionOfModelPosition(position);
-        const top = self.editor.topViewLine();
-        if (view_position.lineNumber < top or view_position.lineNumber >= top + self.editor.textHeight()) return null;
-        const gutter = self.editor.gutterWidth();
-        var low: usize = gutter;
-        var high: usize = self.editor.screen_width;
-        while (low < high) {
-            const mid = low + (high - low) / 2;
-            const mapped = self.positionAtCell(view_position.lineNumber, mid) catch return null;
-            if (mapped.column < view_position.column) low = mid + 1 else high = mid;
-        }
-        if (low >= self.editor.screen_width) return null;
-        const mapped = self.positionAtCell(view_position.lineNumber, low) catch return null;
-        // A word left of the horizontal scroll window has no visible cell.
-        if (mapped.column > view_position.column) return null;
-        return .{
-            .row = view_position.lineNumber - top + self.top_inset_rows,
-            .col = low,
-        };
+        const row = self.editor.visibleRowOfViewLine(view_position.lineNumber) orelse return null;
+        const lines = self.terminal_view_host.viewRef().getViewLines();
+        const visible = lines.visibleRangeForPosition(view_position) orelse return null;
+        if (visible.outsideRenderedLine or visible.left < 0) return null;
+        const left: usize = @intCast(visible.left);
+        const scroll_left = self.editor.scrollLeft();
+        if (left < scroll_left) return null;
+        const col = self.editor.gutterWidth() + (left - scroll_left);
+        if (col >= self.editor.textAreaRight()) return null;
+        return .{ .row = row + self.top_inset_rows, .col = col };
     }
 
+    /// The text row of a model position, or null when it is outside the
+    /// viewport. Content widgets use this to decide above/below placement.
     pub fn visibleRowOf(self: *View, position: Position) ?usize {
         const view_position = self.editor.viewPositionOfModelPosition(position);
         return self.editor.visibleRowOfViewLine(view_position.lineNumber);

@@ -2186,11 +2186,21 @@ pub fn Tests(comptime View: type) type {
             const later = try viewOf(widget.modified_view).surface.grid().rowText(allocator, 0);
             defer allocator.free(later);
             try testing.expect(std.mem.indexOf(u8, later, "removed-0100") != null);
+            const hints = @import("../../../contrib/hints/browser/wordHints.zig");
+            const hidden = try hints.visibleWordRects(allocator, widget.modified_view);
+            defer allocator.free(hidden);
+            try testing.expectEqual(0, hidden.len);
             const root = viewOf(widget.modified_view).zone_content_root.?.firstChild().?.firstChild().?.firstChild().?;
             var count: usize = 0;
             var child = root.firstChild();
             while (child) |node| : (child = node.next) count += 1;
             try testing.expectEqual(@as(usize, 5), count);
+
+            try testing.expect(widget.modified_editor.setScrollTop(196));
+            const visible = try hints.visibleWordRects(allocator, widget.modified_view);
+            defer allocator.free(visible);
+            try testing.expectEqual(1, visible.len);
+            try testing.expectEqual(4, visible[0].cell.row);
         }
 
         test "diffEditorWidget: unchanged regions stay model-tracked when hidden controls are disabled" {

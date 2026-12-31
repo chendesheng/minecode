@@ -1,4 +1,4 @@
-file("note.txt").write("SeedText\n")
+file("note.txt").write("SeedText\nDeletedLine\n  QuartzTarget\n")
 sh(```sh
     set -e
     git init -q
@@ -10,8 +10,8 @@ sh(```sh
     git add -- note.txt
     git commit -qm Seed
     ```)
-file("note.txt").write("EditedText\n")
-app.setSettings({"scm.alwaysShowActions":true})
+file("note.txt").write("EditedText\n  QuartzTarget\n")
+app.setSettings({"scm.alwaysShowActions":true,"diffEditor.renderSideBySide":false})
 app.launch("note.txt", cols=164, rows=48)
 expect screen(.editor) contains "EditedText"
 app.type(key("Ctrl+P"), ">Show Source Control")
@@ -20,8 +20,23 @@ expect screen(.sidepanel.scm.changes) contains "note.txt"
 screen(.sidepanel.scm.changes).click("note.txt")
 expect {
     screen(.editor) contains "SeedText"
+    screen(.editor) contains "DeletedLine"
     screen(.editor) contains "EditedText"
+    screen(.editor) contains "QuartzTarget"
 }
+# Deleted rows take up space but have no cursor positions in the modified file.
+screen(.editor).click("EditedText")
+app.press("Down", "Home")
+expect screen(text="QuartzTarget").cursor.visible
+app.press("F4")
+expect {
+    screen(.editor) contains "SeedText"
+    screen(.editor) contains "DeletedLine"
+    screen(.editor) matches "[a-z]{2}itedText"
+    screen(.editor) matches "[a-z]{2}artzTarget"
+}
+app.press("Escape")
+expect screen(text="QuartzTarget").cursor.visible
 screen(.sidepanel.scm.changes, onRow="note.txt").click("+")
 expect screen(.sidepanel.scm.staged) contains "note.txt"
 file("note.txt").write("ThirdVersion\n")
