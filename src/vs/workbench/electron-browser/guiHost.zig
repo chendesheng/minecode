@@ -113,6 +113,7 @@ pub fn GuiHostLoop(comptime Platform: type) type {
             self.dirty_subscription = try self.workbench.working_copy_service.on_did_change_dirty.listenSignal(self, onTitleSourceChanged);
             self.workspace_subscription = try self.workbench.workspace.on_did_change_workspace_folders.listenSignal(self, onTitleSourceChanged);
             self.host.installDefaultMenu("Minecode");
+            self.workbench.setCellBorders(true);
             workbench_css.registerGuiChrome(self.host.document()) catch {};
             editor_css.registerGuiFont(self.host.document(), self.font_family_id, self.font_size_px) catch {};
             self.syncFontSettings();

@@ -1117,15 +1117,28 @@ pub fn renderDecorations(
     if (!shown) return;
     const color = if (palette) |p| p.colorOr("sideBar.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
     const bg = theme_colors_mod.windowBackground(palette);
-    const framed = cell_borders or glyph_frame;
-    if (framed) try side.decorate(rect, .{ .outline = .{ .color = color, .background = bg } });
-    if (!framed or highlighted) try side.decorate(rect, .{ .rule = .{
-        .edge = if (position == .left) .right else .left,
-        .color = if (highlighted) hover else color,
-        .background = bg,
-        .highlighted = highlighted,
-        .preserve_text = framed,
-    } });
+    const is_gui = if (side.parent) |parent| parent.ownerDocument().viewport.mode == .gui else false;
+    if (is_gui) {
+        // Upstream VS Code draws a single 1px border on the inner edge facing
+        // the editor (`sideBar.border` / `sash.hoverBorder`), not a 4-sided box.
+        try side.decorate(rect, .{ .rule = .{
+            .edge = if (position == .left) .right else .left,
+            .color = if (highlighted) hover else color,
+            .background = bg,
+            .highlighted = highlighted,
+            .preserve_text = true,
+        } });
+    } else {
+        const framed = cell_borders or glyph_frame;
+        if (framed) try side.decorate(rect, .{ .outline = .{ .color = color, .background = bg } });
+        if (!framed or highlighted) try side.decorate(rect, .{ .rule = .{
+            .edge = if (position == .left) .right else .left,
+            .color = if (highlighted) hover else color,
+            .background = bg,
+            .highlighted = highlighted,
+            .preserve_text = framed,
+        } });
+    }
     if (drop_activity) |drop_rect| {
         try side.decorate(drop_rect, @import("../views/viewPaneContainer.zig").ViewPaneContainer.dropDecoration(palette));
     }

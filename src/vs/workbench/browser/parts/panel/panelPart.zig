@@ -1287,17 +1287,29 @@ pub fn renderDecorations(
     if (!shown) return;
     const panel_bg = if (palette) |p| p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
     const panel_border = if (palette) |p| p.colorOr("panel.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
-    const framed = if (cell_borders) rect.floatW() >= 2 and rect.floatH() >= 2 else glyph_frame;
-    if (framed) try panel.decorate(rect, .{ .outline = .{
-        .color = panel_border,
-        .background = panel_bg,
-    } });
-    if (highlighted) try panel.decorate(rect, .{ .rule = .{ .edge = switch (position) {
+    const is_gui = if (panel.parent) |parent| parent.ownerDocument().viewport.mode == .gui else false;
+    const edge: @TypeOf(@as(ui.dom.Decoration, .{ .rule = .{ .edge = .top, .color = panel_border, .background = panel_bg } }).rule.edge) = switch (position) {
         .bottom => .top,
         .left => .right,
         .top => .bottom,
         .right => .left,
-    }, .color = hover, .background = panel_bg, .highlighted = true, .preserve_text = true } });
+    };
+    if (is_gui) {
+        try panel.decorate(rect, .{ .rule = .{
+            .edge = edge,
+            .color = if (highlighted) hover else panel_border,
+            .background = panel_bg,
+            .highlighted = highlighted,
+            .preserve_text = true,
+        } });
+    } else {
+        const framed = if (cell_borders) rect.floatW() >= 2 and rect.floatH() >= 2 else glyph_frame;
+        if (framed) try panel.decorate(rect, .{ .outline = .{
+            .color = panel_border,
+            .background = panel_bg,
+        } });
+        if (highlighted) try panel.decorate(rect, .{ .rule = .{ .edge = edge, .color = hover, .background = panel_bg, .highlighted = true, .preserve_text = true } });
+    }
 }
 
 /// Paints the mounted panel tabs in pane-composite order.
@@ -1507,7 +1519,7 @@ pub fn renderTitle(
                 .top = .{ .cells = 0 },
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = 1 },
-                .border = .{ .top = indicator_stroke_cells },
+                .border = .{ .top = if (doc.viewport.mode == .gui) 1.0 else indicator_stroke_cells },
                 .border_style = .single,
                 .border_color = active_border,
             });

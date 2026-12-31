@@ -1073,7 +1073,7 @@ pub fn runGuiWindow(init: std.process.Init, allocator: std.mem.Allocator, args: 
         }
     }
 
-    workbench.setCellBorders(false);
+    workbench.setCellBorders(true);
     workbench.setPointerShapes(false);
     if (ext_bootstrap.service) |service| {
         workbench.setExtensionsService(service);

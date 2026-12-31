@@ -1257,7 +1257,8 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn renderOutline(self: *Self, colors: OutlineColors) !void {
             try self.base.beginDecorations();
             defer self.base.endDecorations();
-            if (self.cell_borders or self.glyphFrame()) try self.base.decorate(self.viewport, .{ .outline = .{
+            const is_gui = if (self.base.parent) |parent| parent.ownerDocument().viewport.mode == .gui else false;
+            if (!is_gui and (self.cell_borders or self.glyphFrame())) try self.base.decorate(self.viewport, .{ .outline = .{
                 .color = colors.border,
                 .background = colors.background,
                 .centered = true,

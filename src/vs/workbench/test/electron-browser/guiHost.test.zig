@@ -35,6 +35,8 @@ test "guiHost: workbench mounts on GuiHost, renders DisplayList, resizes, and ve
     try gui_loop.renderFrame();
     try std.testing.expectEqual(@as(usize, 1), host.renderer.submitted_frames);
     try std.testing.expect(host.renderer.last_command_count > 0);
+    try std.testing.expect(workbench.part.cell_borders);
+    try std.testing.expectEqual(@as(usize, 0), workbench.part.activeView().?.rect.y.snap());
     try std.testing.expectEqual(@as(usize, 120), workbench.cols);
     try std.testing.expectEqual(@as(usize, 40), workbench.rows);
 

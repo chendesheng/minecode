@@ -785,6 +785,7 @@ pub const TabDom = struct {
         if (self.height == 0 or col >= self.width) return;
         const visible = @min(width, self.width - col);
         if (visible == 0) return;
+        const stroke: f32 = if (self.doc.viewport.mode == .gui) 1.0 else @floatCast(border_stroke_cells);
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
@@ -792,7 +793,7 @@ pub const TabDom = struct {
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(visible) },
             .height = .{ .cells = 1 },
-            .border = .{ .top = border_stroke_cells },
+            .border = .{ .top = stroke },
             .border_style = .single,
             .border_color = color,
         });
@@ -803,6 +804,7 @@ pub const TabDom = struct {
     /// border marks upstream's `drop-target-left`/`right`.
     fn borderSegment(self: *TabDom, col: usize, edge: DropEdge, color: ui.Color) !void {
         if (self.height == 0 or col >= self.width) return;
+        const stroke: f32 = if (self.doc.viewport.mode == .gui) 2.0 else @floatCast(border_stroke_cells);
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
@@ -812,9 +814,9 @@ pub const TabDom = struct {
             .height = .{ .cells = 1 },
             .pointer_events = .none,
             .border = if (edge == .left)
-                .{ .left = border_stroke_cells }
+                .{ .left = stroke }
             else
-                .{ .right = border_stroke_cells },
+                .{ .right = stroke },
             .border_style = .single,
             .border_color = color,
         });
