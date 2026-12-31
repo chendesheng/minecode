@@ -12,8 +12,10 @@ const Io = std.Io;
 const tty = @import("tty.zig");
 const wake_mod = @import("wake.zig");
 const input_mod = @import("input.zig");
+const fd_watcher = @import("../runtime/fd_watcher.zig");
 
 pub const WakeSignal = wake_mod.Signal;
+pub const FdWatcher = fd_watcher.FdWatcher;
 
 pub const ExtraFd = struct {
     fd: if (builtin.os.tag == .windows) void else std.posix.fd_t,
@@ -28,12 +30,9 @@ pub const ReadyFd = struct {
 
 /// Handle for a registered descriptor source. Registration is owned by the
 /// loop; remove it with `unregisterFd` or by dropping the handle's owner.
-pub const FdRegistration = struct {
-    index: usize,
-    generation: u32,
-};
+pub const FdRegistration = fd_watcher.FdRegistration;
 
-pub const Fd = if (builtin.os.tag == .windows) void else std.posix.fd_t;
+pub const Fd = fd_watcher.Fd;
 
 const RegisteredFd = struct {
     fd: Fd,
@@ -136,6 +135,30 @@ pub const HostLoop = struct {
         const source = &self.registered_fds.items[registration.index];
         if (!source.active or source.generation != registration.generation) return;
         source.events = events;
+    }
+
+    pub fn fdWatcher(self: *HostLoop) FdWatcher {
+        return .{
+            .context = self,
+            .register_fd = registerFdOpaque,
+            .update_fd = updateFdOpaque,
+            .unregister_fd = unregisterFdOpaque,
+        };
+    }
+
+    fn registerFdOpaque(ctx: *anyopaque, fd: Fd, events: i16, cb_ctx: *anyopaque, on_ready: fd_watcher.FdCallback) anyerror!FdRegistration {
+        const self: *HostLoop = @ptrCast(@alignCast(ctx));
+        return self.registerFd(fd, events, cb_ctx, on_ready);
+    }
+
+    fn updateFdOpaque(ctx: *anyopaque, reg: FdRegistration, events: i16) void {
+        const self: *HostLoop = @ptrCast(@alignCast(ctx));
+        self.updateFd(reg, events);
+    }
+
+    fn unregisterFdOpaque(ctx: *anyopaque, reg: FdRegistration) void {
+        const self: *HostLoop = @ptrCast(@alignCast(ctx));
+        self.unregisterFd(reg);
     }
 
     pub fn appendInitialBytes(self: *HostLoop, bytes: []const u8) !void {

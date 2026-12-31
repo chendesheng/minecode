@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const display_list = @import("../render/display_list.zig");
 const dom = @import("../dom/dom.zig");
 const event_mod = @import("../dom/event.zig");
+const fd_watcher = @import("../runtime/fd_watcher.zig");
 const platform = @import("platform.zig");
 const selection = @import("../dom/selection.zig");
 const style_mod = @import("../style/style.zig");
@@ -41,6 +42,8 @@ pub fn GuiHost(comptime P: type) type {
             had_activation_control: bool,
         } = null,
         mouse_moved: bool = false,
+        ime_suppressed: bool = false,
+        override_consumed: ?bool = null,
         ready: bool = false,
         closed: bool = false,
 
@@ -172,13 +175,50 @@ pub fn GuiHost(comptime P: type) type {
             return self.ui_window;
         }
 
-        fn syncImeState(self: *Self) void {
-            const doc = self.ui_window.document();
-            if (doc.textInputState()) |state| {
-                self.native_window.setImeEnabled(true);
-                self.native_window.setImeCursorRect(state.caret_rect);
+        pub fn fdWatcher(self: *Self) fd_watcher.FdWatcher {
+            return self.app.fdWatcher();
+        }
+
+        pub fn setImeSuppressed(self: *Self, suppressed: bool) void {
+            if (self.ime_suppressed == suppressed) return;
+            self.ime_suppressed = suppressed;
+            if (suppressed) self.native_window.cancelImeComposition();
+            self.syncImeState();
+        }
+
+        pub fn updateCellMetrics(self: *Self, cell_width_px: f32, cell_height_px: f32) style_mod.ViewportMetrics {
+            const cw = @max(cell_width_px, 1.0);
+            const ch = @max(cell_height_px, 1.0);
+            if (@hasDecl(P.App, "setCellMetrics")) {
+                self.app.setCellMetrics(cw, ch);
+            }
+            if (@hasField(P.Window, "cell_width_px")) {
+                self.native_window.cell_width_px = cw;
+                self.native_window.cell_height_px = ch;
+            }
+            const cur = self.native_window.metrics();
+            const next = style_mod.ViewportMetrics.gui(
+                @floatCast(cur.width.toFloat()),
+                @floatCast(cur.height.toFloat()),
+                cur.scale_factor,
+                cw,
+                ch,
+            );
+            self.ui_window.resizeViewport(next);
+            return next;
+        }
+
+        pub fn syncImeState(self: *Self) void {
+            if (self.ime_suppressed) {
+                self.native_window.setImeEnabled(false);
                 return;
             }
+            if (self.ui_window.resolveImeCursorRect()) |rect| {
+                self.native_window.setImeEnabled(true);
+                self.native_window.setImeCursorRect(rect);
+                return;
+            }
+            const doc = self.ui_window.document();
             const focused_input = if (doc.focusedElement()) |node| node.isTag(.input) else false;
             self.native_window.setImeEnabled(focused_input);
         }
@@ -200,11 +240,21 @@ pub fn GuiHost(comptime P: type) type {
         }
 
         pub fn dispatchOsEvent(self: *Self, os_event: types.OsEvent) void {
+            _ = self.dispatchOsEventConsumed(os_event);
+        }
+
+        pub fn dispatchOsEventConsumed(self: *Self, os_event: types.OsEvent) bool {
+            self.override_consumed = null;
             if (self.event_hook) |hook| {
                 if (hook.before_event) |before| {
-                    if (before(hook.context, os_event)) return;
+                    if (before(hook.context, os_event)) {
+                        const result = self.override_consumed orelse true;
+                        self.override_consumed = null;
+                        return result;
+                    }
                 }
             }
+            var consumed = false;
             switch (os_event) {
                 .resize => |metrics| {
                     self.ui_window.resizeViewport(metrics);
@@ -228,6 +278,7 @@ pub fn GuiHost(comptime P: type) type {
                 .key => |key_ev| {
                     var copy = key_ev;
                     self.ui_window.document().dispatchEvent(&copy);
+                    consumed = copy.default_prevented;
                     self.syncImeState();
                     if (copy.kind == .down) self.ui_window.requestPresentation();
                 },
@@ -308,12 +359,13 @@ pub fn GuiHost(comptime P: type) type {
             if (self.event_hook) |hook| {
                 if (hook.after_event) |after| after(hook.context, os_event);
             }
+            return consumed;
         }
 
-        fn onOsEvent(context: *anyopaque, os_event: types.OsEvent) void {
+        fn onOsEvent(context: *anyopaque, os_event: types.OsEvent) bool {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (!self.ready) return;
-            self.dispatchOsEvent(os_event);
+            if (!self.ready) return false;
+            return self.dispatchOsEventConsumed(os_event);
         }
 
         fn requestPresentationCb(context: *anyopaque) void {

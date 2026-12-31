@@ -12,6 +12,7 @@ const display_list = @import("display_list.zig");
 const dom = @import("../dom/dom.zig");
 const layout = @import("../layout/layout.zig");
 const paint_tree = @import("paint_tree.zig");
+const screen = @import("../terminal/screen.zig");
 const style_mod = @import("../style/style.zig");
 
 const CellGrid = cell.CellGrid;
@@ -67,9 +68,21 @@ pub fn paintDisplayList(
     doc: *const dom.Document,
     list: *DisplayList,
 ) !void {
+    return paintDisplayListWithCursor(tree, doc, list, null, false);
+}
+
+/// Like `paintDisplayList`, but honors host-registered cursor providers
+/// (such as code editors and integrated terminals) and modal suppression.
+pub fn paintDisplayListWithCursor(
+    tree: *const box.BoxTree,
+    doc: *const dom.Document,
+    list: *DisplayList,
+    fallback_cursor: ?screen.TextCursor,
+    suppressed: bool,
+) !void {
     var recorder = DisplayListRecorder.init(list, tree);
     try paint_tree.paintTree(DisplayListRecorder, &recorder, tree, doc);
-    try recorder.emitFocusedCaret(doc);
+    try recorder.emitFocusedCaretWithFallback(doc, fallback_cursor, suppressed);
 }
 
 /// One-shot convenience for GUI/headless tests: build, lay out, and record a

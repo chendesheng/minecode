@@ -10,6 +10,7 @@ const box = @import("../../layout/box.zig");
 const decode = @import("../../image/decode.zig");
 const display_list = @import("../../render/display_list.zig");
 const event_mod = @import("../../dom/event.zig");
+const fd_watcher = @import("../../runtime/fd_watcher.zig");
 const image_loader = @import("../../image/loader.zig");
 const metal_mod = @import("metal.zig");
 const style_mod = @import("../../style/style.zig");
@@ -23,6 +24,7 @@ pub const Text = text_mod.Text;
 
 const UiMacApp = opaque {};
 const UiMacWindow = opaque {};
+const UiMacFdSource = opaque {};
 
 const UiMacCallbacks = extern struct {
     context: ?*anyopaque,
@@ -49,6 +51,15 @@ extern "c" fn ui_mac_clipboard_read(out_len: *usize) ?[*]u8;
 extern "c" fn ui_mac_clipboard_write(utf8: [*]const u8, len: usize) bool;
 extern "c" fn ui_mac_open_url(utf8: [*]const u8, len: usize) bool;
 extern "c" fn ui_mac_free(ptr: ?*anyopaque) void;
+extern "c" fn ui_mac_fd_watch(
+    fd: c_int,
+    read_ev: bool,
+    write_ev: bool,
+    ctx: ?*anyopaque,
+    on_ready: *const fn (?*anyopaque, i16) callconv(.c) void,
+) ?*UiMacFdSource;
+extern "c" fn ui_mac_fd_update(src: *UiMacFdSource, read_ev: bool, write_ev: bool) void;
+extern "c" fn ui_mac_fd_unwatch(src: *UiMacFdSource) void;
 
 extern "c" fn ui_mac_window_create(
     app: *UiMacApp,
@@ -78,10 +89,27 @@ const CallbackState = struct {
     composing: bool = false,
 };
 
+const FdSlot = struct {
+    source: ?*UiMacFdSource = null,
+    context: *anyopaque = undefined,
+    on_ready: fd_watcher.FdCallback = undefined,
+    generation: u32 = 0,
+    active: bool = false,
+};
+
+const FdTrampoline = struct {
+    app: *App,
+    index: usize,
+    generation: u32,
+};
+
 pub const App = struct {
     allocator: Allocator,
     handle: *UiMacApp,
     state: *CallbackState,
+    fd_slots: std.ArrayList(FdSlot) = .empty,
+    fd_trampolines: std.ArrayList(?*FdTrampoline) = .empty,
+    next_fd_generation: u32 = 1,
 
     pub fn init(allocator: Allocator, callbacks: types.AppCallbacks) !App {
         const state = try allocator.create(CallbackState);
@@ -110,9 +138,112 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        for (self.fd_slots.items) |*slot| {
+            if (slot.active) {
+                if (slot.source) |src| ui_mac_fd_unwatch(src);
+                slot.source = null;
+                slot.active = false;
+            }
+        }
+        for (self.fd_trampolines.items) |maybe_tramp| {
+            if (maybe_tramp) |tramp| self.allocator.destroy(tramp);
+        }
+        self.fd_trampolines.deinit(self.allocator);
+        self.fd_slots.deinit(self.allocator);
         ui_mac_app_destroy(self.handle);
         self.allocator.destroy(self.state);
         self.* = undefined;
+    }
+
+    pub fn fdWatcher(self: *App) fd_watcher.FdWatcher {
+        return .{
+            .context = self,
+            .register_fd = registerFdCb,
+            .update_fd = updateFdCb,
+            .unregister_fd = unregisterFdCb,
+        };
+    }
+
+    fn onFdReadyC(ctx: ?*anyopaque, revents: i16) callconv(.c) void {
+        const tramp: *FdTrampoline = @ptrCast(@alignCast(ctx orelse return));
+        const self = tramp.app;
+        if (tramp.index >= self.fd_slots.items.len) return;
+        const slot = self.fd_slots.items[tramp.index];
+        if (!slot.active or slot.generation != tramp.generation) return;
+        slot.on_ready(slot.context, revents);
+    }
+
+    fn registerFdCb(
+        ctx: *anyopaque,
+        fd: fd_watcher.Fd,
+        events: i16,
+        cb_ctx: *anyopaque,
+        on_ready: fd_watcher.FdCallback,
+    ) anyerror!fd_watcher.FdRegistration {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        const generation = self.next_fd_generation;
+        self.next_fd_generation +%= 1;
+
+        var index: usize = self.fd_slots.items.len;
+        for (self.fd_slots.items, 0..) |slot, i| {
+            if (!slot.active) {
+                index = i;
+                break;
+            }
+        }
+        if (index == self.fd_slots.items.len) {
+            try self.fd_slots.append(self.allocator, .{});
+            try self.fd_trampolines.append(self.allocator, null);
+        }
+
+        const tramp = if (self.fd_trampolines.items[index]) |existing| existing else blk: {
+            const created = try self.allocator.create(FdTrampoline);
+            self.fd_trampolines.items[index] = created;
+            break :blk created;
+        };
+        tramp.* = .{ .app = self, .index = index, .generation = generation };
+
+        const read_ev = (events & std.posix.POLL.IN) != 0;
+        const write_ev = (events & std.posix.POLL.OUT) != 0;
+        const src = ui_mac_fd_watch(@intCast(fd), read_ev, write_ev, tramp, onFdReadyC) orelse return error.FdWatchFailed;
+
+        self.fd_slots.items[index] = .{
+            .source = src,
+            .context = cb_ctx,
+            .on_ready = on_ready,
+            .generation = generation,
+            .active = true,
+        };
+        return .{ .index = index, .generation = generation };
+    }
+
+    fn updateFdCb(ctx: *anyopaque, reg: fd_watcher.FdRegistration, events: i16) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        if (reg.index >= self.fd_slots.items.len) return;
+        const slot = &self.fd_slots.items[reg.index];
+        if (!slot.active or slot.generation != reg.generation) return;
+        if (slot.source) |src| {
+            const read_ev = (events & std.posix.POLL.IN) != 0;
+            const write_ev = (events & std.posix.POLL.OUT) != 0;
+            ui_mac_fd_update(src, read_ev, write_ev);
+        }
+    }
+
+    fn unregisterFdCb(ctx: *anyopaque, reg: fd_watcher.FdRegistration) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        if (reg.index >= self.fd_slots.items.len) return;
+        const slot = &self.fd_slots.items[reg.index];
+        if (!slot.active or slot.generation != reg.generation) return;
+        slot.active = false;
+        if (slot.source) |src| {
+            ui_mac_fd_unwatch(src);
+            slot.source = null;
+        }
+    }
+
+    pub fn setCellMetrics(self: *App, cell_width_px: f32, cell_height_px: f32) void {
+        self.state.cell_width_px = @max(cell_width_px, 1.0);
+        self.state.cell_height_px = @max(cell_height_px, 1.0);
     }
 
     pub fn run(self: *App) void {
@@ -160,27 +291,27 @@ pub const App = struct {
     fn onResize(ctx: ?*anyopaque, w: f32, h: f32, scale: f32) callconv(.c) void {
         const st = stateFrom(ctx);
         const m = style_mod.ViewportMetrics.gui(w, h, scale, st.cell_width_px, st.cell_height_px);
-        st.callbacks.on_event(st.callbacks.context, .{ .resize = m });
+        _ = st.callbacks.on_event(st.callbacks.context, .{ .resize = m });
     }
 
     fn onClose(ctx: ?*anyopaque) callconv(.c) void {
         const st = stateFrom(ctx);
-        st.callbacks.on_event(st.callbacks.context, .close_requested);
+        _ = st.callbacks.on_event(st.callbacks.context, .close_requested);
     }
 
     fn onFocus(ctx: ?*anyopaque, focused: bool) callconv(.c) void {
         const st = stateFrom(ctx);
-        st.callbacks.on_event(st.callbacks.context, .{ .focus_changed = focused });
+        _ = st.callbacks.on_event(st.callbacks.context, .{ .focus_changed = focused });
     }
 
     fn onRedraw(ctx: ?*anyopaque) callconv(.c) void {
         const st = stateFrom(ctx);
-        st.callbacks.on_event(st.callbacks.context, .redraw);
+        _ = st.callbacks.on_event(st.callbacks.context, .redraw);
     }
 
     fn onWake(ctx: ?*anyopaque) callconv(.c) void {
         const st = stateFrom(ctx);
-        st.callbacks.on_event(st.callbacks.context, .wake);
+        _ = st.callbacks.on_event(st.callbacks.context, .wake);
     }
 
     fn onKey(
@@ -205,8 +336,7 @@ pub const App = struct {
             .is_composing = is_composing,
             .physical_code = mapped.code,
         };
-        st.callbacks.on_event(st.callbacks.context, .{ .key = key_ev });
-        return true;
+        return st.callbacks.on_event(st.callbacks.context, .{ .key = key_ev });
     }
 
     fn onMouse(
@@ -254,7 +384,7 @@ pub const App = struct {
                 line_dy = @intFromFloat(@round(delta_y * 3.0));
             }
         }
-        st.callbacks.on_event(st.callbacks.context, .{ .mouse = .{
+        _ = st.callbacks.on_event(st.callbacks.context, .{ .mouse = .{
             .kind = kind,
             .is_trusted = true,
             .x = cell_x,
@@ -284,11 +414,11 @@ pub const App = struct {
         const text: []const u8 = if (utf8_ptr) |p| p[0..utf8_len] else "";
         if (!st.composing) {
             st.composing = true;
-            st.callbacks.on_event(st.callbacks.context, .{ .composition = .{ .kind = .start } });
+            _ = st.callbacks.on_event(st.callbacks.context, .{ .composition = .{ .kind = .start } });
         }
         const sel_start = utf8_utf16.utf16OffsetToUtf8(text, sel_start_u16);
         const sel_end = utf8_utf16.utf16OffsetToUtf8(text, sel_start_u16 + sel_len_u16);
-        st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
+        _ = st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
             .kind = .update,
             .data = text,
             .selected_start = sel_start,
@@ -301,12 +431,12 @@ pub const App = struct {
         const text: []const u8 = if (utf8_ptr) |p| p[0..utf8_len] else "";
         if (st.composing) {
             st.composing = false;
-            st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
+            _ = st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
                 .kind = .end,
                 .data = text,
             } });
         } else if (text.len > 0) {
-            st.callbacks.on_event(st.callbacks.context, .{ .key = .{
+            _ = st.callbacks.on_event(st.callbacks.context, .{ .key = .{
                 .kind = .down,
                 .key = .{ .text = text },
             } });
@@ -317,7 +447,7 @@ pub const App = struct {
         const st = stateFrom(ctx);
         if (st.composing) {
             st.composing = false;
-            st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
+            _ = st.callbacks.on_event(st.callbacks.context, .{ .composition = .{
                 .kind = .end,
                 .data = "",
             } });

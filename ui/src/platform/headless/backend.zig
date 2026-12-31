@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const decode = @import("../../image/decode.zig");
 const display_list = @import("../../render/display_list.zig");
+const fd_watcher = @import("../../runtime/fd_watcher.zig");
 const image_loader = @import("../../image/loader.zig");
 const style_mod = @import("../../style/style.zig");
 const text_engine = @import("../../text/engine.zig");
@@ -24,6 +25,8 @@ pub const App = struct {
     scheduled_wake_ms: ?u64 = null,
     clipboard: ?[]u8 = null,
     last_opened_url: ?[]u8 = null,
+    next_fd_gen: u32 = 1,
+    active_fd_watches: usize = 0,
 
     pub fn init(allocator: Allocator, callbacks: types.AppCallbacks) !App {
         return .{ .allocator = allocator, .callbacks = callbacks };
@@ -46,7 +49,31 @@ pub const App = struct {
 
     pub fn wake(self: *App) void {
         self.wake_count += 1;
-        self.callbacks.on_event(self.callbacks.context, .wake);
+        _ = self.callbacks.on_event(self.callbacks.context, .wake);
+    }
+
+    pub fn fdWatcher(self: *App) fd_watcher.FdWatcher {
+        return .{
+            .context = self,
+            .register_fd = registerFdCb,
+            .update_fd = updateFdCb,
+            .unregister_fd = unregisterFdCb,
+        };
+    }
+
+    fn registerFdCb(ctx: *anyopaque, _: fd_watcher.Fd, _: i16, _: *anyopaque, _: fd_watcher.FdCallback) anyerror!fd_watcher.FdRegistration {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        const gen = self.next_fd_gen;
+        self.next_fd_gen +%= 1;
+        self.active_fd_watches += 1;
+        return .{ .index = 0, .generation = gen };
+    }
+
+    fn updateFdCb(_: *anyopaque, _: fd_watcher.FdRegistration, _: i16) void {}
+
+    fn unregisterFdCb(ctx: *anyopaque, _: fd_watcher.FdRegistration) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        if (self.active_fd_watches > 0) self.active_fd_watches -= 1;
     }
 
     pub fn wakeAfter(self: *App, delay_ms: ?u64) void {

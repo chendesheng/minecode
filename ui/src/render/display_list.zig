@@ -11,6 +11,7 @@ const Allocator = std.mem.Allocator;
 const box = @import("../layout/box.zig");
 const dom = @import("../dom/dom.zig");
 const image_loader = @import("../image/loader.zig");
+const screen = @import("../terminal/screen.zig");
 const spinner_mod = @import("../spinner.zig");
 const style_mod = @import("../style/style.zig");
 const text_engine = @import("../text/engine.zig");
@@ -779,6 +780,16 @@ pub const DisplayListRecorder = struct {
     }
 
     pub fn emitFocusedCaret(self: *DisplayListRecorder, doc: *const dom.Document) !void {
+        return self.emitFocusedCaretWithFallback(doc, null, false);
+    }
+
+    pub fn emitFocusedCaretWithFallback(
+        self: *DisplayListRecorder,
+        doc: *const dom.Document,
+        fallback_cursor: ?screen.TextCursor,
+        suppressed: bool,
+    ) !void {
+        if (suppressed) return;
         if (doc.textInputState()) |state| {
             if (!state.caret_rect.isEmpty()) {
                 const shape = if (doc.text_cursor) |tc| tc.shape else style_mod.CursorShape.bar;
@@ -790,27 +801,50 @@ pub const DisplayListRecorder = struct {
                 return;
             }
         }
-        const cursor = doc.text_cursor orelse return;
-        if (doc.focusedElement() != cursor.owner) return;
-        const current = self.tree.find(cursor.owner) orelse return;
-        const content = current.contentRect();
+        if (doc.text_cursor) |cursor| {
+            if (doc.focusedElement() == cursor.owner) {
+                if (self.tree.find(cursor.owner)) |current| {
+                    const content = current.contentRect();
+                    const cell_w = doc.viewport.cell_width;
+                    const cell_h = doc.viewport.cell_height;
+                    const x = content.x.add(cell_w.mulUsize(cursor.column));
+                    const y = content.y.add(cell_h.mulUsize(cursor.row));
+                    try self.emitCaretAt(doc, x, y, cursor.shape);
+                    return;
+                }
+            }
+        }
+        if (fallback_cursor) |cursor| {
+            const cell_w = doc.viewport.cell_width;
+            const cell_h = doc.viewport.cell_height;
+            const x = cell_w.mulUsize(cursor.col);
+            const y = cell_h.mulUsize(cursor.row);
+            try self.emitCaretAt(doc, x, y, cursor.shape);
+        }
+    }
+
+    fn emitCaretAt(
+        self: *DisplayListRecorder,
+        doc: *const dom.Document,
+        x: Unit,
+        y: Unit,
+        shape: style_mod.CursorShape,
+    ) !void {
         const cell_w = doc.viewport.cell_width;
         const cell_h = doc.viewport.cell_height;
-        const x = content.x.add(cell_w.mulUsize(cursor.column));
-        const y = content.y.add(cell_h.mulUsize(cursor.row));
-        const caret_w = switch (cursor.shape) {
+        const caret_w = switch (shape) {
             .bar => if (doc.viewport.mode == .gui) Unit.fromFloat(2.0) else Unit.one,
             .block, .underline => cell_w,
         };
-        const caret_h = switch (cursor.shape) {
+        const caret_h = switch (shape) {
             .underline => if (doc.viewport.mode == .gui) Unit.fromFloat(2.0) else Unit.one,
             .bar, .block => cell_h,
         };
-        const caret_y = if (cursor.shape == .underline) y.add(cell_h).sub(caret_h) else y;
+        const caret_y = if (shape == .underline) y.add(cell_h).sub(caret_h) else y;
         try self.list.append(.{ .draw_caret = .{
             .rect = .{ .x = x, .y = caret_y, .w = caret_w, .h = caret_h },
             .color = self.list.default_foreground,
-            .shape = cursor.shape,
+            .shape = shape,
         } });
     }
 };

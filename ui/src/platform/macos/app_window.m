@@ -4,6 +4,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
+#import <poll.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -303,6 +304,7 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
     uint16_t kc = event.keyCode;
     bool composing = (self.markedText.length > 0);
     bool has_cmd_or_ctrl = (mods & (UI_MAC_MOD_META | UI_MAC_MOD_CTRL)) != 0;
+    bool has_alt = (mods & UI_MAC_MOD_ALT) != 0;
     bool special = is_control_or_nav_keycode(kc);
 
     // When IME is active (marked text in progress), let NSTextInputContext process
@@ -312,10 +314,12 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
         return;
     }
 
-    // When a text input owns focus and this is a character-producing key without
-    // Cmd/Ctrl, route through interpretKeyEvents: so dead keys, press-and-hold
-    // accents, and CJK/Emoji IMEs work natively without double-inserting.
-    if (self.imeEnabled && !has_cmd_or_ctrl && !special) {
+    // When a text input owns focus and this is a plain character-producing key
+    // without Cmd/Ctrl/Alt, route through interpretKeyEvents: so press-and-hold
+    // accents and CJK/Emoji IMEs work natively without double-inserting.
+    // Alt-modified keys check DOM keybindings first and fall through below if
+    // unconsumed so macOS Option dead-key accents still work.
+    if (self.imeEnabled && !has_cmd_or_ctrl && !has_alt && !special) {
         [self interpretKeyEvents:@[event]];
         return;
     }
@@ -448,12 +452,13 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
 
 @implementation UiWindowDelegate
 
-- (void)windowWillClose:(NSNotification *)notification {
-    (void)notification;
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    (void)sender;
     UiMacWindow *w = self.owner;
     if (w && w->app && w->app->callbacks.on_close) {
         w->app->callbacks.on_close(w->app->callbacks.context);
     }
+    return NO;
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
@@ -626,6 +631,104 @@ bool ui_mac_open_url(const uint8_t *utf8, size_t len) {
 
 void ui_mac_free(void *ptr) {
     free(ptr);
+}
+
+// --- Main-Queue FD Readiness (GCD dispatch_source) ---
+
+struct UiMacFdSource {
+    int fd;
+    bool active;
+    void *ctx;
+    void (*on_ready)(void *ctx, int16_t revents);
+    dispatch_source_t read_src;
+    dispatch_source_t write_src;
+};
+
+static void ui_mac_fd_arm_read(UiMacFdSource *src) {
+    if (src->read_src) return;
+    dispatch_source_t ds = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_READ,
+        (uintptr_t)src->fd,
+        0,
+        dispatch_get_main_queue()
+    );
+    if (!ds) return;
+    dispatch_source_set_event_handler(ds, ^{
+        if (!src->active || !src->on_ready) return;
+        unsigned long avail = dispatch_source_get_data(ds);
+        int16_t revents = (int16_t)(avail == 0 ? (POLLIN | POLLHUP) : POLLIN);
+        src->on_ready(src->ctx, revents);
+    });
+    src->read_src = ds;
+    dispatch_resume(ds);
+}
+
+static void ui_mac_fd_arm_write(UiMacFdSource *src) {
+    if (src->write_src) return;
+    dispatch_source_t ds = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_WRITE,
+        (uintptr_t)src->fd,
+        0,
+        dispatch_get_main_queue()
+    );
+    if (!ds) return;
+    dispatch_source_set_event_handler(ds, ^{
+        if (!src->active || !src->on_ready) return;
+        src->on_ready(src->ctx, (int16_t)POLLOUT);
+    });
+    src->write_src = ds;
+    dispatch_resume(ds);
+}
+
+UiMacFdSource *ui_mac_fd_watch(
+    int fd,
+    bool read_ev,
+    bool write_ev,
+    void *ctx,
+    void (*on_ready)(void *ctx, int16_t revents)
+) {
+    UiMacFdSource *src = (UiMacFdSource *)calloc(1, sizeof(UiMacFdSource));
+    if (!src) return NULL;
+    src->fd = fd;
+    src->active = true;
+    src->ctx = ctx;
+    src->on_ready = on_ready;
+    if (read_ev) ui_mac_fd_arm_read(src);
+    if (write_ev) ui_mac_fd_arm_write(src);
+    return src;
+}
+
+void ui_mac_fd_update(UiMacFdSource *src, bool read_ev, bool write_ev) {
+    if (!src || !src->active) return;
+    if (read_ev && !src->read_src) {
+        ui_mac_fd_arm_read(src);
+    } else if (!read_ev && src->read_src) {
+        dispatch_source_cancel(src->read_src);
+        src->read_src = nil;
+    }
+    if (write_ev && !src->write_src) {
+        ui_mac_fd_arm_write(src);
+    } else if (!write_ev && src->write_src) {
+        dispatch_source_cancel(src->write_src);
+        src->write_src = nil;
+    }
+}
+
+void ui_mac_fd_unwatch(UiMacFdSource *src) {
+    if (!src) return;
+    src->active = false;
+    src->on_ready = NULL;
+    if (src->read_src) {
+        dispatch_source_cancel(src->read_src);
+        src->read_src = nil;
+    }
+    if (src->write_src) {
+        dispatch_source_cancel(src->write_src);
+        src->write_src = nil;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        free(src);
+    });
 }
 
 UiMacWindow *ui_mac_window_create(

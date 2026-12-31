@@ -656,6 +656,18 @@ pub const Window = struct {
     pub fn resize(self: *Window, cols: usize, rows: usize) !void {
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
+        if (self.backing == .gui) {
+            if (new_cols == self.doc.cols and new_rows == self.doc.rows) return;
+            const vp = self.doc.viewport;
+            self.resizeViewport(style.ViewportMetrics.gui(
+                @floatCast(vp.cell_width.toFloat() * @as(f64, @floatFromInt(new_cols))),
+                @floatCast(vp.cell_height.toFloat() * @as(f64, @floatFromInt(new_rows))),
+                vp.scale_factor,
+                @floatCast(vp.cell_width.toFloat()),
+                @floatCast(vp.cell_height.toFloat()),
+            ));
+            return;
+        }
         if (new_cols == self.doc.cols and new_rows == self.doc.rows) return;
 
         var buffers = try frame_mod.Frame.init(self.allocator, new_cols, new_rows);
@@ -773,13 +785,58 @@ pub const Window = struct {
         return &self.backing.gui.display_list;
     }
 
+    /// Resolves whether a high-priority cursor provider overrides or suppresses
+    /// the DOM caret, or supplies a fallback caret when no DOM text input owns focus.
+    fn resolveDisplayListCursor(self: *Window) struct { cursor: ?screen.TextCursor = null, suppressed: bool = false } {
+        for (self.cursor_providers.items) |entry| {
+            if (entry.provider.priority <= 0) break;
+            switch (entry.provider.resolve(entry.provider.context)) {
+                .pass => {},
+                .suppress => return .{ .suppressed = true },
+                .caret => |caret| return .{ .cursor = caret },
+            }
+        }
+        for (self.cursor_providers.items) |entry| {
+            if (entry.provider.priority > 0) continue;
+            switch (entry.provider.resolve(entry.provider.context)) {
+                .pass => {},
+                .suppress => return .{ .suppressed = true },
+                .caret => |caret| return .{ .cursor = caret },
+            }
+        }
+        return .{};
+    }
+
+    /// Logical viewport rectangle of the active caret for OS IME candidate
+    /// positioning, checking both DOM `TextInputState` and registered cursor
+    /// providers (code editors, integrated terminals).
+    pub fn resolveImeCursorRect(self: *Window) ?style.Rect {
+        if (self.doc.textInputState()) |state| {
+            if (!state.caret_rect.isEmpty()) return state.caret_rect;
+        }
+        const resolved = self.resolveDisplayListCursor();
+        if (resolved.suppressed) return null;
+        if (resolved.cursor) |cursor| {
+            const cell_w = self.doc.viewport.cell_width;
+            const cell_h = self.doc.viewport.cell_height;
+            return .{
+                .x = cell_w.mulUsize(cursor.col),
+                .y = cell_h.mulUsize(cursor.row),
+                .w = if (self.doc.viewport.mode == .gui) style.LayoutUnit.fromFloat(2.0) else style.LayoutUnit.one,
+                .h = cell_h,
+            };
+        }
+        return null;
+    }
+
     /// Lays out the current tree, resolves hover, and records commands into `target`.
     /// Works for both TUI and GUI windows.
     pub fn paintDisplayListInto(self: *Window, target: *display_list.DisplayList) !void {
         try self.ensureLayout();
         self.resolveHover();
         self.resolveTextInputCaret();
-        try paint.paintDisplayList(self.box_tree, &self.doc, target);
+        const resolved = self.resolveDisplayListCursor();
+        try paint.paintDisplayListWithCursor(self.box_tree, &self.doc, target, resolved.cursor, resolved.suppressed);
     }
 
     fn resolveTextInputCaret(self: *Window) void {

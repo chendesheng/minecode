@@ -13,6 +13,7 @@ typedef struct UiMacApp UiMacApp;
 typedef struct UiMacWindow UiMacWindow;
 typedef struct UiMacMetal UiMacMetal;
 typedef struct UiMacText UiMacText;
+typedef struct UiMacFdSource UiMacFdSource;
 
 // Modifier bitmask shared between AppKit and Zig.
 enum {
@@ -107,6 +108,17 @@ uint8_t *ui_mac_clipboard_read(size_t *out_len);
 bool ui_mac_clipboard_write(const uint8_t *utf8, size_t len);
 bool ui_mac_open_url(const uint8_t *utf8, size_t len);
 void ui_mac_free(void *ptr);
+
+// --- Main-Queue FD Readiness (GCD dispatch_source) ---
+UiMacFdSource *ui_mac_fd_watch(
+    int fd,
+    bool read_ev,
+    bool write_ev,
+    void *ctx,
+    void (*on_ready)(void *ctx, int16_t revents)
+);
+void ui_mac_fd_update(UiMacFdSource *src, bool read_ev, bool write_ev);
+void ui_mac_fd_unwatch(UiMacFdSource *src);
 
 // --- Window ---
 UiMacWindow *ui_mac_window_create(

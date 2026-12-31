@@ -1439,3 +1439,105 @@ test "GuiHost(Headless): Checkbox supports indeterminate third state, HTML click
     host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = x1, .client_y = y1, .has_client_coords = true } });
     try std.testing.expectEqual(@as(usize, 1), rebuild_state.clicks);
 }
+
+test "gui: cursor provider renders caret in DisplayList and respects modal suppression" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 400, .height = 200, .cell_width_px = 10, .cell_height_px = 20 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    const Provider = struct {
+        suppress: bool = false,
+        fn resolveCaret(_: *anyopaque) ui.Window.CursorResult {
+            return .{ .caret = .{ .row = 2, .col = 3, .shape = .block } };
+        }
+        fn resolveModal(ctx: *anyopaque) ui.Window.CursorResult {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return if (self.suppress) .suppress else .pass;
+        }
+    };
+    var provider = Provider{};
+    const editor_reg = try host.window().addCursorProvider(.{
+        .context = &provider,
+        .resolve = Provider.resolveCaret,
+        .priority = -10,
+    });
+    defer host.window().removeCursorProvider(editor_reg);
+    const modal_reg = try host.window().addCursorProvider(.{
+        .context = &provider,
+        .resolve = Provider.resolveModal,
+        .priority = 10,
+    });
+    defer host.window().removeCursorProvider(modal_reg);
+
+    const list1 = try host.renderFrame();
+    var caret_rect: ?ui.Rect = null;
+    for (list1.items()) |cmd| {
+        if (cmd == .draw_caret) caret_rect = cmd.draw_caret.rect;
+    }
+    try std.testing.expect(caret_rect != null);
+    try std.testing.expectApproxEqAbs(@as(f64, 30.0), caret_rect.?.floatX(), 0.5);
+    try std.testing.expectApproxEqAbs(@as(f64, 40.0), caret_rect.?.floatY(), 0.5);
+    try std.testing.expect(host.native_window.ime_enabled);
+
+    host.setImeSuppressed(true);
+    try std.testing.expect(!host.native_window.ime_enabled);
+    host.setImeSuppressed(false);
+    try std.testing.expect(host.native_window.ime_enabled);
+
+    provider.suppress = true;
+    const list2 = try host.renderFrame();
+    var saw_caret = false;
+    for (list2.items()) |cmd| {
+        if (cmd == .draw_caret) saw_caret = true;
+    }
+    try std.testing.expect(!saw_caret);
+    try std.testing.expect(!host.native_window.ime_enabled);
+}
+
+test "gui: close request veto and FdWatcher registration" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 320, .height = 200 });
+    defer host.destroy();
+
+    const Hook = struct {
+        veto: bool = true,
+        close_seen: usize = 0,
+        fn before(ctx: *anyopaque, ev: ui.OsEvent) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (ev == .close_requested) {
+                self.close_seen += 1;
+                return self.veto;
+            }
+            return false;
+        }
+    };
+    var hook = Hook{};
+    host.setEventHook(.{ .context = &hook, .before_event = Hook.before });
+    defer host.setEventHook(null);
+
+    try std.testing.expect(host.dispatchOsEventConsumed(.close_requested));
+    try std.testing.expectEqual(@as(usize, 1), hook.close_seen);
+    try std.testing.expect(!host.closed);
+
+    hook.veto = false;
+    try std.testing.expect(!host.dispatchOsEventConsumed(.close_requested));
+    try std.testing.expect(host.closed);
+
+    const watcher = host.fdWatcher();
+    const dummy_cb = struct {
+        fn onReady(_: *anyopaque, _: i16) void {}
+    }.onReady;
+    var dummy: u8 = 0;
+    const fd: ui.fd_watcher.Fd = if (@import("builtin").os.tag == .windows) {} else 0;
+    const reg = try watcher.registerFd(fd, 1, &dummy, dummy_cb);
+    try std.testing.expectEqual(@as(usize, 1), host.app.active_fd_watches);
+    watcher.updateFd(reg, 1);
+    watcher.unregisterFd(reg);
+    try std.testing.expectEqual(@as(usize, 0), host.app.active_fd_watches);
+}

@@ -45,5 +45,7 @@ pub const OsEvent = union(enum) {
 
 pub const AppCallbacks = struct {
     context: *anyopaque,
-    on_event: *const fn (context: *anyopaque, os_event: OsEvent) void,
+    /// Dispatches an OS event into the host. Returns true when the event was
+    /// consumed (for example `preventDefault()` on a key press).
+    on_event: *const fn (context: *anyopaque, os_event: OsEvent) bool,
 };

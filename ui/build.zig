@@ -258,11 +258,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&gallery_exe.step);
     check_step.dependOn(&gallery_exe.step);
 
-    // Native macOS GUI example target (always enables AppKit + Metal + CoreText on macOS).
+    // Native macOS GUI module (always enables AppKit + Metal + CoreText on macOS;
+    // falls back to headless backend on other platforms so consumers can still
+    // type-check and run headless GUI tests cross-platform).
     const gui_ui_module = if (target.result.os.tag == .macos and !gui_enabled) blk: {
         const gui_opts = b.addOptions();
         gui_opts.addOption(bool, "gui", true);
-        const mod = b.createModule(.{
+        const mod = b.addModule("ui_gui", .{
             .root_source_file = b.path("src/ui.zig"),
             .link_libc = true,
             .target = target,
@@ -274,7 +276,10 @@ pub fn build(b: *std.Build) void {
         if (magickwand_enabled) @import("native/lunasvg.zig").link(b, mod, target, optimize);
         applyCodegen(mod, strip, fast_dev);
         break :blk mod;
-    } else ui;
+    } else blk: {
+        b.modules.put(b.allocator, "ui_gui", ui) catch @panic("OOM");
+        break :blk ui;
+    };
 
     const gui_todo_exe = b.addExecutable(.{
         .name = "gui-example-todo",
