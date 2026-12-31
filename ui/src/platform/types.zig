@@ -39,6 +39,7 @@ pub const OsEvent = union(enum) {
     key: event.KeyEvent,
     mouse: event.MouseEvent,
     composition: event.CompositionEvent,
+    menu_command: u32,
     redraw,
     wake,
 };

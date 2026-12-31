@@ -221,3 +221,44 @@ test "guiHost: ImagePreviewPane renders GUI image node without kitty runtime" {
     }
     try std.testing.expect(saw_image);
 }
+
+test "guiHost: menu commands, window title sync, and dynamic font metrics" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{
+        .width = 960.0,
+        .height = 640.0,
+        .cell_width_px = 8.0,
+        .cell_height_px = 16.0,
+    });
+    defer host.destroy();
+    try gui_host.initGuiDocument(host.document(), gui_host.DefaultFontSizePx, .{ .r = 30, .g = 30, .b = 33 });
+
+    const workbench = try desktop_main.startWorkbenchWithOptions(allocator, io, host.window(), &.{}, null, .{
+        .pty_host = false,
+        .watch_user_files = false,
+    });
+    defer workbench.deinit();
+
+    const native = workbench.native_window.?;
+    var gui_loop = gui_host.GuiHostLoop(ui.HeadlessPlatform).init(workbench, host, &native.shutdown.requested);
+    try gui_loop.attach(null);
+    defer gui_loop.deinit();
+
+    try std.testing.expect(host.app.menu_installed);
+    try std.testing.expectEqualStrings("Minecode", host.native_window.title);
+
+    // Menu command 10 (File -> New File) opens an untitled editor and updates title.
+    host.dispatchOsEvent(.{ .menu_command = 10 });
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expect(std.mem.indexOf(u8, host.native_window.title, "Untitled-1") != null);
+
+    // Increasing monospace font size reduces available cols/rows and reflows layout.
+    const cols_before = workbench.cols;
+    const rows_before = workbench.rows;
+    gui_loop.applyMonospaceFont(.monospace, 24.0);
+    try std.testing.expect(workbench.cols < cols_before);
+    try std.testing.expect(workbench.rows < rows_before);
+}

@@ -10,11 +10,13 @@
 
 @class UiMetalView;
 @class UiWindowDelegate;
+@class UiMenuTarget;
 
 struct UiMacApp {
     UiMacCallbacks callbacks;
     bool stopped;
     CFRunLoopTimerRef wake_timer;
+    UiMenuTarget *menu_target;
 };
 
 struct UiMacWindow {
@@ -450,6 +452,23 @@ static bool is_control_or_nav_keycode(uint16_t kc) {
 @property (nonatomic, assign) UiMacWindow *owner;
 @end
 
+@interface UiMenuTarget : NSObject
+@property (nonatomic, assign) UiMacApp *app;
+- (void)handleMenuItem:(NSMenuItem *)sender;
+@end
+
+@implementation UiMenuTarget
+
+- (void)handleMenuItem:(NSMenuItem *)sender {
+    UiMacApp *app = self.app;
+    if (!app || !app->callbacks.on_menu_command) return;
+    if (sender.tag > 0) {
+        app->callbacks.on_menu_command(app->callbacks.context, (uint32_t)sender.tag);
+    }
+}
+
+@end
+
 @implementation UiWindowDelegate
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
@@ -536,7 +555,110 @@ void ui_mac_app_wake_after(UiMacApp *app, uint64_t delay_ms) {
 void ui_mac_app_destroy(UiMacApp *app) {
     if (!app) return;
     ui_mac_app_cancel_wake_timer(app);
+    if (app->menu_target) {
+        app->menu_target.app = NULL;
+        app->menu_target = nil;
+    }
     free(app);
+}
+
+static NSMenuItem *make_cmd_item(NSString *title, NSString *key, NSEventModifierFlags mods, NSInteger tag, id target) {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                  action:@selector(handleMenuItem:)
+                                           keyEquivalent:key ?: @""];
+    if (mods != 0) item.keyEquivalentModifierMask = mods;
+    item.tag = tag;
+    item.target = target;
+    return item;
+}
+
+void ui_mac_app_install_default_menu(UiMacApp *app, const char *app_name_utf8) {
+    if (!app) return;
+    @autoreleasepool {
+        if (!app->menu_target) {
+            app->menu_target = [[UiMenuTarget alloc] init];
+            app->menu_target.app = app;
+        }
+        id target = app->menu_target;
+        NSString *name = app_name_utf8 ? [NSString stringWithUTF8String:app_name_utf8] : @"Minecode";
+
+        NSMenu *mainMenu = [[NSMenu alloc] init];
+
+        // Application menu
+        NSMenuItem *appItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:appItem];
+        NSMenu *appMenu = [[NSMenu alloc] initWithTitle:name];
+        [appMenu addItem:make_cmd_item([NSString stringWithFormat:@"About %@", name], @"", 0, 1, target)];
+        [appMenu addItem:[NSMenuItem separatorItem]];
+        [appMenu addItem:make_cmd_item(@"Settings...", @",", NSEventModifierFlagCommand, 2, target)];
+        [appMenu addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *hideItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Hide %@", name]
+                                                          action:@selector(hide:)
+                                                   keyEquivalent:@"h"];
+        [appMenu addItem:hideItem];
+        NSMenuItem *hideOthers = [[NSMenuItem alloc] initWithTitle:@"Hide Others"
+                                                            action:@selector(hideOtherApplications:)
+                                                     keyEquivalent:@"h"];
+        hideOthers.keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+        [appMenu addItem:hideOthers];
+        [appMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Show All"
+                                                    action:@selector(unhideAllApplications:)
+                                             keyEquivalent:@""]];
+        [appMenu addItem:[NSMenuItem separatorItem]];
+        [appMenu addItem:make_cmd_item([NSString stringWithFormat:@"Quit %@", name], @"q", NSEventModifierFlagCommand, 3, target)];
+        appItem.submenu = appMenu;
+
+        // File menu (leave keyEquivalent empty for context-sensitive editor/workbench shortcuts)
+        NSMenuItem *fileItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:fileItem];
+        NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+        [fileMenu addItem:make_cmd_item(@"New File", @"", 0, 10, target)];
+        [fileMenu addItem:make_cmd_item(@"Save", @"", 0, 11, target)];
+        [fileMenu addItem:[NSMenuItem separatorItem]];
+        [fileMenu addItem:make_cmd_item(@"Close Editor", @"", 0, 12, target)];
+        fileItem.submenu = fileMenu;
+
+        // Edit menu
+        NSMenuItem *editItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:editItem];
+        NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+        [editMenu addItem:make_cmd_item(@"Undo", @"", 0, 20, target)];
+        [editMenu addItem:make_cmd_item(@"Redo", @"", 0, 21, target)];
+        [editMenu addItem:[NSMenuItem separatorItem]];
+        [editMenu addItem:make_cmd_item(@"Cut", @"", 0, 22, target)];
+        [editMenu addItem:make_cmd_item(@"Copy", @"", 0, 23, target)];
+        [editMenu addItem:make_cmd_item(@"Paste", @"", 0, 24, target)];
+        [editMenu addItem:make_cmd_item(@"Select All", @"", 0, 25, target)];
+        [editMenu addItem:[NSMenuItem separatorItem]];
+        [editMenu addItem:make_cmd_item(@"Find", @"", 0, 26, target)];
+        editItem.submenu = editMenu;
+
+        // View menu
+        NSMenuItem *viewItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:viewItem];
+        NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+        [viewMenu addItem:make_cmd_item(@"Command Palette...", @"", 0, 30, target)];
+        [viewMenu addItem:[NSMenuItem separatorItem]];
+        [viewMenu addItem:make_cmd_item(@"Explorer", @"", 0, 31, target)];
+        [viewMenu addItem:make_cmd_item(@"Search", @"", 0, 32, target)];
+        [viewMenu addItem:[NSMenuItem separatorItem]];
+        [viewMenu addItem:make_cmd_item(@"Toggle Primary Side Bar", @"", 0, 33, target)];
+        [viewMenu addItem:make_cmd_item(@"Toggle Panel", @"", 0, 34, target)];
+        [viewMenu addItem:make_cmd_item(@"Toggle Terminal", @"", 0, 35, target)];
+        [viewMenu addItem:make_cmd_item(@"Toggle Zen Mode", @"", 0, 36, target)];
+        viewItem.submenu = viewMenu;
+
+        // Window menu
+        NSMenuItem *winItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:winItem];
+        NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+        [winMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"]];
+        [winMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""]];
+        winItem.submenu = winMenu;
+
+        [NSApp setMainMenu:mainMenu];
+        [NSApp setWindowsMenu:winMenu];
+    }
 }
 
 void ui_mac_app_run(UiMacApp *app) {

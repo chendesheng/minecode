@@ -38,10 +38,12 @@ const UiMacCallbacks = extern struct {
     on_ime_marked: ?*const fn (?*anyopaque, ?[*]const u8, usize, u32, u32) callconv(.c) void,
     on_ime_insert: ?*const fn (?*anyopaque, ?[*]const u8, usize) callconv(.c) void,
     on_ime_unmark: ?*const fn (?*anyopaque) callconv(.c) void,
+    on_menu_command: ?*const fn (?*anyopaque, u32) callconv(.c) void,
 };
 
 extern "c" fn ui_mac_app_create(callbacks: UiMacCallbacks) ?*UiMacApp;
 extern "c" fn ui_mac_app_destroy(app: *UiMacApp) void;
+extern "c" fn ui_mac_app_install_default_menu(app: *UiMacApp, app_name_utf8: [*:0]const u8) void;
 extern "c" fn ui_mac_app_run(app: *UiMacApp) void;
 extern "c" fn ui_mac_app_stop(app: *UiMacApp) void;
 extern "c" fn ui_mac_app_wake(app: *UiMacApp) void;
@@ -128,6 +130,7 @@ pub const App = struct {
             .on_ime_marked = onImeMarked,
             .on_ime_insert = onImeInsert,
             .on_ime_unmark = onImeUnmark,
+            .on_menu_command = onMenuCommand,
         }) orelse return error.AppInitFailed;
 
         return .{
@@ -239,6 +242,12 @@ pub const App = struct {
             ui_mac_fd_unwatch(src);
             slot.source = null;
         }
+    }
+
+    pub fn installDefaultMenu(self: *App, app_name: []const u8) void {
+        const name_z = self.allocator.dupeSentinel(u8, app_name, 0) catch return;
+        defer self.allocator.free(name_z);
+        ui_mac_app_install_default_menu(self.handle, name_z.ptr);
     }
 
     pub fn setCellMetrics(self: *App, cell_width_px: f32, cell_height_px: f32) void {
@@ -452,6 +461,11 @@ pub const App = struct {
                 .data = "",
             } });
         }
+    }
+
+    fn onMenuCommand(ctx: ?*anyopaque, command_id: u32) callconv(.c) void {
+        const st = stateFrom(ctx);
+        _ = st.callbacks.on_event(st.callbacks.context, .{ .menu_command = command_id });
     }
 };
 

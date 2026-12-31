@@ -25,6 +25,7 @@ pub const App = struct {
     scheduled_wake_ms: ?u64 = null,
     clipboard: ?[]u8 = null,
     last_opened_url: ?[]u8 = null,
+    menu_installed: bool = false,
     next_fd_gen: u32 = 1,
     active_fd_watches: usize = 0,
 
@@ -78,6 +79,10 @@ pub const App = struct {
 
     pub fn wakeAfter(self: *App, delay_ms: ?u64) void {
         self.scheduled_wake_ms = delay_ms;
+    }
+
+    pub fn installDefaultMenu(self: *App, _: []const u8) void {
+        self.menu_installed = true;
     }
 
     pub fn clipboardRead(self: *App, allocator: Allocator) !?[]u8 {

@@ -96,6 +96,7 @@ pub fn GuiHost(comptime P: type) type {
             };
 
             const doc = self.ui_window.document();
+            if (@hasField(P.Text, "doc")) self.text.doc = doc;
             doc.setTextEngine(self.text.textEngine());
             if (@hasDecl(P.Renderer, "attachContext")) {
                 self.renderer.attachContext(&self.text, self.ui_window.box_tree);
@@ -177,6 +178,26 @@ pub fn GuiHost(comptime P: type) type {
 
         pub fn fdWatcher(self: *Self) fd_watcher.FdWatcher {
             return self.app.fdWatcher();
+        }
+
+        pub fn installDefaultMenu(self: *Self, app_name: []const u8) void {
+            if (@hasDecl(P.App, "installDefaultMenu")) {
+                self.app.installDefaultMenu(app_name);
+            }
+        }
+
+        pub fn setMonospaceFont(self: *Self, family: style_mod.FontFamilyId, size_pt: f32) style_mod.ViewportMetrics {
+            const clamped = std.math.clamp(size_pt, 6.0, 100.0);
+            if (@hasDecl(P.Text, "cellMetricsForFont")) {
+                const m = self.text.cellMetricsForFont(.{ .family = family, .size_px = clamped });
+                return self.updateCellMetrics(m.width, m.height);
+            }
+            const m = self.text.textEngine().fontMetrics(.{ .family = family, .size_px = clamped });
+            const w = self.text.textEngine().measureSpan(.{ .family = family, .size_px = clamped }, "M");
+            return self.updateCellMetrics(
+                @max(1.0, @as(f32, @floatCast(w.toFloat()))),
+                @max(1.0, @as(f32, @floatCast(m.line_height.toFloat()))),
+            );
         }
 
         pub fn setImeSuppressed(self: *Self, suppressed: bool) void {
@@ -354,7 +375,7 @@ pub fn GuiHost(comptime P: type) type {
                 .redraw => {
                     _ = self.renderFrame() catch {};
                 },
-                .wake => {},
+                .menu_command, .wake => {},
             }
             if (self.event_hook) |hook| {
                 if (hook.after_event) |after| after(hook.context, os_event);

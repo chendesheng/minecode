@@ -94,11 +94,13 @@ typedef struct UiMacCallbacks {
     );
     void (*on_ime_insert)(void *ctx, const uint8_t *utf8, size_t utf8_len);
     void (*on_ime_unmark)(void *ctx);
+    void (*on_menu_command)(void *ctx, uint32_t command_id);
 } UiMacCallbacks;
 
 // --- App & Clipboard ---
 UiMacApp *ui_mac_app_create(UiMacCallbacks callbacks);
 void ui_mac_app_destroy(UiMacApp *app);
+void ui_mac_app_install_default_menu(UiMacApp *app, const char *app_name_utf8);
 void ui_mac_app_run(UiMacApp *app);
 void ui_mac_app_stop(UiMacApp *app);
 void ui_mac_app_wake(UiMacApp *app);

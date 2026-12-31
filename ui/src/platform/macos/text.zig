@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const dom = @import("../../dom/dom.zig");
 const style_mod = @import("../../style/style.zig");
 const text_engine = @import("../../text/engine.zig");
 const types = @import("../types.zig");
@@ -96,6 +97,7 @@ const CachedFont = struct {
 pub const Text = struct {
     allocator: Allocator,
     handle: *UiMacText,
+    doc: ?*const dom.Document = null,
     font_cache: std.AutoHashMapUnmanaged(FontCacheKey, CachedFont) = .empty,
 
     pub fn init(allocator: Allocator) !Text {
@@ -124,14 +126,19 @@ pub const Text = struct {
         };
     }
 
-    pub fn monospaceCellMetrics(self: *Text, size_pt: f32) struct { width: f32, height: f32 } {
-        const desc = text_engine.FontDesc{ .family = .monospace, .size_px = size_pt };
+    pub const CellMetrics = struct { width: f32, height: f32 };
+
+    pub fn monospaceCellMetrics(self: *Text, size_pt: f32) CellMetrics {
+        return self.cellMetricsForFont(.{ .family = .monospace, .size_px = size_pt });
+    }
+
+    pub fn cellMetricsForFont(self: *Text, desc: text_engine.FontDesc) CellMetrics {
         const cached = self.resolveCached(desc);
         const m_u16 = [_]u16{'M'};
         const w = ui_mac_text_measure(self.handle, cached.font_id, &m_u16, 1);
         return .{
-            .width = if (w > 1.0) w else size_pt * 0.6,
-            .height = if (cached.raw_metrics.line_height > 1.0) cached.raw_metrics.line_height else @ceil(size_pt * 1.3),
+            .width = if (w > 1.0) w else desc.size_px * 0.6,
+            .height = if (cached.raw_metrics.line_height > 1.0) cached.raw_metrics.line_height else @ceil(desc.size_px * 1.3),
         };
     }
 
@@ -143,15 +150,29 @@ pub const Text = struct {
             .italic = desc.italic,
         };
         if (self.font_cache.get(key)) |cached| return cached;
+        var family_buf: [128]u8 = undefined;
+        var family_z: ?[*:0]const u8 = null;
         const family_kind: u8 = switch (desc.family) {
             .system_ui => 0,
             .monospace => 1,
-            _ => 0,
+            _ => blk: {
+                if (self.doc) |doc| {
+                    if (doc.fontFamilyName(desc.family)) |name| {
+                        if (name.len > 0 and name.len < family_buf.len) {
+                            @memcpy(family_buf[0..name.len], name);
+                            family_buf[name.len] = 0;
+                            family_z = family_buf[0..name.len :0];
+                            break :blk 2;
+                        }
+                    }
+                }
+                break :blk 1;
+            },
         };
         const font_id = ui_mac_text_resolve_font(
             self.handle,
             family_kind,
-            null,
+            family_z,
             desc.size_px,
             @intFromEnum(desc.weight),
             desc.italic,
