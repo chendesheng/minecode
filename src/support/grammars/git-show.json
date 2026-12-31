@@ -1,0 +1,53 @@
+{
+  "name": "Git Show",
+  "scopeName": "text.git-show",
+  "patterns": [
+    {
+      "match": "^(commit) ([[:xdigit:]]{4,64})(?: (\\(.*\\)))?$",
+      "captures": {
+        "1": { "name": "keyword.other.git-show" },
+        "2": { "name": "constant.numeric.hash.git-show" },
+        "3": { "name": "entity.name.tag.ref.git-show" }
+      }
+    },
+    {
+      "match": "^(Merge:) +([[:xdigit:] ]+)$",
+      "captures": {
+        "1": { "name": "keyword.other.git-show" },
+        "2": { "name": "constant.numeric.hash.git-show" }
+      }
+    },
+    {
+      "match": "^(Author:) +(.+?)(?: +(<[^>]*>))?$",
+      "captures": {
+        "1": { "name": "keyword.other.git-show" },
+        "2": { "name": "entity.name.type.author.git-show" },
+        "3": { "name": "string.unquoted.email.git-show" }
+      }
+    },
+    {
+      "match": "^(Date:) +(.+)$",
+      "captures": {
+        "1": { "name": "keyword.other.git-show" },
+        "2": { "name": "string.unquoted.date.git-show" }
+      }
+    },
+    {
+      "comment": "Git's medium format indents the entire message. Keep the commit scopes without applying commit editor length warnings.",
+      "name": "meta.scope.message.git-commit",
+      "begin": "^    (\\s*\\S.*)$",
+      "beginCaptures": {
+        "1": { "name": "meta.scope.subject.git-commit markup.heading.subject.git-show" }
+      },
+      "end": "^(?=\\S)",
+      "patterns": [
+        {
+          "match": "^    ([[:alnum:]][[:alnum:]-]*:)(?=\\s|$)",
+          "captures": {
+            "1": { "name": "keyword.other.trailer.git-show" }
+          }
+        }
+      ]
+    }
+  ]
+}

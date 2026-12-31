@@ -3,6 +3,7 @@
 // platform/environment/node/stdin.zig and patch interpretation in the built-in
 // Git extension; this owner binds the session to text model, editor and
 // window-queue services. The controlling terminal is exclusively for UI input.
+// Only the virtual commit preamble uses the bundled Git Show display grammar.
 const std = @import("std");
 const stdin = @import("../../../../platform/environment/node/stdin.zig");
 const file_types = @import("../../../../platform/files/common/files.zig");
@@ -488,8 +489,8 @@ pub const Page = struct {
         try self.refs.ensureUnusedCapacity(self.allocator, files.len * 2);
         for (files, resources) |file, *resource| {
             resource.* = .{
-                .original = try self.snapshot(file.original_path, file.original),
-                .modified = try self.snapshot(file.modified_path, file.modified),
+                .original = try self.snapshot(file.original_path, file.original, null),
+                .modified = try self.snapshot(file.modified_path, file.modified, null),
             };
         }
         const multi_source = "multi-diff-editor:git-pager";
@@ -633,14 +634,14 @@ pub const Page = struct {
         return parsePatch(self.scratch.allocator(), self.io, self.raw.patchBytes(), self.patch_text.?.items);
     }
 
-    fn snapshot(self: *Page, path: []const u8, text: []const u8) !std.Uri {
+    fn snapshot(self: *Page, path: []const u8, text: []const u8, language_id: ?[]const u8) !std.Uri {
         const a = self.scratch.allocator();
         const uri: std.Uri = .{
             .scheme = "minecode-pager",
             .path = .{ .raw = try std.mem.concat(a, u8, &.{ "/", path }) },
             .query = .{ .raw = try std.fmt.allocPrint(a, "{d}", .{self.refs.items.len}) },
         };
-        const ref = try self.models.createModelFromText(uri, path, text, null, true);
+        const ref = try self.models.createModelFromText(uri, path, text, language_id, true);
         self.refs.appendAssumeCapacity(ref);
         return ref.object.textEditorModel.uri();
     }
@@ -659,15 +660,15 @@ pub const Page = struct {
             var text: Text = .{};
             const preamble = try text.decode(self.scratch.allocator(), commit.preamble);
             resources[0] = .{
-                .original = try self.snapshot("Commit Message", preamble),
-                .modified = try self.snapshot("Commit Message", preamble),
+                .original = try self.snapshot("Commit Message", preamble, "git-show"),
+                .modified = try self.snapshot("Commit Message", preamble, "git-show"),
                 .is_preamble = true,
             };
         }
         for (files, resources[offset..]) |file, *resource| {
             resource.* = .{
-                .original = try self.snapshot(file.original_path, file.original),
-                .modified = try self.snapshot(file.modified_path, file.modified),
+                .original = try self.snapshot(file.original_path, file.original, null),
+                .modified = try self.snapshot(file.modified_path, file.modified, null),
             };
         }
         const multi_source = "multi-diff-editor:git-pager";

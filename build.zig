@@ -934,9 +934,10 @@ fn vscodeSyntaxAssets(
         \\
     ) catch @panic("OOM");
 
-    // Languages without a usable VS Code grammar use vendored fallback
+    // Languages without a usable VS Code grammar use local fallback
     // grammars under `src/support/grammars`.
     const fallback_grammars = [_]VscodeGrammar{
+        .{ .language = "git-show", .scope = "text.git-show", .path = "src/support/grammars/git-show.json" },
         .{ .language = "zig", .scope = "source.zig", .path = "src/support/grammars/zig.json" },
         .{ .language = "toml", .scope = "source.toml", .path = "src/support/grammars/toml.json" },
         .{ .language = "yaml", .scope = "source.yaml", .path = "src/support/grammars/yaml.json" },

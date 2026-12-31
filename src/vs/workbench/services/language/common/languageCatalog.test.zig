@@ -200,6 +200,33 @@ test "languageCatalog: manifest first-line and MIME associations survive configu
     try testing.expectEqualStrings("javascript", editor.language_service.guessLanguageIdByFilepathOrFirstLine("extension.js", "#!/usr/bin/python").?);
 }
 
+test "git-show highlights the medium format header and only the first message line as subject" {
+    const textmate = @import("../../textMate/browser/textMateTokenizationFeature.zig");
+    var worker = try textmate.WorkerRegistry.init(testing.allocator);
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(testing.io, "git-show", 1)).?;
+    const lines = [_]struct { line: []const u8, word: []const u8, scope: []const u8 }{
+        .{ .line = "commit deadbeef (HEAD -> main)", .word = "deadbeef", .scope = "constant.numeric.hash.git-show" },
+        .{ .line = "Merge: 0123456 abcdef0", .word = "abcdef0", .scope = "constant.numeric.hash.git-show" },
+        .{ .line = "Author: A Developer <dev@example.org>", .word = "<dev", .scope = "string.unquoted.email.git-show" },
+        .{ .line = "Date:   Mon Jun 1 12:00:00 2026 +0000", .word = "Mon", .scope = "string.unquoted.date.git-show" },
+        .{ .line = "", .word = "", .scope = "" },
+        .{ .line = "    feat: show the commit message", .word = "feat:", .scope = "markup.heading.subject.git-show" },
+        .{ .line = "    ", .word = " ", .scope = "meta.scope.message.git-commit" },
+        .{ .line = "    diff --git a/f b/f", .word = "diff", .scope = "meta.scope.message.git-commit" },
+        .{ .line = "", .word = "", .scope = "" },
+        .{ .line = "    Reviewed-by: 東", .word = "Reviewed-by:", .scope = "keyword.other.trailer.git-show" },
+    };
+    var state: ?*@import("vscode_textmate").main.StateStack = null;
+    for (lines) |case| {
+        const result = try grammar.tokenizeLine(testing.io, case.line, state, 0);
+        state = result.rule_stack;
+        if (case.line.len == 0) continue;
+        const offset = std.mem.indexOf(u8, case.line, case.word).?;
+        try testing.expectEqualStrings(case.scope, lastScopeAt(result.tokens, offset).?);
+    }
+}
+
 test "workspace extensions: detect .e2e and tokenize the repository grammar" {
     const allocator = testing.allocator;
     const io = testing.io;

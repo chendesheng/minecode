@@ -1,5 +1,5 @@
 # Use the same two files first in the working tree and then in HEAD.
-app.setSettings({"helix.enabled":true,"zenMode.centerLayout":false,"zenMode.showTabs":"single","zenMode.hideLineNumbers":false})
+app.setSettings({"helix.enabled":true,"zenMode.centerLayout":false,"zenMode.showTabs":"single","zenMode.hideLineNumbers":false,"editor.tokenColorCustomizations":{"textMateRules":[{"scope":"keyword.other.git-show","settings":{"foreground":"#07abef"}},{"scope":"markup.heading.subject.git-show","settings":{"foreground":"#ef45a1"}}]}})
 file("alpha.txt").write("anchor\nalphaOld\n2\n3\n4\n5\n6\n7\n8\nomegaOld\nend\n")
 file("beta.txt").write("start\nbetaOld\nfinish\n")
 file("original.txt").write("move only\n")
@@ -113,6 +113,10 @@ expect {
     screen(.editor) contains "PagerCommit"
     screen(.editor) contains "Body of the commit"
     screen(.editor) contains "Reviewed-by: Pager Tester"
+    screen(.editor, fg="#07abef") contains "Author:"
+    screen(.editor, fg="#07abef") contains "Date:"
+    screen(.editor, fg="#ef45a1") contains "PagerCommit"
+    screen(.editor, fg="#ef45a1") not contains "Body of the commit"
     screen(.editor, onRow="alpha.txt") contains "▾"
     screen(.editor, onRow="beta.txt") contains "▾"
     screen(.editor, onRow="+alphaNew") contains "-alphaOld"
@@ -176,6 +180,7 @@ expect {
     screen() contains "PagerCommit"
     screen() contains "rename from original.txt"
     screen() contains "rename to renamed.txt"
+    screen(.editor, fg="#ef45a1") not contains "PagerCommit"
 }
 app.press("Alt+Q")
 expect app.stopped
@@ -187,6 +192,7 @@ app.launch(gitPager="show", cols=160)
 expect {
     screen(.editor.tabs) contains "SingleCommit (1 file)"
     screen(.editor, onRow="▾") contains "Commit Message"
+    screen(.editor, fg="#ef45a1") contains "SingleCommit"
     screen(.editor) contains "A single file changed"
     screen(.editor, onRow="alpha.txt") contains "▾"
     screen(.editor, onRow="-anchor") contains "+uncommitted"

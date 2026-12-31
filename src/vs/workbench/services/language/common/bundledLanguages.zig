@@ -54,6 +54,7 @@ pub const bundled_languages = [_]BundledLanguage{
     .{ .id = "css", .names = &.{"CSS"}, .extensions = &.{".css"} },
     .{ .id = "scss", .names = &.{"SCSS"}, .extensions = &.{".scss"} },
     .{ .id = "markdown", .names = &.{"Markdown"}, .extensions = &.{ ".md", ".markdown" } },
+    .{ .id = "git-show", .names = &.{"Git Show"}, .extensions = &.{} },
     .{ .id = "search-result", .names = &.{"Search Result"}, .extensions = &.{".code-search"} },
     .{ .id = "log", .names = &.{"Log"}, .extensions = &.{ ".log", "*.log.?" }, .mimetypes = &.{"text/x-code-log-output"} },
     .{ .id = "Log", .names = &.{"Output"}, .extensions = &.{}, .mimetypes = &.{"text/x-code-output"} },
