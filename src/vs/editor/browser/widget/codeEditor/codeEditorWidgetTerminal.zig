@@ -533,6 +533,8 @@ pub const Editor = struct {
     /// Depth of synthetic modal editor-key dispatch, which suppresses nested
     /// wildcard resolution while the editor default action runs.
     modal_key_dispatch_depth: u32 = 0,
+    composition_in_progress: bool = false,
+    composition_utf16_len: usize = 0,
 
     shortcut_commands: CommandRegistry,
     shortcut_commands_ready: bool = false,
@@ -1558,6 +1560,78 @@ pub const Editor = struct {
 
     pub fn endModalKeyDispatch(self: *Editor) void {
         self.modal_key_dispatch_depth -|= 1;
+    }
+
+    /// Port of `ViewModel.startComposition`: begins an IME composition session
+    /// with a dedicated undo boundary and notifies view listeners.
+    pub fn startComposition(self: *Editor) void {
+        if (self.composition_in_progress) return;
+        self.composition_in_progress = true;
+        self.composition_utf16_len = 0;
+        self.pushUndoStop();
+        self.emitViewEvent(.{ .ViewCompositionStart = .{} });
+    }
+
+    /// Port of `ViewModel.compositionType`: replaces `replace_prev_utf16` code
+    /// units before each cursor with `text` inside the active composition undo
+    /// group, without running auto-closing/auto-indent typing interceptors.
+    pub fn compositionType(self: *Editor, text: []const u8, replace_prev_utf16: usize) !void {
+        if (self.read_only) return self.readOnlyEdit();
+        if (!self.hasModel()) return;
+        self.onBeforeInteractionEvent();
+        if (!self.composition_in_progress) self.startComposition();
+
+        const selections = try self.getSelectionsCopy();
+        defer self.allocator.free(selections);
+        const cmds = try self.allocator.alloc(?cursorCommon.ReplaceCommand, selections.len);
+        defer self.allocator.free(cmds);
+        for (selections, 0..) |sel, i| {
+            const start = sel.getStartPosition();
+            const end = sel.getEndPosition();
+            const replace_col = if (start.column > replace_prev_utf16)
+                start.column - replace_prev_utf16
+            else
+                1;
+            cmds[i] = .{
+                .range = Range.init(start.lineNumber, replace_col, end.lineNumber, end.column),
+                .text = text,
+            };
+        }
+        try self.executeReplaceCommandsFor(selections, cmds);
+        self.prev_edit_operation_type = .TypingOther;
+        self.composition_utf16_len = utf16Length(text);
+    }
+
+    /// Port of `ViewModel.endComposition`: optionally commits final text
+    /// replacing the active preedit, closes the undo boundary, and notifies
+    /// view listeners.
+    pub fn endComposition(self: *Editor, committed_text: ?[]const u8) !void {
+        if (!self.composition_in_progress) {
+            if (committed_text) |text| {
+                if (text.len > 0) try self.insertText(text);
+            }
+            return;
+        }
+        if (committed_text) |text| {
+            try self.compositionType(text, self.composition_utf16_len);
+        }
+        self.composition_in_progress = false;
+        self.composition_utf16_len = 0;
+        self.pushUndoStop();
+        self.emitViewEvent(.{ .ViewCompositionEnd = .{} });
+    }
+
+    fn utf16Length(utf8: []const u8) usize {
+        var units: usize = 0;
+        var i: usize = 0;
+        while (i < utf8.len) {
+            const len = std.unicode.utf8ByteSequenceLength(utf8[i]) catch 1;
+            const end = @min(i + len, utf8.len);
+            const cp = std.unicode.utf8Decode(utf8[i..end]) catch utf8[i];
+            units += if (cp > 0xFFFF) 2 else 1;
+            i = end;
+        }
+        return units;
     }
 
     /// Inserts printable text character-by-character through `typeCharacter`

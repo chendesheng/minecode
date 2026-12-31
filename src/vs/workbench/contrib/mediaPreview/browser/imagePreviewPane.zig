@@ -288,11 +288,27 @@ pub const ImagePreviewPane = struct {
         return root.ownerDocument().defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
     }
 
+    fn supportsGuiImages(self: *const ImagePreviewPane) bool {
+        const holder = self.body.element orelse return false;
+        return holder.ownerDocument().supportsImages();
+    }
+
     fn imageVisible(self: *const ImagePreviewPane) bool {
-        return self.runtime.enabled() and self.editor.hasImage() and self.terminal_image != null;
+        if (!self.editor.hasImage()) return false;
+        if (self.runtime.enabled() and self.terminal_image != null) return true;
+        return self.supportsGuiImages();
     }
 
     fn cellSize(self: *const ImagePreviewPane) viewer_mod.CellSize {
+        if (self.body.element) |holder| {
+            const vp = holder.ownerDocument().viewport;
+            if (vp.mode == .gui) {
+                return .{
+                    .width_px = @max(1, @as(usize, @intFromFloat(@round(vp.cell_width.toFloat())))),
+                    .height_px = @max(1, @as(usize, @intFromFloat(@round(vp.cell_height.toFloat())))),
+                };
+            }
+        }
         return .{
             .width_px = @max(self.runtime.cell_width_px, 1),
             .height_px = @max(self.runtime.cell_height_px, 1),
@@ -300,13 +316,13 @@ pub const ImagePreviewPane = struct {
     }
 
     fn appendImage(self: *ImagePreviewPane, root: *ui.Node) !void {
-        const image = self.terminal_image orelse return;
         const viewport = viewer_mod.CellRect{ .cols = self.width, .rows = self.height };
         self.editor.applyPendingViewState(viewport, self.cellSize());
         const rendered = self.editor.viewer.renderedCells(viewport, self.cellSize());
         if (rendered.cols == 0 or rendered.rows == 0) return;
-        try image.ensurePlacement(rendered.cols, rendered.rows);
-        const node = try root.ownerDocument().createElement(.img);
+
+        const doc = root.ownerDocument();
+        const node = try doc.createElement(.img);
         try node.setStyle(.{
             .position = .absolute,
             .display = .block,
@@ -315,7 +331,16 @@ pub const ImagePreviewPane = struct {
             .width = .{ .cells = @floatFromInt(rendered.cols) },
             .height = .{ .cells = @floatFromInt(rendered.rows) },
         });
-        try node.setImage(.{ .image_id = image.entry.image_id, .width = rendered.cols, .height = rendered.rows });
+        if (self.runtime.enabled() and self.terminal_image != null) {
+            const image = self.terminal_image.?;
+            try image.ensurePlacement(rendered.cols, rendered.rows);
+            try node.setImage(.{ .image_id = image.entry.image_id, .width = rendered.cols, .height = rendered.rows });
+        } else if (doc.supportsImages()) {
+            const image_io = if (self.window) |window| window.io else self.io;
+            try node.setSrc(self.editor.path, image_io);
+        } else {
+            return;
+        }
         _ = try root.appendChild(node);
     }
 
@@ -393,7 +418,7 @@ pub const ImagePreviewPane = struct {
 
     fn displayMessage(self: *const ImagePreviewPane) ?[]const u8 {
         if (self.editor.message) |text| return text;
-        if (self.editor.hasImage() and !self.runtime.enabled()) return message_graphics_unsupported;
+        if (self.editor.hasImage() and !self.runtime.enabled() and !self.supportsGuiImages()) return message_graphics_unsupported;
         if (!self.editor.hasImage()) return image_preview_editor.message_corrupt;
         return null;
     }

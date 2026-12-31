@@ -121,3 +121,103 @@ test "guiHost: native clipboard transport and macOS Cmd keybindings" {
     try std.testing.expect(svc.dispatch(cmd_p));
     try std.testing.expect(probe.ran);
 }
+
+test "guiHost: editor IME composition commits cleanly in one undo step" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 800.0, .height = 600.0 });
+    defer host.destroy();
+    try gui_host.initGuiDocument(host.document(), gui_host.DefaultFontSizePx, .{ .r = 30, .g = 30, .b = 33 });
+
+    const workbench = try desktop_main.startWorkbenchWithOptions(allocator, io, host.window(), &.{}, null, .{
+        .pty_host = false,
+        .watch_user_files = false,
+    });
+    defer workbench.deinit();
+
+    try workbench.commands.execute("workbench.action.files.newUntitledFile");
+    const native = workbench.native_window.?;
+    var gui_loop = gui_host.GuiHostLoop(ui.HeadlessPlatform).init(workbench, host, &native.shutdown.requested);
+    try gui_loop.attach(null);
+    defer gui_loop.deinit();
+
+    try gui_loop.renderFrame();
+    const tab = workbench.activeTab().?;
+    try std.testing.expect(tab.editor.hasTextFocus());
+
+    // Simulate macOS Pinyin IME: start -> "ni" -> "nihao" -> commit "你好".
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .start } });
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .update, .data = "ni" } });
+    {
+        var line = try tab.editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("ni", line.items);
+    }
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .update, .data = "nihao" } });
+    {
+        var line = try tab.editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("nihao", line.items);
+    }
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .end, .data = "你好" } });
+    {
+        var line = try tab.editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("你好", line.items);
+    }
+    try std.testing.expect(!tab.editor.composition_in_progress);
+
+    // One undo reverts the entire composition session.
+    try tab.editor.undo();
+    {
+        var line = try tab.editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("", line.items);
+    }
+}
+
+test "guiHost: ImagePreviewPane renders GUI image node without kitty runtime" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const ImagePreviewPane = @import("../../contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // Minimal valid 1x1 RGBA PNG.
+    const png_1x1 = [_]u8{
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+        0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+        0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    };
+    try tmp.dir.writeFile(io, .{ .sub_path = "dot.png", .data = &png_1x1 });
+    const path = try tmp.dir.realPathFileAlloc(io, "dot.png", allocator);
+    defer allocator.free(path);
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .width = 640.0, .height = 480.0 });
+    defer host.destroy();
+    try gui_host.initGuiDocument(host.document(), gui_host.DefaultFontSizePx, .{ .r = 30, .g = 30, .b = 33 });
+
+    // Kitty runtime stays disabled (default `.none`); GUI ImageSink drives images.
+    var disabled_kitty = ui.image.Runtime.init(allocator);
+    defer disabled_kitty.deinit();
+    try std.testing.expect(!disabled_kitty.enabled());
+
+    const pane = try ImagePreviewPane.init(allocator, io, &disabled_kitty, path);
+    defer pane.deinit();
+    try pane.body.mount(host.document().root.?);
+    try pane.paint(0, 0, 40, 20);
+
+    const list = try host.renderFrame();
+    var saw_image = false;
+    for (list.items()) |cmd| {
+        if (cmd == .draw_image) saw_image = true;
+    }
+    try std.testing.expect(saw_image);
+}

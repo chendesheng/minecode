@@ -1854,6 +1854,9 @@ pub const View = struct {
             .mouse_leave = onMouseLeave,
             .focus = onEditorFocus,
             .blur = onEditorBlur,
+            .composition_start = onCompositionStart,
+            .composition_update = onCompositionUpdate,
+            .composition_end = onCompositionEnd,
         });
         if (self.mount) |mount| {
             _ = try mount.parent.appendChild(root);
@@ -1945,7 +1948,34 @@ pub const View = struct {
 
     fn onEditorBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
         const self: *View = @ptrCast(@alignCast(context.?));
+        if (self.editor.composition_in_progress) {
+            self.editor.endComposition(null) catch {};
+        }
         self.textFocusChanged(false);
+    }
+
+    fn onCompositionStart(context: ?*anyopaque, _: *ui.CompositionEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        self.editor.startComposition();
+        self.invalidate();
+    }
+
+    fn onCompositionUpdate(context: ?*anyopaque, event: *ui.CompositionEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        self.editor.compositionType(event.data, self.editor.composition_utf16_len) catch |err| {
+            self.editor.setMessage("composition failed: {s}", .{@errorName(err)});
+            return;
+        };
+        self.invalidate();
+    }
+
+    fn onCompositionEnd(context: ?*anyopaque, event: *ui.CompositionEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        self.editor.endComposition(event.data) catch |err| {
+            self.editor.setMessage("composition failed: {s}", .{@errorName(err)});
+            return;
+        };
+        self.invalidate();
     }
 
     fn textFocusChanged(self: *View, focused: bool) void {

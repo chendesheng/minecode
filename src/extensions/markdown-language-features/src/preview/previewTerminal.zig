@@ -534,8 +534,18 @@ pub const MarkdownPreview = struct {
         if (self.content != null) self.refresh(false);
     }
 
+    fn supportsImages(self: *const MarkdownPreview) bool {
+        if (self.runtime) |runtime| {
+            if (runtime.enabled()) return true;
+        }
+        if (self.body.element) |holder| {
+            if (holder.ownerDocument().supportsImages()) return true;
+        }
+        return false;
+    }
+
     fn mermaidOptions(self: *const MarkdownPreview) mermaid_renderer.Options {
-        const images = if (self.runtime) |runtime| runtime.enabled() else false;
+        const images = self.supportsImages();
         var theme: mermaid_renderer.Theme = .dark;
         if (self.theme) |palette| {
             if (!app_theme.isDark(palette.theme.theme_type)) theme = .default;
@@ -1933,8 +1943,7 @@ pub const MarkdownPreview = struct {
     /// renderer keeps the alt text and the completion rebuilds the rows.
     fn syncImages(self: *MarkdownPreview, content: *const markdown.Content) !void {
         self.image_specs.clearRetainingCapacity();
-        const runtime = self.runtime orelse return;
-        if (!runtime.enabled()) return;
+        if (!self.supportsImages()) return;
         const store = self.images;
         const io = self.imageIo();
         var seen = std.StringHashMap(void).init(self.allocator);
