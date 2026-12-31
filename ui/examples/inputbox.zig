@@ -331,6 +331,7 @@ fn buildGui(
     doc: *ui.Document,
     parent: *ui.Node,
 ) !void {
+    const in_gallery = parent.getAttribute("data-gallery-chrome") != null;
     const root = try common.addBox(doc, parent, .{
         .position = .absolute,
         .left = .{ .px = 0 },
@@ -349,21 +350,21 @@ fn buildGui(
         .display = .flex,
         .flex_direction = .column,
         .flex_grow = 1,
-        .padding = .{ .top = 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
+        .padding = .{ .top = if (in_gallery) 20 else 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
         .overflow = .hidden,
     });
 
-    // Page title
-    const title = try common.addBox(doc, page, .{
-        .margin = .{ .bottom = .{ .px = 16 } },
-        .flex_shrink = 0,
-    });
-    _ = try common.addText(doc, title, "Text", .{
-        .color = common.rgb(242, 242, 248),
-        .bold = true,
-        .font_family = .system_ui,
-        .font_size = 22.0,
-    });
+    if (!in_gallery) {
+        const title = try doc.createElement(.h1);
+        try title.setStyle(.{
+            .margin = .{ .bottom = .{ .px = 16 } },
+            .color = common.rgb(242, 242, 248),
+            .font_family = .system_ui,
+            .flex_shrink = 0,
+        });
+        _ = try title.appendText("Text");
+        _ = try page.appendChild(title);
+    }
 
     // Native macOS Form card
     const card = try common.addBox(doc, page, .{
@@ -423,12 +424,12 @@ fn buildGui(
         .border = .{ .top = 1, .unit = .px },
         .border_color = common.rgb(42, 42, 52),
         .background = common.rgb(22, 22, 28),
+        .font_family = .system_ui,
+        .font_size = 12.0,
         .flex_shrink = 0,
     });
     _ = try common.addText(doc, status_bar, app.statusText(), .{
         .color = common.rgb(164, 164, 180),
-        .font_family = .system_ui,
-        .font_size = 12.0,
         .white_space = .nowrap,
     });
 }
@@ -479,12 +480,12 @@ fn appendGuiField(
     if (helper_text) |hint| {
         const helper_row = try common.addBox(doc, card, .{
             .margin = .{ .left = .{ .px = 98 }, .bottom = .{ .px = 12 } },
+            .font_family = .system_ui,
+            .font_size = 11.5,
             .flex_shrink = 0,
         });
         _ = try common.addText(doc, helper_row, hint, .{
             .color = common.rgb(132, 132, 148),
-            .font_family = .system_ui,
-            .font_size = 11.5,
         });
     }
 }

@@ -334,6 +334,11 @@ fn build(
     app.button = null;
     app.status = null;
 
+    if (doc.viewport.mode == .gui) {
+        try buildGui(app, doc, parent);
+        return;
+    }
+
     const root = try common.addBox(doc, parent, .{
         .position = .absolute,
         .left = .{ .cells = 0 },
@@ -470,6 +475,175 @@ fn build(
             .overflow = .hidden,
         }, .{ .color = dim });
     }
+
+    _ = button.focus();
+}
+
+fn buildGui(
+    app: *App,
+    doc: *ui.Document,
+    parent: *ui.Node,
+) !void {
+    const in_gallery = parent.getAttribute("data-gallery-chrome") != null;
+    const gui_bg = common.rgb(18, 18, 22);
+    const gui_card_bg = common.rgb(24, 24, 30);
+    const gui_border = common.rgb(46, 46, 56);
+    const gui_divider = common.rgb(42, 42, 52);
+    const gui_surface = common.rgb(28, 28, 36);
+    const gui_text = common.rgb(232, 234, 244);
+    const gui_muted = common.rgb(148, 152, 170);
+    const gui_accent = common.rgb(86, 156, 246);
+
+    const root = try common.addBox(doc, parent, .{
+        .position = .absolute,
+        .left = .{ .px = 0 },
+        .top = .{ .px = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .display = .flex,
+        .flex_direction = .column,
+        .background = gui_bg,
+        .font_family = .system_ui,
+        .font_size = 13.5,
+        .overflow = .hidden,
+    });
+    try root.addEventListener(.{ .context = app, .key_down = onRootKey, .mouse_down = onRootMouseDown });
+
+    const page = try common.addBox(doc, root, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .flex_grow = 1,
+        .padding = .{ .top = if (in_gallery) 20 else 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
+        .overflow = .hidden,
+    });
+
+    if (!in_gallery) {
+        const title = try doc.createElement(.h1);
+        try title.setStyle(.{
+            .margin = .{ .bottom = .{ .px = 4 } },
+            .color = common.rgb(242, 242, 248),
+            .font_family = .system_ui,
+            .flex_shrink = 0,
+        });
+        _ = try title.appendText("Context Menu");
+        _ = try page.appendChild(title);
+
+        const sub = try doc.createElement(.h3);
+        try sub.setStyle(.{
+            .margin = .{ .bottom = .{ .px = 16 } },
+            .color = gui_muted,
+            .font_family = .system_ui,
+            .font_size = 13.5,
+            .font_weight = .normal,
+            .bold = false,
+            .flex_shrink = 0,
+        });
+        _ = try sub.appendText("Native-styled popup menus, submenus, and shortcuts");
+        _ = try page.appendChild(sub);
+    }
+
+    const card = try common.addBox(doc, page, .{
+        .display = .flex,
+        .flex_direction = .column,
+        .max_width = .{ .px = 580 },
+        .padding = .{ .top = 18, .right = 20, .bottom = 18, .left = 20, .unit = .px },
+        .border = ui.EdgeDecl.allPx(1),
+        .border_style = .rounded,
+        .border_color = gui_border,
+        .border_radius = ui.style.CornerRadiiDecl.all(10),
+        .box_shadow = .{
+            .offset_y = 4.0,
+            .blur_radius = 18.0,
+            .color = .{ .r = 0, .g = 0, .b = 0, .a = 90 },
+        },
+        .background = gui_card_bg,
+        .flex_shrink = 0,
+    });
+
+    const toolbar = try common.addBox(doc, card, .{
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .justify_content = .space_between,
+        .margin = .{ .bottom = .{ .px = 14 } },
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, toolbar, "Right-click anywhere or open from the button", .{
+        .color = gui_text,
+    });
+
+    const button = try common.addBox(doc, toolbar, .{
+        .padding = .{ .top = 5, .right = 12, .bottom = 5, .left = 12, .unit = .px },
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .border = ui.EdgeDecl.allPx(1),
+        .border_color = common.rgb(72, 74, 88),
+        .border_radius = ui.style.CornerRadiiDecl.all(6),
+        .background = common.rgb(36, 37, 48),
+        .font_family = .system_ui,
+        .font_size = 13.0,
+        .pointer = .pointer,
+        .flex_shrink = 0,
+    });
+    button.setFocusable(true);
+    try button.setTabIndex(0);
+    _ = try common.addText(doc, button, "Actions  ···", .{
+        .color = gui_text,
+        .bold = true,
+        .white_space = .nowrap,
+    });
+    try button.addEventListener(.{
+        .context = app,
+        .click = onButtonClick,
+        .key_down = onButtonKey,
+    });
+    app.button = button;
+
+    const target_area = try common.addBox(doc, card, .{
+        .height = .{ .px = 180 },
+        .display = .flex,
+        .flex_direction = .column,
+        .align_items = .center,
+        .justify_content = .center,
+        .gap = ui.GapDecl.allPx(6),
+        .border = ui.EdgeDecl.allPx(1),
+        .border_style = .dashed,
+        .border_color = common.rgb(60, 62, 76),
+        .border_radius = ui.style.CornerRadiiDecl.all(8),
+        .background = gui_surface,
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, target_area, "Right-click anywhere in this area", .{
+        .color = gui_muted,
+    });
+    const status_box = try common.addBox(doc, target_area, .{
+        .font_family = .system_ui,
+        .font_size = 12.5,
+        .flex_shrink = 0,
+    });
+    app.status = try common.addText(doc, status_box, "Selected: none", .{
+        .color = gui_accent,
+        .bold = true,
+    });
+
+    const status_bar = try common.addBox(doc, root, .{
+        .height = .{ .px = 28 },
+        .display = .flex,
+        .flex_direction = .row,
+        .align_items = .center,
+        .padding = .{ .left = 16, .right = 16, .unit = .px },
+        .border = .{ .top = 1, .unit = .px },
+        .border_color = gui_divider,
+        .background = common.rgb(22, 22, 28),
+        .font_family = .system_ui,
+        .font_size = 12.0,
+        .flex_shrink = 0,
+    });
+    _ = try common.addText(doc, status_bar, "Right-click / m / Actions button  ·  ↑↓ → ← navigate  ·  Enter select  ·  Esc close", .{
+        .color = common.rgb(164, 164, 180),
+        .white_space = .nowrap,
+    });
 
     _ = button.focus();
 }

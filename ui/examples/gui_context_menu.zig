@@ -24,8 +24,8 @@ pub fn main(init: std.process.Init) !void {
         .min_width = 480,
         .min_height = 360,
         .font_family = .system_ui,
-        .font_size_px = 14.0,
-        .clear_color = .{ .r = 30, .g = 30, .b = 30 },
+        .font_size_px = 13.5,
+        .clear_color = .{ .r = 18, .g = 18, .b = 22 },
         .io = init.io,
     });
 }

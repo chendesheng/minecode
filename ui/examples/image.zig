@@ -261,6 +261,7 @@ fn build(
 
     // Inline image: an atomic item in the inline flow, so the line grows to the
     // image's rows and the surrounding text sits on its baseline row.
+    const is_gui = doc.viewport.mode == .gui;
     const inline_top = frame_top + web_rows + 4;
     if (inline_top + inline_rows + 1 < size.height) {
         const inline_line = try common.addBox(doc, root, .{
@@ -274,16 +275,26 @@ fn build(
         _ = try common.addText(doc, inline_line, "inline: text before ", .{ .color = foreground });
         const inline_image = try doc.createElement(.img);
         try inline_image.setAttribute("alt", "inline image");
-        try inline_image.setStyle(.{
-            .width = .{ .cells = @floatFromInt(inline_cols) },
-            .height = .{ .cells = @floatFromInt(inline_rows) },
-        });
-        if (kitty_enabled) {
-            try inline_image.setImage(.{
-                .image_id = scene.inline_image_id,
-                .width = inline_cols,
-                .height = inline_rows,
+        if (is_gui) {
+            try inline_image.setStyle(.{
+                .width = .{ .px = 64 },
+                .height = .{ .px = 32 },
             });
+            if (enabled) {
+                try inline_image.setDataUrlSrc(inline_demo_svg);
+            }
+        } else {
+            try inline_image.setStyle(.{
+                .width = .{ .cells = @floatFromInt(inline_cols) },
+                .height = .{ .cells = @floatFromInt(inline_rows) },
+            });
+            if (kitty_enabled) {
+                try inline_image.setImage(.{
+                    .image_id = scene.inline_image_id,
+                    .width = inline_cols,
+                    .height = inline_rows,
+                });
+            }
         }
         _ = try inline_line.appendChild(inline_image);
         _ = try common.addText(doc, inline_line, " after the image", .{ .color = foreground });
@@ -309,7 +320,9 @@ fn build(
         _ = try common.addText(doc, fallback, " (no image data, so the alt text paints)", .{ .color = dim });
     }
 
-    const status = if (enabled)
+    const status = if (is_gui and enabled)
+        "GPU images: enabled · animated GIF via <img src>"
+    else if (enabled)
         "kitty graphics: enabled · animated GIF via <img src> · q quits"
     else
         "kitty graphics: unavailable · every img shows its alt text · q quits";
@@ -322,6 +335,20 @@ fn build(
         .overflow = .hidden,
     }, .{ .color = accent });
 }
+
+/// 64x32 SVG counterpart of `fillPixels` for the GUI backend (diagonal
+/// gradient with a light frame and diagonal stripe).
+const inline_demo_svg =
+    "data:image/svg+xml," ++
+    "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32' viewBox='0 0 64 32'>" ++
+    "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" ++
+    "<stop offset='0%' stop-color='rgb(30,210,200)'/>" ++
+    "<stop offset='100%' stop-color='rgb(210,60,80)'/>" ++
+    "</linearGradient></defs>" ++
+    "<rect width='64' height='32' fill='url(%23g)'/>" ++
+    "<line x1='0' y1='0' x2='32' y2='32' stroke='white' stroke-width='2'/>" ++
+    "<rect x='1' y='1' width='62' height='30' fill='none' stroke='rgb(235,235,245)' stroke-width='2'/>" ++
+    "</svg>";
 
 /// A 64x32 RGBA demo image for the explicit inline `setImage` path: a diagonal
 /// gradient with a light frame, so scaling and orientation are easy to see.

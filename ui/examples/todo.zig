@@ -107,6 +107,10 @@ fn galleryBuild(
     size: common.Size,
 ) !void {
     const app: *App = @ptrCast(@alignCast(context orelse return));
+    if (doc.viewport.mode == .gui) {
+        try app.buildGui(doc, parent);
+        return;
+    }
     const root = try createRoot(doc);
     _ = try parent.appendChild(root);
     try app.buildTree(doc, root, size.width, size.height);
@@ -722,6 +726,458 @@ const App = struct {
         _ = doc.focus(focus_node.?);
 
         try root.addEventListener(.{ .context = self, .key_down = onRootKey });
+    }
+
+    fn buildGui(self: *App, doc: *ui.Document, parent: *ui.Node) !void {
+        self.rebuilding = true;
+        defer self.rebuilding = false;
+
+        const in_gallery = parent.getAttribute("data-gallery-chrome") != null;
+        const gui_bg = common.rgb(18, 18, 22);
+        const gui_card_bg = common.rgb(24, 24, 30);
+        const gui_border = common.rgb(46, 46, 56);
+        const gui_divider = common.rgb(42, 42, 52);
+        const gui_input_bg = common.rgb(28, 28, 36);
+        const gui_input_border = common.rgb(62, 62, 76);
+        const gui_focus_border = common.rgb(78, 138, 246);
+        const gui_accent = common.rgb(47, 129, 247);
+        const gui_row_selected = common.rgb(34, 36, 48);
+        const gui_row_focused = common.rgb(42, 52, 78);
+        const gui_row_stripe = common.rgb(27, 27, 34);
+        const gui_text = common.rgb(232, 234, 244);
+        const gui_muted = common.rgb(148, 152, 170);
+        const gui_completed = common.rgb(112, 114, 130);
+        const gui_danger = common.rgb(232, 116, 116);
+        const gui_pill_bg = common.rgb(32, 33, 42);
+
+        const show_toggle = self.todos.items.len > 0;
+        const clear_visible = self.completedCount() > 0;
+        if (!clear_visible) {
+            switch (self.focus) {
+                .clear_completed => self.focus = .input,
+                else => {},
+            }
+        }
+        if (!show_toggle) {
+            switch (self.focus) {
+                .toggle_all => self.focus = .input,
+                else => {},
+            }
+        }
+
+        self.row_text_width = 60;
+        self.list_rows = @max(self.visibleCount(), 1);
+        self.normalize();
+        self.max_scroll = 0;
+        self.scroll = 0;
+        self.reveal = false;
+
+        const root = try common.addBox(doc, parent, .{
+            .position = .absolute,
+            .left = .{ .px = 0 },
+            .top = .{ .px = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .display = .flex,
+            .flex_direction = .column,
+            .background = gui_bg,
+            .font_family = .system_ui,
+            .font_size = 13.5,
+            .overflow = .hidden,
+        });
+
+        const page = try common.addBox(doc, root, .{
+            .display = .flex,
+            .flex_direction = .column,
+            .flex_grow = 1,
+            .padding = .{ .top = if (in_gallery) 20 else 24, .right = 28, .bottom = 20, .left = 28, .unit = .px },
+            .overflow = .hidden,
+        });
+
+        if (!in_gallery) {
+            const title = try doc.createElement(.h1);
+            try title.setStyle(.{
+                .margin = .{ .bottom = .{ .px = 4 } },
+                .color = common.rgb(242, 242, 248),
+                .font_family = .system_ui,
+                .flex_shrink = 0,
+            });
+            _ = try title.appendText("Todos");
+            _ = try page.appendChild(title);
+
+            const sub = try doc.createElement(.h3);
+            try sub.setStyle(.{
+                .margin = .{ .bottom = .{ .px = 16 } },
+                .color = gui_muted,
+                .font_family = .system_ui,
+                .font_size = 13.5,
+                .font_weight = .normal,
+                .bold = false,
+                .flex_shrink = 0,
+            });
+            _ = try sub.appendText(if (self.editing != null)
+                "Editing todo — Enter saves, Escape cancels"
+            else
+                "Interactive TodoMVC — input, list, filters, and keyboard shortcuts");
+            _ = try page.appendChild(sub);
+        }
+
+        const card = try common.addBox(doc, page, .{
+            .display = .flex,
+            .flex_direction = .column,
+            .max_width = .{ .px = 640 },
+            .padding = .{ .top = 18, .right = 20, .bottom = 16, .left = 20, .unit = .px },
+            .border = ui.EdgeDecl.allPx(1),
+            .border_style = .rounded,
+            .border_color = gui_border,
+            .border_radius = ui.style.CornerRadiiDecl.all(10),
+            .box_shadow = .{
+                .offset_y = 4.0,
+                .blur_radius = 18.0,
+                .color = .{ .r = 0, .g = 0, .b = 0, .a = 90 },
+            },
+            .background = gui_card_bg,
+            .flex_shrink = 0,
+        });
+
+        // Framed native-style input field (no clipping container).
+        const input_focused = switch (self.focus) {
+            .input => true,
+            else => false,
+        };
+        self.input.focused = input_focused;
+        self.input.borderless = false;
+        self.input.placeholder_when_focused = true;
+        self.input.background = gui_input_bg;
+        self.input.focus_background = gui_input_bg;
+        self.input.border_color = gui_input_border;
+        self.input.focus_border_color = gui_focus_border;
+        self.input.color = gui_text;
+        self.input.placeholder_color = gui_muted;
+
+        const input_wrap = try common.addBox(doc, card, .{
+            .margin = .{ .bottom = .{ .px = 12 } },
+            .flex_shrink = 0,
+        });
+        const input_node = try self.input.build(doc, 64);
+        _ = try input_wrap.appendChild(input_node);
+        try input_node.addEventListener(.{
+            .context = self,
+            .focus = onInputFocus,
+            .blur = onInputBlur,
+        });
+
+        var focus_node: ?*ui.Node = if (input_focused) input_node else null;
+
+        if (show_toggle) {
+            const toggle_focused = switch (self.focus) {
+                .toggle_all => true,
+                else => false,
+            };
+            const completed = self.completedCount();
+            const all_done = completed == self.todos.items.len;
+            const some_done = completed > 0;
+            const toggle_row = try common.addBox(doc, card, .{
+                .display = .flex,
+                .flex_direction = .row,
+                .align_items = .center,
+                .gap = ui.GapDecl.allPx(10),
+                .padding = .{ .top = 6, .right = 8, .bottom = 6, .left = 8, .unit = .px },
+                .margin = .{ .bottom = .{ .px = 8 } },
+                .border_radius = ui.style.CornerRadiiDecl.all(6),
+                .background = if (toggle_focused) gui_row_focused else null,
+                .pointer = .pointer,
+                .flex_shrink = 0,
+            });
+            toggle_row.setFocusable(true);
+            const toggle_ctx = try self.newAction(doc, .toggle_all, 0, .all);
+            try toggle_row.addEventListener(.{
+                .context = toggle_ctx,
+                .key_down = onActionKey,
+                .click = onActionClick,
+                .focus = onActionFocus,
+            });
+
+            const check_box = try ui.Checkbox.create(toggle_row, .{
+                .checked = all_done,
+                .indeterminate = some_done and !all_done,
+                .style = .{
+                    .display = .block,
+                    .width = .{ .px = 16 },
+                    .height = .{ .px = 16 },
+                    .pointer = .pointer,
+                    .flex_shrink = 0,
+                },
+            });
+            try check_box.setAttribute("id", "todo-toggle-all");
+            try check_box.setTabIndex(-1);
+            try check_box.addEventListener(.{ .context = toggle_ctx, .click = onActionClick });
+            _ = try common.addText(doc, toggle_row, "Mark all as complete", .{
+                .color = if (toggle_focused) white else gui_muted,
+                .bold = toggle_focused,
+            });
+            if (toggle_focused) focus_node = toggle_row;
+        }
+
+        _ = try common.addBox(doc, card, .{
+            .height = .{ .px = 1 },
+            .background = gui_divider,
+            .margin = .{ .bottom = .{ .px = 8 } },
+            .flex_shrink = 0,
+        });
+
+        const list = try common.addBox(doc, card, .{
+            .display = .flex,
+            .flex_direction = .column,
+            .gap = ui.GapDecl.allPx(4),
+            .margin = .{ .bottom = .{ .px = 12 } },
+            .flex_shrink = 0,
+        });
+        try list.addEventListener(.{ .context = self, .wheel = onListWheel });
+
+        if (self.visibleCount() == 0) {
+            const empty_text = if (self.todos.items.len == 0)
+                "No todos yet. Type above and press Enter."
+            else switch (self.filter) {
+                .active => "No active todos.",
+                .completed => "No completed todos.",
+                .all => "No todos.",
+            };
+            const empty_box = try common.addBox(doc, list, .{
+                .padding = .{ .top = 12, .right = 8, .bottom = 12, .left = 8, .unit = .px },
+                .flex_shrink = 0,
+            });
+            _ = try common.addText(doc, empty_box, empty_text, .{
+                .color = gui_muted,
+                .font_family = .system_ui,
+                .font_size = 13.0,
+            });
+        } else {
+            var visible_idx: usize = 0;
+            for (self.todos.items, 0..) |todo, index| {
+                if (!self.matches(index)) continue;
+                const row_focused = switch (self.focus) {
+                    .item => |focused_index| focused_index == index,
+                    else => false,
+                };
+                const row_selected = if (self.selected) |selected| selected == index else false;
+                const row = try common.addBox(doc, list, .{
+                    .display = .flex,
+                    .flex_direction = .row,
+                    .align_items = .center,
+                    .gap = ui.GapDecl.allPx(10),
+                    .padding = .{ .top = 8, .right = 10, .bottom = 8, .left = 10, .unit = .px },
+                    .border = ui.EdgeDecl.allPx(1),
+                    .border_color = if (row_focused) gui_focus_border else common.rgb(34, 35, 44),
+                    .border_radius = ui.style.CornerRadiiDecl.all(7),
+                    .background = if (row_focused)
+                        gui_row_focused
+                    else if (row_selected)
+                        gui_row_selected
+                    else if (visible_idx % 2 == 1)
+                        gui_row_stripe
+                    else
+                        gui_card_bg,
+                    .pointer = .pointer,
+                    .flex_shrink = 0,
+                });
+                row.setFocusable(true);
+                const row_ctx = try self.newAction(doc, .row, index, .all);
+                try row.addEventListener(.{
+                    .context = row_ctx,
+                    .key_down = onActionKey,
+                    .click = onActionClick,
+                    .focus = onActionFocus,
+                });
+                if (row_focused) focus_node = row;
+
+                const check = try ui.Checkbox.create(row, .{
+                    .checked = todo.completed,
+                    .style = .{
+                        .display = .block,
+                        .width = .{ .px = 16 },
+                        .height = .{ .px = 16 },
+                        .pointer = .pointer,
+                        .flex_shrink = 0,
+                    },
+                });
+                var check_id_buf: [32]u8 = undefined;
+                const check_id = std.fmt.bufPrint(&check_id_buf, "todo-check-{d}", .{index}) catch "todo-check";
+                try check.setAttribute("id", check_id);
+                try check.setTabIndex(-1);
+                const check_ctx = try self.newAction(doc, .checkbox, index, .all);
+                try check.addEventListener(.{ .context = check_ctx, .click = onActionClick });
+
+                const text_box = try common.addBox(doc, row, .{
+                    .flex_grow = 1,
+                    .min_width = .{ .px = 0 },
+                    .white_space = .normal,
+                });
+                _ = try common.addText(doc, text_box, todo.text.items, .{
+                    .color = if (todo.completed)
+                        gui_completed
+                    else if (row_focused)
+                        white
+                    else
+                        gui_text,
+                    .strikethrough = todo.completed,
+                    .bold = row_focused,
+                    .font_family = .system_ui,
+                    .font_size = 13.5,
+                    .white_space = .normal,
+                });
+
+                const remove = try common.addBox(doc, row, .{
+                    .width = .{ .px = 22 },
+                    .height = .{ .px = 22 },
+                    .display = .flex,
+                    .align_items = .center,
+                    .justify_content = .center,
+                    .border_radius = ui.style.CornerRadiiDecl.all(5),
+                    .pointer = .pointer,
+                    .flex_shrink = 0,
+                });
+                _ = try common.addText(doc, remove, "×", .{
+                    .color = if (row_focused) gui_danger else gui_muted,
+                    .font_family = .system_ui,
+                    .font_size = 14.0,
+                });
+                const remove_ctx = try self.newAction(doc, .delete, index, .all);
+                try remove.addEventListener(.{ .context = remove_ctx, .click = onActionClick });
+                visible_idx += 1;
+            }
+        }
+
+        _ = try common.addBox(doc, card, .{
+            .height = .{ .px = 1 },
+            .background = gui_divider,
+            .margin = .{ .bottom = .{ .px = 12 } },
+            .flex_shrink = 0,
+        });
+
+        const footer = try common.addBox(doc, card, .{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .justify_content = .space_between,
+            .gap = ui.GapDecl.allPx(12),
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .flex_shrink = 0,
+        });
+
+        const active = self.activeCount();
+        var count_buffer: [40]u8 = undefined;
+        const count_text = std.fmt.bufPrint(&count_buffer, "{d} item{s} left", .{
+            active,
+            if (active == 1) "" else "s",
+        }) catch "";
+        _ = try common.addText(doc, footer, count_text, .{
+            .color = gui_muted,
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .white_space = .nowrap,
+        });
+
+        const filter_group = try common.addBox(doc, footer, .{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .gap = ui.GapDecl.allPx(6),
+            .flex_shrink = 0,
+        });
+        const filters = [_]struct { filter: Filter, label: []const u8 }{
+            .{ .filter = .all, .label = "All" },
+            .{ .filter = .active, .label = "Active" },
+            .{ .filter = .completed, .label = "Completed" },
+        };
+        for (filters) |entry| {
+            const btn = try self.addGuiButton(doc, filter_group, entry.label, .filter, 0, entry.filter, self.filter == entry.filter, gui_accent, gui_pill_bg, gui_focus_border, gui_muted);
+            if (self.controlFocused(.filter, 0, entry.filter)) focus_node = btn;
+        }
+
+        if (clear_visible) {
+            const clear_btn = try self.addGuiButton(doc, footer, "Clear completed", .clear_completed, 0, .all, false, gui_accent, gui_pill_bg, gui_focus_border, gui_muted);
+            if (self.controlFocused(.clear_completed, 0, .all)) focus_node = clear_btn;
+        }
+
+        // Bottom status bar matching inputbox & select.
+        const status_bar = try common.addBox(doc, root, .{
+            .height = .{ .px = 28 },
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .padding = .{ .left = 16, .right = 16, .unit = .px },
+            .border = .{ .top = 1, .unit = .px },
+            .border_color = gui_divider,
+            .background = common.rgb(22, 22, 28),
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .flex_shrink = 0,
+        });
+        const help = if (self.editing != null)
+            "Editing  ·  Enter save  ·  Esc cancel"
+        else
+            "Enter add  ·  ↑/↓ navigate  ·  Space toggle  ·  Enter edit  ·  Delete remove  ·  Tab focus";
+        _ = try common.addText(doc, status_bar, help, .{
+            .color = common.rgb(164, 164, 180),
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .white_space = .nowrap,
+        });
+
+        if (focus_node == null) {
+            self.focus = .input;
+            self.input.focused = true;
+            focus_node = input_node;
+        }
+        _ = doc.focus(focus_node.?);
+
+        try root.addEventListener(.{ .context = self, .key_down = onRootKey });
+    }
+
+    fn addGuiButton(
+        self: *App,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        label: []const u8,
+        control: Control,
+        index: usize,
+        filter: Filter,
+        active: bool,
+        accent_bg: ui.Color,
+        pill_bg: ui.Color,
+        focus_ring: ui.Color,
+        muted: ui.Color,
+    ) !*ui.Node {
+        const focused = self.controlFocused(control, index, filter);
+        const box = try common.addBox(doc, parent, .{
+            .padding = .{ .top = 4, .right = 10, .bottom = 4, .left = 10, .unit = .px },
+            .border = ui.EdgeDecl.allPx(1),
+            .border_color = if (focused) focus_ring else if (active) accent_bg else common.rgb(52, 54, 66),
+            .border_radius = ui.style.CornerRadiiDecl.all(6),
+            .background = if (active) accent_bg else pill_bg,
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .pointer = .pointer,
+            .flex_shrink = 0,
+        });
+        _ = try common.addText(doc, box, label, .{
+            .color = if (focused or active) white else muted,
+            .bold = active,
+            .font_family = .system_ui,
+            .font_size = 12.0,
+            .white_space = .nowrap,
+        });
+        box.setFocusable(true);
+        const ctx = try self.newAction(doc, control, index, filter);
+        try box.addEventListener(.{
+            .context = ctx,
+            .key_down = onActionKey,
+            .click = onActionClick,
+            .focus = onActionFocus,
+        });
+        return box;
     }
 
     fn addButton(

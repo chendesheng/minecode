@@ -23,5 +23,8 @@ pub fn main() !void {
         .height = 640,
         .min_width = 480,
         .min_height = 360,
+        .font_family = .system_ui,
+        .font_size_px = 13.5,
+        .clear_color = .{ .r = 18, .g = 18, .b = 22 },
     });
 }

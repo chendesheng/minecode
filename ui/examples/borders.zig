@@ -113,6 +113,7 @@ fn build(
 }
 
 fn buildGui(doc: *ui.Document, parent: *ui.Node) !void {
+    const in_gallery = parent.getAttribute("data-gallery-chrome") != null;
     const root = try common.addBox(doc, parent, .{
         .position = .absolute,
         .left = .{ .px = 0 },
@@ -121,23 +122,24 @@ fn buildGui(doc: *ui.Document, parent: *ui.Node) !void {
         .height = .{ .percent = 100 },
         .display = .flex,
         .flex_direction = .column,
-        .padding = .{ .top = 24, .right = 28, .bottom = 24, .left = 28, .unit = .px },
+        .padding = .{ .top = if (in_gallery) 20 else 24, .right = 28, .bottom = 24, .left = 28, .unit = .px },
         .background = common.rgb(18, 18, 22),
         .font_family = .system_ui,
         .font_size = 13.5,
         .overflow = .hidden,
     });
 
-    const title = try common.addBox(doc, root, .{
-        .margin = .{ .bottom = .{ .px = 16 } },
-        .flex_shrink = 0,
-    });
-    _ = try common.addText(doc, title, "Borders, Radius & Shadows", .{
-        .color = common.rgb(242, 242, 248),
-        .bold = true,
-        .font_family = .system_ui,
-        .font_size = 20.0,
-    });
+    if (!in_gallery) {
+        const title = try doc.createElement(.h1);
+        try title.setStyle(.{
+            .margin = .{ .bottom = .{ .px = 16 } },
+            .color = common.rgb(242, 242, 248),
+            .font_family = .system_ui,
+            .flex_shrink = 0,
+        });
+        _ = try title.appendText("Borders, Radius & Shadows");
+        _ = try root.appendChild(title);
+    }
 
     // Row 1: Border widths (1px, 2px, 4px, asymmetric accent)
     try addSectionTitle(doc, root, "Border widths");
@@ -224,16 +226,16 @@ fn buildGui(doc: *ui.Document, parent: *ui.Node) !void {
 }
 
 fn addSectionTitle(doc: *ui.Document, parent: *ui.Node, label: []const u8) !void {
-    const box = try common.addBox(doc, parent, .{
+    const box = try doc.createElement(.h3);
+    try box.setStyle(.{
         .margin = .{ .bottom = .{ .px = 10 } },
+        .color = common.rgb(164, 168, 186),
+        .font_family = .system_ui,
+        .font_size = 13.0,
         .flex_shrink = 0,
     });
-    _ = try common.addText(doc, box, label, .{
-        .color = common.rgb(164, 168, 186),
-        .bold = true,
-        .font_family = .system_ui,
-        .font_size = 12.5,
-    });
+    _ = try box.appendText(label);
+    _ = try parent.appendChild(box);
 }
 
 fn addRow(doc: *ui.Document, parent: *ui.Node) !*ui.Node {

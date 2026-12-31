@@ -46,49 +46,72 @@ const spinner = @import("spinner.zig");
 const Allocator = std.mem.Allocator;
 const HostType = ui.GuiHost(ui.platform.Native);
 
+const Tab = struct {
+    label: []const u8,
+    open: *const fn (Allocator) anyerror!common.Example,
+};
+
+const layout_tabs = [_]Tab{
+    .{ .label = "Absolute & Align", .open = layout.layoutExample },
+    .{ .label = "Flex", .open = flex.flexExample },
+    .{ .label = "Toolbar", .open = flex_toolbar.flexToolbarExample },
+    .{ .label = "Cards", .open = flex_cards.flexCardsExample },
+    .{ .label = "Columns", .open = flex_columns.flexColumnsExample },
+    .{ .label = "Reverse", .open = flex_reverse.flexReverseExample },
+    .{ .label = "Flex Bounds", .open = flex_bounds.flexBoundsExample },
+};
+
+const mouse_tabs = [_]Tab{
+    .{ .label = "List & Drag", .open = mouse.mouseExample },
+    .{ .label = "Events & Hover", .open = mouse_events.mouseEventsExample },
+};
+
+const max_tabs = layout_tabs.len;
+
 const Entry = struct {
     title: []const u8,
+    heading: []const u8,
+    subtitle: []const u8,
     open: *const fn (Allocator) anyerror!common.Example,
+    tabs: []const Tab = &.{},
     font_family: ui.FontFamilyId = .monospace,
     font_size_px: f32 = 14.0,
+    full_bleed: bool = false,
 };
 
 const entries = [_]Entry{
-    .{ .title = "hello", .open = hello.helloExample },
-    .{ .title = "list", .open = list.listExample },
-    .{ .title = "icons", .open = icons.iconsExample },
-    .{ .title = "layout", .open = layout.layoutExample },
-    .{ .title = "flex", .open = flex.flexExample },
-    .{ .title = "flex toolbar", .open = flex_toolbar.flexToolbarExample },
-    .{ .title = "flex cards", .open = flex_cards.flexCardsExample },
-    .{ .title = "flex columns", .open = flex_columns.flexColumnsExample },
-    .{ .title = "flex reverse", .open = flex_reverse.flexReverseExample },
-    .{ .title = "width bounds", .open = width_bounds.widthBoundsExample },
-    .{ .title = "flex bounds", .open = flex_bounds.flexBoundsExample },
-    .{ .title = "overflow", .open = overflow.overflowExample },
-    .{ .title = "wrap", .open = wrap.wrapExample },
-    .{ .title = "borders", .open = borders.bordersExample, .font_family = .system_ui },
-    .{ .title = "table", .open = table.tableExample },
-    .{ .title = "markdown", .open = markdown.markdownExample, .font_family = .system_ui },
-    .{ .title = "image", .open = image.imageExample },
-    .{ .title = "tree", .open = tree.treeExample },
-    .{ .title = "styling", .open = styling.stylingExample },
-    .{ .title = "css", .open = css.cssExample },
-    .{ .title = "focus", .open = focus.focusExample },
-    .{ .title = "mouse", .open = mouse.mouseExample },
-    .{ .title = "mouse events", .open = mouse_events.mouseEventsExample },
-    .{ .title = "todo", .open = todo.todoGalleryExample },
-    .{ .title = "inputbox", .open = inputbox.inputboxExample, .font_family = .system_ui },
-    .{ .title = "context menu", .open = context_menu.contextMenuExample, .font_family = .system_ui },
-    .{ .title = "select", .open = select.selectExample, .font_family = .system_ui },
-    .{ .title = "spinner", .open = spinner.spinnerExample },
+    .{ .title = "hello", .heading = "Hello", .subtitle = "Basic styled box and text rendering", .open = hello.helloExample },
+    .{ .title = "list", .heading = "List", .subtitle = "Unordered, ordered, nested, and task lists", .open = list.listExample },
+    .{ .title = "icons", .heading = "Icons", .subtitle = "Self-sizing Codicon and Nerd Font icons", .open = icons.iconsExample },
+    .{ .title = "layout", .heading = "Layout & Flex", .subtitle = "Block flow, absolute positioning, and flexbox layouts", .open = layout.layoutExample, .tabs = &layout_tabs },
+    .{ .title = "width bounds", .heading = "Width Bounds", .subtitle = "Min-width and max-width constraints in block flow", .open = width_bounds.widthBoundsExample },
+    .{ .title = "overflow", .heading = "Overflow", .subtitle = "Clipping, hidden overflow, and ellipsis", .open = overflow.overflowExample },
+    .{ .title = "wrap", .heading = "Text Wrap", .subtitle = "UAX #14 line breaking, nowrap, preformatted text, and alignment", .open = wrap.wrapExample },
+    .{ .title = "borders", .heading = "Borders, Radius & Shadows", .subtitle = "CSS border widths, styles, corner radii, and box shadows", .open = borders.bordersExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "table", .heading = "Table", .subtitle = "HTML table columns, spanning, and borders", .open = table.tableExample },
+    .{ .title = "markdown", .heading = "Markdown", .subtitle = "Proportional typography, inline SVGs, code blocks, and disclosures", .open = markdown.markdownExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "image", .heading = "Image", .subtitle = "Replaced img elements, async loading, and animated GIF playback", .open = image.imageExample },
+    .{ .title = "tree", .heading = "Tree", .subtitle = "Collapsible tree view with keyboard navigation", .open = tree.treeExample },
+    .{ .title = "styling", .heading = "Styling", .subtitle = "Colors, weights, underlines, and text decorations", .open = styling.stylingExample },
+    .{ .title = "css", .heading = "CSS", .subtitle = "Array-backed class stylesheets and style inheritance", .open = css.cssExample },
+    .{ .title = "focus", .heading = "Focus", .subtitle = "Tab focus traversal, focus/blur, and focusin/focusout", .open = focus.focusExample },
+    .{ .title = "mouse", .heading = "Mouse", .subtitle = "Hit testing, hover states, drag selection, and live DOM event log", .open = mouse.mouseExample, .tabs = &mouse_tabs },
+    .{ .title = "todo", .heading = "Todo", .subtitle = "Interactive TodoMVC built on UI DOM widgets", .open = todo.todoGalleryExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "inputbox", .heading = "Input Box", .subtitle = "Single-line text inputs with IME, selection, and focus rings", .open = inputbox.inputboxExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "context menu", .heading = "Context Menu", .subtitle = "Native-styled popup menus, submenus, and shortcuts", .open = context_menu.contextMenuExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "select", .heading = "Select", .subtitle = "Dropdown select controls with keyboard and pointer navigation", .open = select.selectExample, .font_family = .system_ui, .full_bleed = true },
+    .{ .title = "spinner", .heading = "Spinner", .subtitle = "Animated activity indicator variants", .open = spinner.spinnerExample },
 };
 
 const sidebar_width_px: f32 = 212.0;
 const header_height_px: f32 = 40.0;
 const footer_height_px: f32 = 30.0;
+const page_header_height_px: f32 = 88.0;
+const tab_bar_height_px: f32 = 42.0;
+const stage_pad_x_px: f32 = 16.0;
+const stage_pad_y_px: f32 = 12.0;
 const item_height_px: f32 = 28.0;
-const item_gap_px: f32 = 2.0;
+const item_gap_px: f32 = 0.0;
 const item_step_px: f32 = item_height_px + item_gap_px;
 const list_pad_top_px: f32 = 6.0;
 const list_pad_bottom_px: f32 = 8.0;
@@ -97,8 +120,8 @@ const item_pad_x_px: f32 = 10.0;
 
 const sidebar_bg = common.rgb(24, 24, 29);
 const sidebar_border = common.rgb(44, 44, 54);
-const content_bg = common.rgb(16, 16, 22);
-const text_primary = common.rgb(236, 236, 244);
+const content_bg = common.rgb(18, 18, 22);
+const text_primary = common.rgb(242, 242, 248);
 const text_muted = common.rgb(164, 164, 180);
 const text_dim = common.rgb(116, 116, 134);
 const active_bg = common.rgb(47, 129, 247);
@@ -165,6 +188,7 @@ const GuiGallery = struct {
     host: *HostType,
     worker_io: *ui.WorkerIo,
     selected: usize = 0,
+    selected_tab: usize = 0,
     hovered: ?usize = null,
     nav_scroll: ui.ScrollView = undefined,
     has_nav_scroll: bool = false,
@@ -172,11 +196,18 @@ const GuiGallery = struct {
     scene: ?common.Example = null,
     item_nodes: [entries.len]?*ui.Node = @splat(null),
     item_contexts: [entries.len]NavItemContext = undefined,
+    tab_contexts: [max_tabs]NavItemContext = undefined,
     animation_scheduled: bool = false,
+    spinner_delay_ms: ?u64 = null,
+    last_image_generation: u64 = 0,
     pending_select: ?usize = null,
+    pending_tab: ?usize = null,
 
     fn initItems(self: *GuiGallery) void {
         for (&self.item_contexts, 0..) |*ctx, idx| {
+            ctx.* = .{ .gallery = self, .index = idx };
+        }
+        for (&self.tab_contexts, 0..) |*ctx, idx| {
             ctx.* = .{ .gallery = self, .index = idx };
         }
     }
@@ -201,6 +232,19 @@ const GuiGallery = struct {
     fn scheduleAnimation(context: *anyopaque, delay_ms: ?u64) void {
         const self: *GuiGallery = @ptrCast(@alignCast(context));
         self.animation_scheduled = delay_ms != null;
+        self.spinner_delay_ms = delay_ms;
+        self.syncWakeTimer();
+    }
+
+    fn syncWakeTimer(self: *GuiGallery) void {
+        const worker_ms: ?u64 = if (self.worker_io.nextTimeoutMs(-1)) |ms|
+            @intCast(@max(ms, 0))
+        else
+            null;
+        const delay_ms: ?u64 = if (self.spinner_delay_ms) |s|
+            (if (worker_ms) |w| @min(s, w) else s)
+        else
+            worker_ms;
         self.host.app.wakeAfter(delay_ms);
     }
 
@@ -228,9 +272,13 @@ const GuiGallery = struct {
 
     fn contentSize(self: *const GuiGallery) common.Size {
         const vp = self.host.document().viewport;
+        const entry = entries[self.selected];
         const sw = self.sidebarWidth();
-        const content_w_px = @max(vp.width.toFloat() - sw, 1.0);
-        const content_h_px = @max(vp.height.toFloat(), 1.0);
+        const tab_h: f64 = if (entry.tabs.len > 0) tab_bar_height_px else 0.0;
+        const pad_x: f64 = if (entry.full_bleed) 0.0 else stage_pad_x_px * 2.0;
+        const pad_y: f64 = if (entry.full_bleed) 0.0 else stage_pad_y_px * 2.0;
+        const content_w_px = @max(vp.width.toFloat() - sw - pad_x, 1.0);
+        const content_h_px = @max(vp.height.toFloat() - page_header_height_px - tab_h - pad_y, 1.0);
         const cell_w = @max(vp.cell_width.toFloat(), 1.0);
         const cell_h = @max(vp.cell_height.toFloat(), 1.0);
         return .{
@@ -246,25 +294,51 @@ const GuiGallery = struct {
     fn openSelected(self: *GuiGallery) !void {
         if (self.has_nav_scroll) self.saved_scroll_px = self.nav_scroll.scrollPxY();
         self.animation_scheduled = false;
+        self.spinner_delay_ms = null;
         self.host.app.wakeAfter(null);
         self.host.document().clear();
+        self.last_image_generation = self.host.document().images.generation;
         self.has_nav_scroll = false;
         self.destroyScene();
 
-        self.scene = try entries[self.selected].open(self.allocator);
+        const entry = entries[self.selected];
+        const opener = if (entry.tabs.len > 0)
+            entry.tabs[@min(self.selected_tab, entry.tabs.len - 1)].open
+        else
+            entry.open;
+        self.scene = try opener(self.allocator);
         if (self.scene) |scene| {
             if (scene.provide_io) |provide| provide(scene.context, self.worker_io.io());
         }
         try self.rebuild();
         self.ensureSelectedVisible();
+        self.syncWakeTimer();
     }
 
     fn selectIndex(self: *GuiGallery, index: usize) !void {
         const next = @min(index, entries.len - 1);
         if (next == self.selected) return;
         self.selected = next;
+        self.selected_tab = 0;
         self.hovered = null;
         try self.openSelected();
+    }
+
+    fn selectTab(self: *GuiGallery, tab_index: usize) !void {
+        const entry = entries[self.selected];
+        if (entry.tabs.len == 0) return;
+        const next = @min(tab_index, entry.tabs.len - 1);
+        if (next == self.selected_tab) return;
+        self.selected_tab = next;
+        try self.openSelected();
+    }
+
+    fn onTabMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.button != .left) return;
+        const tab_ctx: *NavItemContext = @ptrCast(@alignCast(context orelse return));
+        tab_ctx.gallery.pending_tab = tab_ctx.index;
+        event.preventDefault();
+        event.stopPropagation();
     }
 
     fn applyItemStyles(self: *GuiGallery) void {
@@ -394,11 +468,11 @@ const GuiGallery = struct {
             .padding = .{ .top = 2, .bottom = 2, .left = 7, .right = 7, .unit = .px },
             .border_radius = ui.style.CornerRadiiDecl.all(8),
             .background = badge_bg,
+            .font_family = .system_ui,
+            .font_size = 11.5,
         });
         _ = try common.addText(doc, badge, count_str, .{
             .color = text_muted,
-            .font_family = .system_ui,
-            .font_size = 11.5,
         });
 
         // ScrollView-backed navigation list.
@@ -480,29 +554,119 @@ const GuiGallery = struct {
                 .padding = .{ .left = footer_pad_x, .right = footer_pad_x, .unit = .px },
                 .border = .{ .top = 1, .unit = .px },
                 .border_color = sidebar_border,
+                .font_family = .system_ui,
+                .font_size = 11.0,
             });
             _ = try common.addText(doc, footer, "⌘[ / ⌘] switch  ·  ⌘Q quit", .{
                 .color = text_dim,
-                .font_family = .system_ui,
-                .font_size = 11.0,
                 .white_space = .nowrap,
             });
         }
 
-        // Right-hand scene pane.
+        // Right-hand page: unified header + scene viewport.
         if (content_w_px > 1.0) {
             const entry = entries[self.selected];
-            const content = try common.addBox(doc, root, .{
+            const page_pad_x: f32 = 28.0;
+            const page_header = try common.addBox(doc, root, .{
                 .position = .absolute,
                 .left = .{ .px = sw },
                 .top = .{ .px = 0 },
-                .width = .{ .px = content_w_px },
-                .height = .{ .px = vp_h },
+                .width = .{ .px = @max(content_w_px - page_pad_x * 2.0, 0.0) },
+                .height = .{ .px = @max(page_header_height_px - 20.0 - 14.0 - 1.0, 0.0) },
+                .display = .flex,
+                .flex_direction = .column,
+                .justify_content = .center,
+                .padding = .{ .top = 20, .right = page_pad_x, .bottom = 14, .left = page_pad_x, .unit = .px },
+                .border = .{ .bottom = 1, .unit = .px },
+                .border_color = sidebar_border,
+                .background = content_bg,
+                .overflow = .hidden,
+            });
+            const heading_el = try doc.createElement(.h1);
+            try heading_el.setStyle(.{
+                .margin = .{ .bottom = .{ .px = 4 } },
+                .color = text_primary,
+                .font_family = .system_ui,
+                .white_space = .nowrap,
+                .flex_shrink = 0,
+            });
+            _ = try heading_el.appendText(entry.heading);
+            _ = try page_header.appendChild(heading_el);
+
+            const sub_el = try doc.createElement(.h3);
+            try sub_el.setStyle(.{
+                .color = text_muted,
+                .font_family = .system_ui,
+                .font_size = 13.5,
+                .font_weight = .normal,
+                .bold = false,
+                .white_space = .nowrap,
+                .flex_shrink = 0,
+            });
+            _ = try sub_el.appendText(entry.subtitle);
+            _ = try page_header.appendChild(sub_el);
+
+            const tab_h: f32 = if (entry.tabs.len > 0) tab_bar_height_px else 0.0;
+            if (entry.tabs.len > 0) {
+                const tab_bar = try common.addBox(doc, root, .{
+                    .position = .absolute,
+                    .left = .{ .px = sw },
+                    .top = .{ .px = page_header_height_px },
+                    .width = .{ .px = @max(content_w_px - page_pad_x * 2.0, 0.0) },
+                    .height = .{ .px = @max(tab_bar_height_px - 1.0, 0.0) },
+                    .display = .flex,
+                    .flex_direction = .row,
+                    .align_items = .center,
+                    .gap = ui.GapDecl.allPx(6),
+                    .padding = .{ .left = page_pad_x, .right = page_pad_x, .unit = .px },
+                    .border = .{ .bottom = 1, .unit = .px },
+                    .border_color = sidebar_border,
+                    .background = content_bg,
+                    .overflow = .hidden,
+                });
+                const active_tab = @min(self.selected_tab, entry.tabs.len - 1);
+                for (entry.tabs, 0..) |tab, tab_idx| {
+                    const is_active = tab_idx == active_tab;
+                    const tab_btn = try common.addBox(doc, tab_bar, .{
+                        .padding = .{ .top = 4, .right = 11, .bottom = 4, .left = 11, .unit = .px },
+                        .border = ui.EdgeDecl.allPx(1),
+                        .border_color = if (is_active) active_bg else common.rgb(48, 50, 62),
+                        .border_radius = ui.style.CornerRadiiDecl.all(6),
+                        .background = if (is_active) active_bg else common.rgb(28, 29, 36),
+                        .font_family = .system_ui,
+                        .font_size = 12.5,
+                        .pointer = .pointer,
+                        .flex_shrink = 0,
+                    });
+                    _ = try common.addText(doc, tab_btn, tab.label, .{
+                        .color = if (is_active) common.rgb(255, 255, 255) else text_muted,
+                        .bold = is_active,
+                        .white_space = .nowrap,
+                    });
+                    try tab_btn.addEventListener(.{
+                        .context = &self.tab_contexts[tab_idx],
+                        .mouse_down = onTabMouseDown,
+                    });
+                }
+            }
+
+            const stage_x: f32 = sw + (if (entry.full_bleed) 0.0 else stage_pad_x_px);
+            const stage_y: f32 = page_header_height_px + tab_h + (if (entry.full_bleed) 0.0 else stage_pad_y_px);
+            const stage_w: f32 = @max(content_w_px - (if (entry.full_bleed) 0.0 else stage_pad_x_px * 2.0), 1.0);
+            const stage_h: f32 = @max(vp_h - page_header_height_px - tab_h - (if (entry.full_bleed) 0.0 else stage_pad_y_px * 2.0), 1.0);
+
+            const content = try common.addBox(doc, root, .{
+                .position = .absolute,
+                .left = .{ .px = stage_x },
+                .top = .{ .px = stage_y },
+                .width = .{ .px = stage_w },
+                .height = .{ .px = stage_h },
                 .font_family = entry.font_family,
                 .font_size = entry.font_size_px,
                 .background = content_bg,
                 .overflow = .hidden,
             });
+            try content.setAttribute("data-gallery-chrome", "1");
             if (self.scene) |scene| {
                 try scene.build(scene.context, doc, content, self.contentSize());
             }
@@ -606,7 +770,13 @@ const GuiGallery = struct {
         const self: *GuiGallery = @ptrCast(@alignCast(context));
         if (self.pending_select) |next| {
             self.pending_select = null;
+            self.pending_tab = null;
             self.selectIndex(next) catch {};
+            return;
+        }
+        if (self.pending_tab) |next_tab| {
+            self.pending_tab = null;
+            self.selectTab(next_tab) catch {};
             return;
         }
         switch (os_event) {
@@ -633,20 +803,27 @@ const GuiGallery = struct {
                     if (scene.rebuild_after_event) self.rebuild() catch {};
                 }
             },
+            .redraw => {
+                self.syncWakeTimer();
+            },
             .wake => {
                 var worker_ran = false;
                 while (self.worker_io.dispatch()) worker_ran = true;
                 var need_present = worker_ran;
                 if (self.animation_scheduled) {
                     self.animation_scheduled = false;
+                    self.spinner_delay_ms = null;
                     self.host.window().tickAnimations();
                     need_present = true;
                 }
-                if (worker_ran and std.mem.eql(u8, entries[self.selected].title, "image")) {
+                const image_gen = self.host.document().images.generation;
+                if (worker_ran and image_gen != self.last_image_generation and std.mem.eql(u8, entries[self.selected].title, "image")) {
+                    self.last_image_generation = image_gen;
                     self.rebuild() catch {};
                 } else if (need_present) {
                     self.host.window().requestPresentation();
                 }
+                self.syncWakeTimer();
             },
             else => {},
         }
