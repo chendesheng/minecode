@@ -299,10 +299,6 @@ fn SmallList(comptime T: type, comptime inline_cap: usize) type {
 /// Clamps a content-box width by the style's min/max bounds. The minimum wins
 /// when both resolve. `base == null` means percentages are unresolved, which is
 /// the case during intrinsic measurement.
-fn constrainContentWidth(style: *const Style, value: Unit, base: ?Unit) Unit {
-    return constrainContentWidthWithMetrics(style, value, base, .{});
-}
-
 fn constrainContentWidthWithMetrics(style: *const Style, value: Unit, base: ?Unit, metrics: style_mod.ViewportMetrics) Unit {
     var width = value.max(Unit.zero);
     if (metrics.resolveDimension(style.maxWidth(), base, .horizontal)) |maximum| {
@@ -419,6 +415,21 @@ fn replacedIntrinsicSize(ctx: *const LayoutContext, current: *const LayoutBox, c
             const w = ctx.doc.viewport.cell_width.max(Unit.fromFloat(metrics.line_height.toFloat() * 0.7));
             return .{ .width = w, .height = h };
         }
+    }
+    if (ctx.images.get(current)) |entry| {
+        // Sink-backed images already report intrinsic dimensions in logical
+        // layout units (CSS pixels in GUI mode) without the terminal's Kitty
+        // placeholder grid cap.
+        if (entry.intrinsic) |intrinsic| {
+            return .{
+                .width = intrinsic.width.max(Unit.one),
+                .height = intrinsic.height.max(Unit.one),
+            };
+        }
+        return .{
+            .width = ctx.doc.viewport.cell_width.mulUsize(@max(entry.image.width, 1)),
+            .height = ctx.doc.viewport.cell_height.mulUsize(@max(entry.image.height, 1)),
+        };
     }
     return .{
         .width = ctx.doc.viewport.cell_width.mulUsize(cells.width),
@@ -633,6 +644,8 @@ const InlineExtent = struct {
     box: *LayoutBox,
     min_x: Unit,
     max_x: Unit,
+    min_y: Unit,
+    max_y: Unit,
 };
 
 fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layout.Wrapped) !void {
@@ -653,6 +666,8 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
             if (segment.kind == .edge) continue;
             const left = segment.x;
             const right = segment.x.add(segment.width);
+            const top = segment.y;
+            const bottom = segment.y.add(segment.height);
             var top_child: ?*LayoutBox = null;
             var walk = segment.box.?.parent;
             while (walk) |cur| : (walk = cur.parent) {
@@ -675,7 +690,7 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
                     .x = segment.x,
                     .y = segment.y,
                     .w = segment.width,
-                    .h = Unit.one,
+                    .h = segment.height,
                 });
                 if (current.kind() != .element or current.styleConst().display != .inline_) continue;
                 var found = false;
@@ -684,6 +699,8 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
                         if (extent.box != current) continue;
                         extent.min_x = extent.min_x.min(left);
                         extent.max_x = extent.max_x.max(right);
+                        extent.min_y = extent.min_y.min(top);
+                        extent.max_y = extent.max_y.max(bottom);
                         found = true;
                         break;
                     }
@@ -693,6 +710,8 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
                         .box = current,
                         .min_x = left,
                         .max_x = right,
+                        .min_y = top,
+                        .max_y = bottom,
                     });
                 }
             }
@@ -703,9 +722,9 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
             const border = style_mod.borderWidthsPtr(&elem.style);
             const rect = Rect{
                 .x = extent.min_x.sub(padding.left).sub(border.left),
-                .y = line.y.sub(padding.top).sub(border.top),
+                .y = extent.min_y.sub(padding.top).sub(border.top),
                 .w = extent.max_x.sub(extent.min_x).max(Unit.zero).add(padding.horizontal()).add(border.horizontal()),
-                .h = line.height.add(padding.vertical()).add(border.vertical()),
+                .h = extent.max_y.sub(extent.min_y).max(Unit.zero).add(padding.vertical()).add(border.vertical()),
             };
             try addInlineFragment(ctx, extent.box, .{
                 .x = rect.x,
@@ -2058,10 +2077,11 @@ fn layoutFlex(
             // Width is the cross axis in a column container, so its bounds
             // clamp both stretched and measured cross sizes.
             if (!row) {
-                content_cross = constrainContentWidth(
+                content_cross = constrainContentWidthWithMetrics(
                     item_style,
                     content_cross,
                     content.w,
+                    ctx.doc.viewport,
                 );
             }
             item.final_cross = content_cross.add(item.extraCross(row));

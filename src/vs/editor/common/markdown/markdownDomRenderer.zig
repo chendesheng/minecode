@@ -887,7 +887,12 @@ const Builder = struct {
         if (img.url.len > 0) try node.setAttribute("src", img.url);
         if (img.url.len > 0) try node.setAttribute("data-src", img.url);
         if (img.alt.len > 0) try node.setAttribute("alt", img.alt);
-        try node.setStyle(.{ .max_width = .{ .percent = 100 } });
+        var style: ui.Style = .{ .max_width = .{ .percent = 100 } };
+        if (self.options.image_resolver == null) {
+            if (img.size.width_px) |w| style.width = .{ .px = @floatFromInt(w) };
+            if (img.size.height_px) |h| style.height = .{ .px = @floatFromInt(h) };
+        }
+        try node.setStyle(style);
         if (self.options.image_resolver) |resolver| {
             try resolver.attach(resolver.context, node, img);
         } else if (self.options.image_io) |io| {

@@ -814,3 +814,41 @@ test "Full-Markdown disclosure reflows the scrollbar, retains state and keeps th
     try t.expectEqual(expanded, scene.scroll_view.maxScroll());
     try expectDrag(&window, x, y + 2, x + 7, y + 2, "Headers");
 }
+
+test "GUI Quick Open icons render at their intrinsic 16x16 logical pixel size" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const t = std.testing;
+    const example = try markdownExample(t.allocator);
+    defer example.deinit.?(example.context);
+    example.provide_io.?(example.context, t.io);
+
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(t.allocator, .{ .title = "Markdown GUI", .width = 960, .height = 720 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+    try example.build(example.context, doc, root, .{ .width = doc.cols, .height = doc.rows });
+
+    const list = try host.renderFrame();
+    var image_count: usize = 0;
+    for (list.items()) |cmd| {
+        if (cmd == .draw_image) {
+            const dest = cmd.draw_image.dest;
+            try t.expectApproxEqAbs(@as(f64, 16.0), dest.floatW(), 0.01);
+            try t.expectApproxEqAbs(@as(f64, 16.0), dest.floatH(), 0.01);
+            image_count += 1;
+        }
+    }
+    try t.expectEqual(shortcuts.len, image_count);
+}

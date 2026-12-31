@@ -103,6 +103,10 @@ pub const ShapedFragmentMap = std.AutoHashMapUnmanaged(*const LayoutBox, []text_
 pub const BoxImage = struct {
     image: dom.Image,
     entry: ?*image_loader.Entry = null,
+    /// Intrinsic size reported by the active `ImageSink` in document layout
+    /// units (cells in TUI mode, logical pixels in GUI mode). Null when the
+    /// box came from the explicit cell-sized `Node.setImage` API.
+    intrinsic: ?image_loader.IntrinsicSize = null,
 };
 
 pub const BoxImageMap = std.AutoHashMapUnmanaged(*const LayoutBox, BoxImage);
@@ -1405,12 +1409,14 @@ const HitCache = struct {
                 if (current.owner == null or !current.bits.text_pointer_events) return;
                 if (clip.intersectRect(current.rect).isEmpty()) return;
                 if (current.bits.has_text_layout) {
-                    for (current.asTextConst().text_fragments) |fragment| {
+                    const shapes = tree.fragmentShapesFor(current);
+                    for (current.asTextConst().text_fragments, 0..) |fragment, idx| {
+                        const h = if (idx < shapes.len) shapes[idx].height else Unit.one;
                         fillRect(cells, cols, clip, .{
                             .x = fragment.x,
                             .y = fragment.y,
                             .w = fragment.width,
-                            .h = Unit.one,
+                            .h = h,
                         }, current);
                     }
                     return;
@@ -1485,12 +1491,14 @@ fn hitTestBoxAt(tree: *const BoxTree, current: *const LayoutBox, cell_x: i32, ce
             if (current.owner == null or !current.bits.text_pointer_events) return null;
             if (!cellRectContains(current.rect, cell_x, cell_y)) return null;
             if (current.bits.has_text_layout) {
-                for (current.asTextConst().text_fragments) |fragment| {
+                const shapes = tree.fragmentShapesFor(current);
+                for (current.asTextConst().text_fragments, 0..) |fragment, idx| {
+                    const h = if (idx < shapes.len) shapes[idx].height else Unit.one;
                     if (cellRectContains(.{
                         .x = fragment.x,
                         .y = fragment.y,
                         .w = fragment.width,
-                        .h = Unit.one,
+                        .h = h,
                     }, cell_x, cell_y)) return current;
                 }
                 return null;
@@ -1814,6 +1822,7 @@ fn elementImage(node: *dom.Node, _: *const dom.Element) ?BoxImage {
     return .{
         .image = .{ .image_id = loaded.image_id, .width = size.width.snap(), .height = size.height.snap() },
         .entry = loaded,
+        .intrinsic = size,
     };
 }
 
@@ -2113,8 +2122,11 @@ fn flushRun(
     style.border = .{};
     style.border_style = .none;
     style.border_color = null;
+    style.border_radius = .{};
     style.translate_x = Unit.zero;
     style.translate_y = Unit.zero;
+    style.opacity = 1.0;
+    style.box_shadow = .{};
     style.display = if (flex) .block else .inline_;
     // Flex properties are not inherited; an anonymous box is not a flex
     // container and an anonymous flex item has no order of its own.

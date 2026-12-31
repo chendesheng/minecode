@@ -1920,10 +1920,13 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
     var line_descent = Unit.zero;
     var line_height = Unit.zero;
 
+    const default_ascent = engine.fontMetrics(options.font).ascent;
+
     const flushLine = struct {
         fn run(
             alloc: std.mem.Allocator,
             opts: Options,
+            fallback_ascent: Unit,
             out_lines: *std.ArrayList(Line),
             segs: *std.ArrayList(Segment),
             y: *Unit,
@@ -1939,18 +1942,36 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
             const final_h = if (computed_h.raw > 0) computed_h else Unit.one;
             const offset_x = alignOffset(opts.text_align, opts.max_width, lx.*);
             const built = try alloc.alloc(Segment, segs.items.len);
+            var text_top = Unit.zero;
+            var have_text_top = false;
             for (segs.items, 0..) |seg, idx| {
                 var placed = seg;
                 placed.x = opts.origin_x.add(offset_x).add(seg.x);
-                placed.y = y.*.add(seg.dy);
+                const dy = switch (seg.kind) {
+                    .text, .atomic => ascent.*.sub(seg.dy).max(Unit.zero),
+                    .edge => Unit.zero,
+                };
+                placed.y = y.*.add(dy);
+                placed.dy = dy;
+                if (seg.kind == .text) {
+                    const remaining = final_h.sub(dy).max(Unit.one);
+                    placed.height = placed.height.min(remaining);
+                    if (!have_text_top) {
+                        text_top = dy;
+                        have_text_top = true;
+                    }
+                }
                 built[idx] = placed;
+            }
+            if (!have_text_top) {
+                text_top = ascent.*.sub(fallback_ascent).max(Unit.zero);
             }
             try out_lines.append(alloc, .{
                 .segments = built,
                 .y = y.*,
                 .width = lx.*,
                 .height = final_h,
-                .text_top = Unit.zero,
+                .text_top = text_top,
             });
             max_w.* = max_w.*.max(lx.*);
             y.* = y.*.add(final_h);
@@ -1967,7 +1988,7 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
             line_height = line_height.max(piece.height);
             line_ascent = line_ascent.max(piece.ascent);
             line_descent = line_descent.max(piece.descent);
-            try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, true);
+            try flushLine(allocator, options, default_ascent, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, true);
             wrapped_any = true;
             continue;
         }
@@ -1977,7 +1998,7 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
             piece.can_break_before and
             line_x.add(piece.advance).raw > options.max_width.raw;
         if (would_overflow) {
-            try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
+            try flushLine(allocator, options, default_ascent, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
             wrapped_any = true;
         }
 
@@ -2011,7 +2032,7 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
             .y = Unit.zero,
             .width = piece.width,
             .height = piece.height,
-            .dy = Unit.zero,
+            .dy = piece.ascent,
             .edge_side = piece.edge_side,
             .advance = piece.advance,
             .margin_left = piece.margin_left,
@@ -2022,7 +2043,7 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
         line_descent = line_descent.max(piece.descent);
     }
 
-    try flushLine(allocator, options, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
+    try flushLine(allocator, options, default_ascent, &lines, &cur_segs, &cursor_y, &max_line_width, &line_x, &line_ascent, &line_descent, &line_height, false);
 
     return .{
         .lines = try lines.toOwnedSlice(allocator),
