@@ -744,7 +744,10 @@ fn applyWrapped(
     var text_column = Unit.zero;
     if (run.parent) |parent| {
         if (!parent.isText() and parent.styleConst().display == .list_item) if (ctx.list_markers.getPtr(parent)) |marker| {
-            text_column = marker.width;
+            text_column = if (ctx.doc.viewport.mode == .gui)
+                Unit.fromUsize(ctx.doc.measureText(marker.text))
+            else
+                marker.width;
             if (wrapped.lines.len > 0 and parent.firstChild() == run) {
                 const first = wrapped.lines[0];
                 marker.line_offset = first.y.add(first.text_top).sub(parent.contentRect().y);
@@ -767,7 +770,10 @@ fn applyWrapped(
                         .y = segment.y,
                         .width = segment.width,
                     };
-                    text_column = text_column.add(segment.advance);
+                    text_column = if (ctx.doc.viewport.mode == .gui)
+                        text_column.add(Unit.fromUsize(ctx.doc.measureText(segment.text)))
+                    else
+                        text_column.add(segment.advance);
                     const current = segment.box.?;
                     if (active_box == current and active_write < active_slice.len) {
                         active_slice[active_write] = frag;
@@ -1274,15 +1280,27 @@ fn layoutElement(
         if (ctx.list_markers.getPtr(current)) |marker| marker.line_offset = Unit.zero;
     }
     if (style.display == .table) {
-        const grid = try table.Grid.solve(ctx.allocator, ctx.doc, current, content_width.snap(), !style.dims.isAuto(.width) or forced.width != null);
-        if (style.dims.isAuto(.width) and forced.width == null) {
-            content_width = Unit.fromUsize(grid.width);
-            current.rect.w = content_width.add(extra_width);
-            elem.padding_rect = current.rect.inset(border);
-            elem.content_rect = elem.padding_rect.inset(padding);
+        if (ctx.doc.viewport.mode == .gui) {
+            const grid = try table.Grid.solve(ctx.allocator, ctx.doc, current, content_width.snap(), !style.dims.isAuto(.width) or forced.width != null);
+            const table_size = try layoutTableGui(ctx, current, grid, content_width);
+            if (style.dims.isAuto(.width) and forced.width == null) {
+                content_width = table_size.width;
+                current.rect.w = content_width.add(extra_width);
+                elem.padding_rect = current.rect.inset(border);
+                elem.content_rect = elem.padding_rect.inset(padding);
+            }
+            if (height_auto) content_height = table_size.height;
+        } else {
+            const grid = try table.Grid.solve(ctx.allocator, ctx.doc, current, content_width.snap(), !style.dims.isAuto(.width) or forced.width != null);
+            if (style.dims.isAuto(.width) and forced.width == null) {
+                content_width = Unit.fromUsize(grid.width);
+                current.rect.w = content_width.add(extra_width);
+                elem.padding_rect = current.rect.inset(border);
+                elem.content_rect = elem.padding_rect.inset(padding);
+            }
+            const used_height = try layoutTable(ctx, current, grid, null);
+            if (height_auto) content_height = used_height;
         }
-        const used_height = try layoutTable(ctx, current, grid, null);
-        if (height_auto) content_height = used_height;
     } else if (style.display == .table_row and current.owner != null and current.owner.?.tableRow() != null) {
         const fragment = current.owner.?.tableRow().?;
         const grid = try table.Grid.single(ctx.allocator, current, fragment);
@@ -1317,16 +1335,33 @@ fn layoutElement(
     if (current.owner) |node| {
         if (node.isTag(.blockquote) or node.summaryOwner() != null) {
             const quote = node.isTag(.blockquote);
-            const count = if (quote) content_height.snap() else @min(1, content_height.snap());
-            const glyph = std.mem.trimEnd(u8, if (quote) dom.quote_prefix else dom.disclosure(node.summaryOwner().?.getAttribute("open") != null), " ");
-            const fragments = try ctx.allocator.alloc(box.TextFragment, count);
-            for (fragments, 0..) |*fragment, i| fragment.* = .{
-                .text = glyph,
-                .x = elem.padding_rect.x,
-                .y = elem.content_rect.y.add(Unit.fromUsize(i)),
-                .width = Unit.one,
-            };
-            try setDecorationFragments(ctx, current, fragments);
+            if (ctx.doc.viewport.mode == .gui) {
+                if (quote) {
+                    // GUI blockquotes paint a crisp vector accent bar in `DisplayListRecorder`.
+                    clearDecorationFragments(ctx, current);
+                } else {
+                    const glyph = std.mem.trimEnd(u8, dom.disclosure(node.summaryOwner().?.getAttribute("open") != null), " ");
+                    const fragments = try ctx.allocator.alloc(box.TextFragment, 1);
+                    fragments[0] = .{
+                        .text = glyph,
+                        .x = elem.padding_rect.x,
+                        .y = elem.content_rect.y,
+                        .width = ctx.doc.viewport.cell_width,
+                    };
+                    try setDecorationFragments(ctx, current, fragments);
+                }
+            } else {
+                const count = if (quote) content_height.snap() else @min(1, content_height.snap());
+                const glyph = std.mem.trimEnd(u8, if (quote) dom.quote_prefix else dom.disclosure(node.summaryOwner().?.getAttribute("open") != null), " ");
+                const fragments = try ctx.allocator.alloc(box.TextFragment, count);
+                for (fragments, 0..) |*fragment, i| fragment.* = .{
+                    .text = glyph,
+                    .x = elem.padding_rect.x,
+                    .y = elem.content_rect.y.add(Unit.fromUsize(i)),
+                    .width = Unit.one,
+                };
+                try setDecorationFragments(ctx, current, fragments);
+            }
         }
     }
     return .{ .width = content_width.add(extra_width), .height = content_height.add(extra_height) };
@@ -1409,6 +1444,76 @@ fn layoutTable(ctx: *LayoutContext, current: *LayoutBox, grid: table.Grid, fragm
     }
     try setDecorationFragments(ctx, current, borders.items);
     return y.sub(origin.y);
+}
+
+fn layoutTableGui(ctx: *LayoutContext, current: *LayoutBox, grid: table.Grid, available_width: Unit) LayoutError!Size {
+    clearDecorationFragments(ctx, current);
+    const origin = current.contentRect();
+    if (grid.rows.len == 0 or grid.widths.len == 0) return .{ .width = Unit.zero, .height = Unit.zero };
+
+    const pad_x = Unit.fromFloat(14.0);
+    const pad_y = Unit.fromFloat(8.0);
+    const min_col_w = Unit.fromFloat(44.0);
+
+    var col_widths = try ctx.allocator.alloc(Unit, grid.widths.len);
+    var total_w = Unit.zero;
+    for (grid.widths, 0..) |w, i| {
+        // `table.Grid.solve` already measures `widths` in logical pixels in GUI mode.
+        const inner = Unit.fromUsize(w).max(min_col_w);
+        col_widths[i] = inner.add(pad_x).add(pad_x);
+        total_w = total_w.add(col_widths[i]);
+    }
+    if (available_width.raw > 0 and total_w.raw > available_width.raw) {
+        const scale = available_width.toFloat() / total_w.toFloat();
+        total_w = Unit.zero;
+        for (col_widths) |*cw| {
+            cw.* = Unit.fromFloat(@max(24.0, cw.toFloat() * scale));
+            total_w = total_w.add(cw.*);
+        }
+    }
+
+    var group_cursor = current.firstChild();
+    while (group_cursor) |group| : (group_cursor = group.next) {
+        if (!group.isText() and group.styleConst().display == .table_row_group) setTableRect(group, .{});
+    }
+
+    var y = origin.y;
+    for (grid.rows) |row| {
+        var row_inner_h = ctx.doc.viewport.cell_height;
+        var x = origin.x;
+        const count = @min(col_widths.len, row.cells.len);
+        for (col_widths[0..count], row.cells[0..count]) |col_w, cell| {
+            const inner_w = Unit{ .raw = @max(Unit.fromFloat(16.0).raw, col_w.raw - pad_x.raw * 2) };
+            const size = try layoutElement(
+                ctx,
+                cell,
+                x.add(pad_x),
+                y.add(pad_y),
+                .{ .width = inner_w, .owner_width = inner_w, .width_sizing = .definite },
+                .{ .width = inner_w },
+            );
+            row_inner_h = row_inner_h.max(size.height);
+            x = x.add(col_w);
+        }
+        const row_h = row_inner_h.add(pad_y).add(pad_y);
+        var cx = origin.x;
+        for (col_widths[0..count], row.cells[0..count]) |col_w, cell| {
+            cell.rect = .{ .x = cx, .y = y, .w = col_w, .h = row_h };
+            const cell_elem = cell.asElement();
+            cell_elem.padding_rect = cell.rect;
+            cell_elem.content_rect = .{
+                .x = cx.add(pad_x),
+                .y = y.add(pad_y),
+                .w = Unit{ .raw = @max(0, col_w.raw - pad_x.raw * 2) },
+                .h = row_inner_h,
+            };
+            cx = cx.add(col_w);
+        }
+        setTableRect(row.node, .{ .x = origin.x, .y = y, .w = total_w, .h = row_h });
+        if (row.group) |group| setTableRect(group, Rect.unite(group.rect, row.node.rect));
+        y = y.add(row_h);
+    }
+    return .{ .width = total_w, .height = y.sub(origin.y) };
 }
 
 const FlexItem = struct {

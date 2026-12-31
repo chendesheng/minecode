@@ -61,27 +61,34 @@ pub const Grid = struct {
         const tables = linebreak.LineBreakTables.value();
         for (rows.items) |row| {
             for (row.cells, 0..) |cell, i| {
-                buffer.clearRetainingCapacity();
-                try collectText(allocator, cell, &buffer);
-                breaks.clearRetainingCapacity();
-                try linebreak.collect(allocator, &tables, buffer.items, &breaks);
-                var start: usize = 0;
-                var minimum: usize = 1;
                 const cell_style = cell.styleConst();
-                const cell_font = @import("../text/engine.zig").FontDesc.fromComputed(cell_style);
-                for (breaks.items) |point| {
-                    if (point.position <= start) continue;
-                    minimum = @max(minimum, doc.measureTextLogical(cell_font, std.mem.trimEnd(u8, buffer.items[start..point.position], " \t")).snap());
-                    start = point.position;
-                }
-                minimum = @max(minimum, doc.measureTextLogical(cell_font, buffer.items[start..]).snap());
                 const limit = if (cell_style.dims.resolveLength(.max_width, .horizontal, doc.viewport)) |w| w.snap() else std.math.maxInt(usize);
-                const preferred = if (cell_style.dims.resolveLength(.width, .horizontal, doc.viewport)) |w| w.snap() else doc.measureTextLogical(cell_font, buffer.items).snap();
-                widths[i] = @max(widths[i], @min(limit, preferred));
-                minima[i] = @max(minima[i], @min(minimum, limit, preferred));
+                if (doc.viewport.mode == .gui) {
+                    const measured = try measureCellGui(allocator, doc, &tables, &breaks, cell);
+                    const preferred = if (cell_style.dims.resolveLength(.width, .horizontal, doc.viewport)) |w| w.snap() else measured.preferred;
+                    widths[i] = @max(widths[i], @min(limit, preferred));
+                    minima[i] = @max(minima[i], @min(measured.minimum, limit, preferred));
+                } else {
+                    buffer.clearRetainingCapacity();
+                    try collectText(allocator, cell, &buffer);
+                    breaks.clearRetainingCapacity();
+                    try linebreak.collect(allocator, &tables, buffer.items, &breaks);
+                    var start: usize = 0;
+                    var minimum: usize = 1;
+                    const cell_font = @import("../text/engine.zig").FontDesc.fromComputed(cell_style);
+                    for (breaks.items) |point| {
+                        if (point.position <= start) continue;
+                        minimum = @max(minimum, doc.measureTextLogical(cell_font, std.mem.trimEnd(u8, buffer.items[start..point.position], " \t")).snap());
+                        start = point.position;
+                    }
+                    minimum = @max(minimum, doc.measureTextLogical(cell_font, buffer.items[start..]).snap());
+                    const preferred = if (cell_style.dims.resolveLength(.width, .horizontal, doc.viewport)) |w| w.snap() else doc.measureTextLogical(cell_font, buffer.items).snap();
+                    widths[i] = @max(widths[i], @min(limit, preferred));
+                    minima[i] = @max(minima[i], @min(minimum, limit, preferred));
+                }
             }
         }
-        const overhead = 1 + 3 * count;
+        const overhead: usize = if (doc.viewport.mode == .gui) count * 28 else 1 + 3 * count;
         const target = available -| overhead;
         var total: usize = 0;
         var minimum_total: usize = 0;
@@ -136,6 +143,66 @@ pub const Grid = struct {
         }
         const header = if (group) |section| section.owner.?.isTag(.thead) else all_header;
         if (cells.items.len != 0) try rows.append(a, .{ .node = row, .group = group, .cells = cells.items, .header = header });
+    }
+
+    const CellMeasure = struct { preferred: usize = 1, minimum: usize = 1 };
+
+    fn measureCellGui(
+        allocator: Allocator,
+        doc: *const dom.Document,
+        tables: *const linebreak.LineBreakTables,
+        breaks: *std.ArrayList(linebreak.Break),
+        cell: *Box,
+    ) !CellMeasure {
+        var acc = CellMeasure{ .preferred = 0, .minimum = 1 };
+        try measureCellSubtreeGui(allocator, doc, tables, breaks, cell, cell, &acc);
+        if (acc.preferred < 1) acc.preferred = 1;
+        return acc;
+    }
+
+    fn measureCellSubtreeGui(
+        allocator: Allocator,
+        doc: *const dom.Document,
+        tables: *const linebreak.LineBreakTables,
+        breaks: *std.ArrayList(linebreak.Break),
+        cell_root: *Box,
+        current: *Box,
+        acc: *CellMeasure,
+    ) Allocator.Error!void {
+        if (current.isText()) {
+            const text = current.asTextConst().text;
+            if (text.len == 0) return;
+            const parent_style = if (current.parent) |p| p.styleConst() else cell_root.styleConst();
+            const font = @import("../text/engine.zig").FontDesc.fromComputed(parent_style);
+            const full_w: usize = @intCast(@max(0, doc.measureTextLogical(font, text).ceil()));
+            acc.preferred += full_w;
+
+            breaks.clearRetainingCapacity();
+            try linebreak.collect(allocator, tables, text, breaks);
+            var start: usize = 0;
+            for (breaks.items) |point| {
+                if (point.position <= start) continue;
+                const chunk = std.mem.trimEnd(u8, text[start..point.position], " \t");
+                const cw: usize = @intCast(@max(0, doc.measureTextLogical(font, chunk).ceil()));
+                acc.minimum = @max(acc.minimum, cw);
+                start = point.position;
+            }
+            if (start < text.len) {
+                const cw: usize = @intCast(@max(0, doc.measureTextLogical(font, text[start..]).ceil()));
+                acc.minimum = @max(acc.minimum, cw);
+            }
+            return;
+        }
+        if (current != cell_root) {
+            const st = current.styleConst();
+            const pad_x: usize = @intCast(@max(0, st.padding.left.add(st.padding.right).add(st.border.left).add(st.border.right).ceil()));
+            acc.preferred += pad_x;
+            if (pad_x > 0) acc.minimum = @max(acc.minimum, pad_x);
+        }
+        var child = current.firstChild();
+        while (child) |c| : (child = c.next) {
+            try measureCellSubtreeGui(allocator, doc, tables, breaks, cell_root, c, acc);
+        }
     }
 
     fn collectText(a: Allocator, current: *Box, out: *std.ArrayList(u8)) Allocator.Error!void {

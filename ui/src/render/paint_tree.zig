@@ -295,21 +295,30 @@ fn paintBoxContent(
                     if (computed.border_color) |color| {
                         dec_style = sink.mergeTextDelta(dec_style, .{ .color = color });
                     }
+                    const dec_shape = decorationFragmentShape(doc, computed);
                     const allow_sel = !tableRuleOwner(current.owner);
                     for (tree.decorationFragmentsFor(current)) |fragment| {
-                        try sink.paintTextFragment(doc, current, fragment, .{}, dec_style, true, child_clip, allow_sel);
+                        try sink.paintTextFragment(doc, current, fragment, dec_shape, dec_style, true, child_clip, allow_sel);
                     }
                 }
             }
 
             if (visible and current.bits.has_list_marker and !child_clip.isEmpty()) if (tree.list_markers.get(current)) |marker| {
-                const line_h = if (doc.viewport.mode == .gui) doc.viewport.cell_height else Unit.one;
+                const marker_shape = decorationFragmentShape(doc, computed);
                 try sink.paintTextFragment(doc, current, .{
                     .text = marker.text,
                     .x = elem.content_rect.x.sub(marker.width),
                     .y = elem.content_rect.y.add(marker.line_offset),
                     .width = marker.width,
-                }, .{ .height = line_h, .baseline = line_h }, own, true, child_clip, true);
+                }, marker_shape, own, true, child_clip, true);
+            };
+
+            if (current.owner) |owner| if (owner.isCheckbox()) {
+                if (@hasDecl(Sink, "paintCheckbox")) {
+                    if (visible and !child_clip.isEmpty()) {
+                        if (try sink.paintCheckbox(doc, owner, elem.content_rect, own, child_clip)) return;
+                    }
+                }
             };
 
             if (current.owner) |owner| if (owner.isSpinner()) {
@@ -352,4 +361,13 @@ pub fn tableRuleOwner(owner: ?*dom.Node) bool {
     const node = owner orelse return false;
     if (node.isTag(.table) or node.isTag(.hr)) return true;
     return node.isTag(.tr) and node.tableRow() != null;
+}
+
+fn decorationFragmentShape(doc: *const dom.Document, computed: *const style_mod.ComputedStyle) text_engine.FragmentShape {
+    if (doc.viewport.mode != .gui) return .{};
+    if (doc.customTextEngine()) |eng| {
+        const lm = eng.fontMetrics(text_engine.FontDesc.fromComputed(computed));
+        return .{ .height = lm.line_height, .baseline = lm.ascent };
+    }
+    return .{ .height = doc.viewport.cell_height, .baseline = doc.viewport.cell_height };
 }

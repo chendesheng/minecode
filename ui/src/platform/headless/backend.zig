@@ -22,6 +22,7 @@ pub const App = struct {
     running: bool = false,
     wake_count: usize = 0,
     clipboard: ?[]u8 = null,
+    last_opened_url: ?[]u8 = null,
 
     pub fn init(allocator: Allocator, callbacks: types.AppCallbacks) !App {
         return .{ .allocator = allocator, .callbacks = callbacks };
@@ -30,6 +31,8 @@ pub const App = struct {
     pub fn deinit(self: *App) void {
         if (self.clipboard) |buf| self.allocator.free(buf);
         self.clipboard = null;
+        if (self.last_opened_url) |url| self.allocator.free(url);
+        self.last_opened_url = null;
     }
 
     pub fn run(self: *App) void {
@@ -54,6 +57,14 @@ pub const App = struct {
         const copy = try self.allocator.dupe(u8, text);
         if (self.clipboard) |old| self.allocator.free(old);
         self.clipboard = copy;
+    }
+
+    pub fn openUrl(self: *App, url: []const u8) bool {
+        if (url.len == 0) return false;
+        const copy = self.allocator.dupe(u8, url) catch return false;
+        if (self.last_opened_url) |old| self.allocator.free(old);
+        self.last_opened_url = copy;
+        return true;
     }
 };
 

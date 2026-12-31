@@ -144,6 +144,9 @@ pub const ScrollView = struct {
     content_height: usize = 0,
     scroll_top: usize = 0,
     scroll_left: usize = 0,
+    /// Sub-cell logical pixel offset for smooth trackpad scrolling in GUI mode.
+    scroll_px_y: f64 = 0,
+    scroll_px_x: f64 = 0,
     /// Last outer viewport rectangle, used to reflow children when the
     /// vertical scrollbar is toggled without recreating the scroll view.
     left: f64 = 0,
@@ -214,13 +217,28 @@ pub const ScrollView = struct {
         scroll_x.offset = @min(scroll_x.offset, scroll_x.maxOffset());
         scroll_y.offset = @min(scroll_y.offset, scroll_y.maxOffset());
 
+        const is_gui = doc.viewport.mode == .gui;
+        const cell_w: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+        const cell_h: f32 = @max(1.0, @as(f32, @floatCast(doc.viewport.cell_height.toFloat())));
+        const gui_bar_w: f32 = 10.0;
+        const gui_total_w: f32 = if (options.width == doc.cols and options.left == 0)
+            @floatCast(doc.viewport.width.toFloat())
+        else
+            @as(f32, @floatFromInt(options.width)) * cell_w;
+        const gui_total_h: f32 = if (options.height == doc.rows and options.top == 0)
+            @floatCast(doc.viewport.height.toFloat())
+        else
+            @as(f32, @floatFromInt(options.height)) * cell_h;
+        const gui_vp_w: f32 = @max(1.0, gui_total_w - (if (has_vertical) gui_bar_w else 0.0));
+        const gui_vp_h: f32 = @max(1.0, gui_total_h - (if (has_horizontal) gui_bar_w else 0.0));
+
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatCast(options.left) },
             .top = .{ .cells = @floatCast(options.top) },
-            .width = .{ .cells = @floatFromInt(options.width) },
-            .height = .{ .cells = @floatFromInt(options.height) },
+            .width = if (is_gui) .{ .px = gui_total_w } else .{ .cells = @floatFromInt(options.width) },
+            .height = if (is_gui) .{ .px = gui_total_h } else .{ .cells = @floatFromInt(options.height) },
             .background = options.background,
         });
         _ = try parent.appendChild(root);
@@ -230,8 +248,8 @@ pub const ScrollView = struct {
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(viewport_width) },
-            .height = .{ .cells = @floatFromInt(viewport_height) },
+            .width = if (is_gui) .{ .px = gui_vp_w } else .{ .cells = @floatFromInt(viewport_width) },
+            .height = if (is_gui) .{ .px = gui_vp_h } else .{ .cells = @floatFromInt(viewport_height) },
             .overflow = .clip,
         });
         _ = try root.appendChild(viewport);
@@ -241,7 +259,7 @@ pub const ScrollView = struct {
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(content_width) },
+            .width = if (is_gui and content_width <= viewport_width) .{ .px = gui_vp_w } else .{ .cells = @floatFromInt(content_width) },
             .height = .{ .cells = @floatFromInt(options.content_height) },
             .translate_y = -@as(f32, @floatFromInt(scroll_y.offset)),
             .translate_x = -@as(f32, @floatFromInt(scroll_x.offset)),
@@ -254,10 +272,10 @@ pub const ScrollView = struct {
             const track_node = try doc.createElement(.div);
             try track_node.setStyle(.{
                 .position = .absolute,
-                .left = .{ .cells = @floatFromInt(viewport_width) },
+                .left = if (is_gui) .{ .px = gui_vp_w } else .{ .cells = @floatFromInt(viewport_width) },
                 .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(options.scrollbar_width) },
-                .height = .{ .cells = @floatFromInt(viewport_height) },
+                .width = if (is_gui) .{ .px = gui_bar_w } else .{ .cells = @floatFromInt(options.scrollbar_width) },
+                .height = if (is_gui) .{ .px = gui_vp_h } else .{ .cells = @floatFromInt(viewport_height) },
                 .background = options.track_color,
                 .pointer = .default,
             });
@@ -269,11 +287,12 @@ pub const ScrollView = struct {
             const thumb_node = try doc.createElement(.div);
             try thumb_node.setStyle(.{
                 .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(options.scrollbar_width) },
-                .height = .{ .cells = @floatFromInt(thumb_height) },
+                .left = if (is_gui) .{ .px = 2.0 } else .{ .cells = 0 },
+                .top = if (is_gui) .{ .px = 4.0 } else .{ .cells = 0 },
+                .width = if (is_gui) .{ .px = gui_bar_w - 4.0 } else .{ .cells = @floatFromInt(options.scrollbar_width) },
+                .height = if (is_gui) .{ .px = 32.0 } else .{ .cells = @floatFromInt(thumb_height) },
                 .background = options.thumb_color,
+                .border_radius = if (is_gui) style.CornerRadiiDecl.all(3) else null,
                 .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
@@ -327,6 +346,8 @@ pub const ScrollView = struct {
             .content_height = options.content_height,
             .scroll_top = scroll_y.offset,
             .scroll_left = scroll_x.offset,
+            .scroll_px_y = @as(f64, @floatFromInt(scroll_y.offset)) * doc.viewport.cell_height.toFloat(),
+            .scroll_px_x = @as(f64, @floatFromInt(scroll_x.offset)) * doc.viewport.cell_width.toFloat(),
             .left = options.left,
             .top = options.top,
             .width = options.width,
@@ -424,6 +445,7 @@ pub const ScrollView = struct {
     pub fn scrollBy(self: *ScrollView, delta: i32) bool {
         if (!self.scroll_y.scrollBy(delta)) return false;
         self.scroll_top = self.scroll_y.offset;
+        self.syncPixelScrollFromCells();
         self.apply();
         return true;
     }
@@ -433,6 +455,7 @@ pub const ScrollView = struct {
     pub fn scrollByX(self: *ScrollView, delta: i32) bool {
         if (!self.scroll_x.scrollBy(delta)) return false;
         self.scroll_left = self.scroll_x.offset;
+        self.syncPixelScrollFromCells();
         self.apply();
         return true;
     }
@@ -442,6 +465,7 @@ pub const ScrollView = struct {
     pub fn scrollTo(self: *ScrollView, cell: usize) bool {
         if (!self.scroll_y.scrollTo(cell)) return false;
         self.scroll_top = self.scroll_y.offset;
+        self.syncPixelScrollFromCells();
         self.apply();
         return true;
     }
@@ -449,6 +473,7 @@ pub const ScrollView = struct {
     pub fn scrollToX(self: *ScrollView, cell: usize) bool {
         if (!self.scroll_x.scrollTo(cell)) return false;
         self.scroll_left = self.scroll_x.offset;
+        self.syncPixelScrollFromCells();
         self.apply();
         return true;
     }
@@ -514,6 +539,7 @@ pub const ScrollView = struct {
         self.scroll_y.setExtents(viewport_height, self.scroll_y.content);
         self.scroll_left = self.scroll_x.offset;
         self.scroll_top = self.scroll_y.offset;
+        self.syncPixelScrollFromCells();
         self.thumb_height = verticalThumbHeight(viewport_height, self.scroll_y.content, self.round_thumb);
         self.thumb_width = horizontalThumbWidth(viewport_width, self.scroll_x.content);
         self.apply();
@@ -559,6 +585,7 @@ pub const ScrollView = struct {
                 .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(thumb_height) },
                 .background = thumb_color,
+                .border_radius = if (self.doc.viewport.mode == .gui) style.CornerRadiiDecl.all(4) else null,
                 .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
@@ -712,14 +739,37 @@ pub const ScrollView = struct {
         self.scroll_y.setExtents(self.viewport_height, height);
         self.content_height = height;
         var content_style = self.content.style();
-        content_style.width = .{ .cells = @floatFromInt(content_width) };
+        if (self.doc.viewport.mode == .gui and content_width <= self.viewport_width) {
+            content_style.width = .{ .px = self.guiViewportWidthPx() };
+        } else {
+            content_style.width = .{ .cells = @floatFromInt(content_width) };
+        }
         content_style.height = .{ .cells = @floatFromInt(height) };
         self.content.setStyle(content_style) catch {};
         self.scroll_left = self.scroll_x.offset;
         self.scroll_top = self.scroll_y.offset;
+        self.syncPixelScrollFromCells();
         self.thumb_height = verticalThumbHeight(self.viewport_height, height, self.round_thumb);
         self.thumb_width = horizontalThumbWidth(self.viewport_width, content_width);
         self.apply();
+    }
+
+    fn guiViewportWidthPx(self: *const ScrollView) f32 {
+        const cell_w: f32 = @max(1.0, @as(f32, @floatCast(self.doc.viewport.cell_width.toFloat())));
+        const total_w: f32 = if (self.width == self.doc.cols and self.left == 0)
+            @floatCast(self.doc.viewport.width.toFloat())
+        else
+            @as(f32, @floatFromInt(self.width)) * cell_w;
+        return @max(1.0, total_w - (if (self.has_scrollbar) @as(f32, 10.0) else 0.0));
+    }
+
+    fn guiViewportHeightPx(self: *const ScrollView) f32 {
+        const cell_h: f32 = @max(1.0, @as(f32, @floatCast(self.doc.viewport.cell_height.toFloat())));
+        const total_h: f32 = if (self.height == self.doc.rows and self.top == 0)
+            @floatCast(self.doc.viewport.height.toFloat())
+        else
+            @as(f32, @floatFromInt(self.height)) * cell_h;
+        return @max(1.0, total_h - (if (self.has_horizontal_scrollbar) @as(f32, 10.0) else 0.0));
     }
 
     /// Reconfigures an existing ScrollView in place, keeping its viewport,
@@ -805,17 +855,58 @@ pub const ScrollView = struct {
         }
     }
 
+    fn syncPixelScrollFromCells(self: *ScrollView) void {
+        const cell_h = @max(1.0, self.doc.viewport.cell_height.toFloat());
+        const cell_w = @max(1.0, self.doc.viewport.cell_width.toFloat());
+        self.scroll_px_y = @as(f64, @floatFromInt(self.scroll_top)) * cell_h;
+        self.scroll_px_x = @as(f64, @floatFromInt(self.scroll_left)) * cell_w;
+    }
+
     fn apply(self: *ScrollView) void {
         var content_style = self.content.style();
-        content_style.translate_x = -@as(f32, @floatFromInt(self.scroll_left));
-        content_style.translate_y = -@as(f32, @floatFromInt(self.scroll_top));
+        if (self.doc.viewport.mode == .gui) {
+            const cell_w = @max(1.0, self.doc.viewport.cell_width.toFloat());
+            const cell_h = @max(1.0, self.doc.viewport.cell_height.toFloat());
+            const max_px_x = @as(f64, @floatFromInt(self.maxScrollX())) * cell_w;
+            const max_px_y = @as(f64, @floatFromInt(self.maxScroll())) * cell_h;
+            self.scroll_px_x = std.math.clamp(self.scroll_px_x, 0.0, max_px_x);
+            self.scroll_px_y = std.math.clamp(self.scroll_px_y, 0.0, max_px_y);
+            content_style.translate_x = -@as(f32, @floatCast(self.scroll_px_x / cell_w));
+            content_style.translate_y = -@as(f32, @floatCast(self.scroll_px_y / cell_h));
+        } else {
+            content_style.translate_x = -@as(f32, @floatFromInt(self.scroll_left));
+            content_style.translate_y = -@as(f32, @floatFromInt(self.scroll_top));
+        }
         self.content.setStyle(content_style) catch {};
 
         if (self.thumb) |thumb| {
-            const thumb_top = self.verticalThumbTop();
             var thumb_style = thumb.style();
-            thumb_style.top = .{ .cells = @floatFromInt(thumb_top) };
-            thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
+            if (self.doc.viewport.mode == .gui) {
+                const inset_y: f64 = 4.0;
+                const track_h: f64 = self.guiViewportHeightPx();
+                const usable_h: f64 = @max(12.0, track_h - inset_y * 2.0);
+                const visible_ratio = if (self.content_height == 0)
+                    1.0
+                else
+                    std.math.clamp(
+                        @as(f64, @floatFromInt(self.viewport_height)) / @as(f64, @floatFromInt(self.content_height)),
+                        0.0,
+                        1.0,
+                    );
+                const thumb_h_px: f64 = @max(24.0, @min(usable_h, usable_h * visible_ratio));
+                const travel_px: f64 = @max(0.0, usable_h - thumb_h_px);
+                const cell_h = @max(1.0, self.doc.viewport.cell_height.toFloat());
+                const max_px_y = @as(f64, @floatFromInt(self.maxScroll())) * cell_h;
+                const scroll_ratio = if (max_px_y <= 0.0) 0.0 else std.math.clamp(self.scroll_px_y / max_px_y, 0.0, 1.0);
+                thumb_style.top = .{ .px = @floatCast(inset_y + scroll_ratio * travel_px) };
+                thumb_style.height = .{ .px = @floatCast(thumb_h_px) };
+                thumb_style.left = .{ .px = 2.0 };
+                thumb_style.width = .{ .px = 6.0 };
+                thumb_style.border_radius = style.CornerRadiiDecl.all(3);
+            } else {
+                thumb_style.top = .{ .cells = @floatFromInt(self.verticalThumbTop()) };
+                thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
+            }
             thumb_style.background = self.currentThumbColor();
             thumb.setStyle(thumb_style) catch {};
         }
@@ -905,6 +996,33 @@ pub const ScrollView = struct {
     }
 
     pub fn handleWheel(self: *ScrollView, event: *const dom.MouseEvent) bool {
+        if (self.doc.viewport.mode == .gui and event.wheel_mode == .pixel) {
+            const cell_w = @max(1.0, self.doc.viewport.cell_width.toFloat());
+            const cell_h = @max(1.0, self.doc.viewport.cell_height.toFloat());
+            const max_px_x = @as(f64, @floatFromInt(self.maxScrollX())) * cell_w;
+            const max_px_y = @as(f64, @floatFromInt(self.maxScroll())) * cell_h;
+            const fast: f64 = if (event.mods.alt) self.fast_scroll_sensitivity else 1.0;
+            var dx: f64 = @as(f64, event.wheel_delta_x_px) * self.wheel_scroll_sensitivity * fast;
+            var dy: f64 = @as(f64, event.wheel_delta_y_px) * self.wheel_scroll_sensitivity * fast;
+            if (self.scroll_predominant_axis and dx != 0 and dy != 0) {
+                if (@abs(dy) >= @abs(dx)) dx = 0 else dy = 0;
+            }
+            const next_x = std.math.clamp(self.scroll_px_x + dx, 0.0, max_px_x);
+            const next_y = std.math.clamp(self.scroll_px_y + dy, 0.0, max_px_y);
+            const changed = next_x != self.scroll_px_x or next_y != self.scroll_px_y;
+            if (changed) {
+                self.scroll_px_x = next_x;
+                self.scroll_px_y = next_y;
+                self.scroll_left = @intFromFloat(@round(next_x / cell_w));
+                self.scroll_top = @intFromFloat(@round(next_y / cell_h));
+                self.scroll_x.offset = @min(self.scroll_left, self.scroll_x.maxOffset());
+                self.scroll_y.offset = @min(self.scroll_top, self.scroll_y.maxOffset());
+                self.reveal();
+                self.apply();
+                self.notify();
+            }
+            return changed;
+        }
         var changed = false;
         var delta_x = event.delta_x;
         var delta_y = event.delta_y;
@@ -920,6 +1038,7 @@ pub const ScrollView = struct {
             changed = true;
         }
         if (changed) {
+            self.syncPixelScrollFromCells();
             self.reveal();
             self.apply();
             self.notify();
@@ -969,7 +1088,7 @@ pub const ScrollView = struct {
         }
         if (event.kind == .move and self.scrollbar_drag == null) {
             const track_rect = track.boundingRect();
-            const track_top = track_rect.y.snap();
+            const track_top = track_rect.y.div(self.doc.viewport.cell_height).snap();
             const row = event.y -| track_top;
             const thumb_top = self.verticalThumbTop();
             const hovered = row >= thumb_top and row < thumb_top + self.thumb_height;
@@ -1026,7 +1145,7 @@ pub const ScrollView = struct {
         if (!self.has_scrollbar) return;
         if (event.button != .left and event.button != .none) return;
         const track_rect = track.boundingRect();
-        const track_top = track_rect.y.snap();
+        const track_top = track_rect.y.div(self.doc.viewport.cell_height).snap();
         if (event.y < track_top) return;
         const row = event.y - track_top;
         const thumb_top = self.verticalThumbTop();

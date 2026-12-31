@@ -181,6 +181,7 @@ const App = struct {
     selected: ?usize = null,
     editing: ?usize = null,
     scroll: usize = 0,
+    max_scroll: usize = 0,
     list_rows: usize = 0,
     row_text_width: usize = 0,
     reveal: bool = true,
@@ -371,8 +372,8 @@ const App = struct {
             }
             self.reveal = false;
         }
-        const max_scroll = self.maxScroll();
-        if (self.scroll > max_scroll) self.scroll = max_scroll;
+        self.max_scroll = self.computeMaxScroll(doc);
+        if (self.scroll > self.max_scroll) self.scroll = self.max_scroll;
 
         const card = try common.addBox(doc, root, .{
             .position = .absolute,
@@ -1109,8 +1110,29 @@ const App = struct {
         return self.todos.items.len - self.completedCount();
     }
 
+    fn computeMaxScroll(self: *const App, doc: *const ui.Document) usize {
+        const count = self.visibleCount();
+        if (count == 0 or self.list_rows == 0) return 0;
+        // Walk backwards from the last visible item to find the earliest item
+        // that still fits in the final viewport page. If all items fit inside
+        // `list_rows`, returns 0 (no scrolling).
+        var rows: usize = 0;
+        var pos = count;
+        var idx = self.todos.items.len;
+        while (idx > 0) {
+            idx -= 1;
+            if (!self.matches(idx)) continue;
+            pos -= 1;
+            const height = wrappedRows(doc, self.todos.items[idx].text.items, self.row_text_width);
+            if (rows > 0 and rows + height > self.list_rows) return pos + 1;
+            rows += height;
+            if (rows >= self.list_rows) return pos;
+        }
+        return 0;
+    }
+
     fn maxScroll(self: *const App) usize {
-        return self.visibleCount() -| 1;
+        return self.max_scroll;
     }
 };
 
@@ -1200,7 +1222,7 @@ fn onRootKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
                 .input => true,
                 else => false,
             };
-            if (!input_focused and !event.mods.ctrl and !event.mods.alt and ch >= 0x20) {
+            if (!input_focused and !event.mods.ctrl and !event.mods.alt and !event.mods.meta and ch >= 0x20) {
                 self.focus = .input;
                 self.input.focused = true;
                 _ = self.input.handleKey(event);
@@ -1322,8 +1344,10 @@ fn onActionFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
 fn onListWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
     const self: *App = @ptrCast(@alignCast(context orelse return));
     if (event.delta_y == 0) return;
+    const limit = self.maxScroll();
+    if (limit == 0) return;
     if (event.delta_y > 0) {
-        self.scroll = @min(self.maxScroll(), self.scroll + 3);
+        self.scroll = @min(limit, self.scroll + 3);
     } else {
         self.scroll = self.scroll -| 3;
     }

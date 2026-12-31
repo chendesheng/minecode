@@ -1,6 +1,6 @@
 # `ui` Library GUI Engine Plan (TUI + Native GUI)
 
-Status: In Progress (Phase 0 and Phase 1 implemented)
+Status: In Progress (Phases 0–4 implemented)
 
 ## 1. Goals & Scope
 

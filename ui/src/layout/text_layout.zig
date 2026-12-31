@@ -1815,57 +1815,92 @@ fn layoutRunWithEngine(options: Options, engine: text_engine.TextEngine, leaves:
                 const slice = processed.text[item.start..item.end];
                 if (slice.len == 0) continue;
                 const fm = engine.fontMetrics(leaf.font);
-                if (leaf.text_style.suppressesWrap()) {
-                    const w = engine.measureSpan(leaf.font, slice);
-                    try pieces.append(allocator, .{
-                        .kind = .text,
-                        .leaf_index = item.leaf_index,
-                        .box = leaf.box,
-                        .text = slice,
-                        .width = w,
-                        .advance = w,
-                        .height = fm.line_height,
-                        .ascent = fm.ascent,
-                        .descent = fm.descent,
-                    });
-                } else {
-                    breaks.clearRetainingCapacity();
-                    try linebreak.collect(allocator, options.tables, slice, &breaks);
-                    var pos: usize = 0;
-                    for (breaks.items) |brk| {
-                        const end = @min(brk.position, slice.len);
-                        if (end <= pos) continue;
-                        const sub = slice[pos..end];
-                        const w = engine.measureSpan(leaf.font, sub);
-                        try pieces.append(allocator, .{
-                            .kind = .text,
-                            .leaf_index = item.leaf_index,
-                            .box = leaf.box,
-                            .text = sub,
-                            .width = w,
-                            .advance = w,
-                            .height = fm.line_height,
-                            .ascent = fm.ascent,
-                            .descent = fm.descent,
-                            .can_break_before = pos > 0,
-                        });
-                        pos = end;
+                // Split on explicit line feeds (`\n`) first so preserved newlines
+                // in `<pre>` / `white-space: pre-wrap` always produce hard breaks.
+                var line_start: usize = 0;
+                while (line_start <= slice.len) {
+                    const nl_pos = std.mem.indexOfScalarPos(u8, slice, line_start, '\n');
+                    const seg_end = nl_pos orelse slice.len;
+                    const seg = slice[line_start..seg_end];
+                    if (seg.len > 0) {
+                        if (leaf.text_style.suppressesWrap()) {
+                            const w = engine.measureSpan(leaf.font, seg);
+                            try pieces.append(allocator, .{
+                                .kind = .text,
+                                .leaf_index = item.leaf_index,
+                                .box = leaf.box,
+                                .text = seg,
+                                .width = w,
+                                .advance = w,
+                                .height = fm.line_height,
+                                .ascent = fm.ascent,
+                                .descent = fm.descent,
+                            });
+                        } else {
+                            breaks.clearRetainingCapacity();
+                            try linebreak.collect(allocator, options.tables, seg, &breaks);
+                            var pos: usize = 0;
+                            for (breaks.items) |brk| {
+                                const end = @min(brk.position, seg.len);
+                                if (end <= pos) continue;
+                                const sub = seg[pos..end];
+                                const w = engine.measureSpan(leaf.font, sub);
+                                try pieces.append(allocator, .{
+                                    .kind = .text,
+                                    .leaf_index = item.leaf_index,
+                                    .box = leaf.box,
+                                    .text = sub,
+                                    .width = w,
+                                    .advance = w,
+                                    .height = fm.line_height,
+                                    .ascent = fm.ascent,
+                                    .descent = fm.descent,
+                                    .can_break_before = pos > 0,
+                                });
+                                if (brk.required and end < seg.len) {
+                                    try pieces.append(allocator, .{
+                                        .kind = .text,
+                                        .leaf_index = item.leaf_index,
+                                        .box = null,
+                                        .height = fm.line_height,
+                                        .ascent = fm.ascent,
+                                        .descent = fm.descent,
+                                        .hard_break = true,
+                                    });
+                                }
+                                pos = end;
+                            }
+                            if (pos < seg.len) {
+                                const sub = seg[pos..];
+                                const w = engine.measureSpan(leaf.font, sub);
+                                try pieces.append(allocator, .{
+                                    .kind = .text,
+                                    .leaf_index = item.leaf_index,
+                                    .box = leaf.box,
+                                    .text = sub,
+                                    .width = w,
+                                    .advance = w,
+                                    .height = fm.line_height,
+                                    .ascent = fm.ascent,
+                                    .descent = fm.descent,
+                                    .can_break_before = pos > 0,
+                                });
+                            }
+                        }
                     }
-                    if (pos < slice.len) {
-                        const sub = slice[pos..];
-                        const w = engine.measureSpan(leaf.font, sub);
+                    if (nl_pos) |nl| {
                         try pieces.append(allocator, .{
                             .kind = .text,
                             .leaf_index = item.leaf_index,
-                            .box = leaf.box,
-                            .text = sub,
-                            .width = w,
-                            .advance = w,
+                            .box = null,
                             .height = fm.line_height,
                             .ascent = fm.ascent,
                             .descent = fm.descent,
-                            .can_break_before = pos > 0,
+                            .hard_break = true,
                         });
+                        line_start = nl + 1;
+                    } else {
+                        break;
                     }
                 }
             },

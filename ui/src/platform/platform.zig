@@ -6,16 +6,20 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const build_options = @import("build_options");
 
 pub const types = @import("types.zig");
 pub const Headless = @import("headless/backend.zig");
 pub const GuiHost = @import("gui_host.zig").GuiHost;
+pub const utf8_utf16 = @import("macos/utf8_utf16.zig");
+
+pub const native_gui_enabled: bool = build_options.gui and builtin.os.tag == .macos;
 
 /// Comptime-selected native GUI platform for the current target.
-/// Phase 2 will plug in `macos/backend.zig` when building for macOS with GUI enabled.
-pub const Native = switch (builtin.os.tag) {
-    else => Headless,
-};
+pub const Native = if (native_gui_enabled)
+    @import("macos/backend.zig")
+else
+    Headless;
 
 /// Verifies at comptime that `P` implements the required GUI platform surface
 /// (`App`, `Window`, `Renderer`, `Text`, `ImageSink`).

@@ -12,6 +12,16 @@ const markdown = @import("markdown");
 const common = @import("common.zig");
 
 const panel_background = common.rgb(24, 26, 34);
+const gui_outer_background = common.rgb(20, 20, 24);
+const gui_card_background = common.rgb(26, 26, 31);
+const gui_border_color = common.rgb(48, 48, 58);
+const gui_code_background = common.rgb(20, 20, 25);
+const gui_inline_code_bg = common.rgb(40, 40, 49);
+const gui_text_color = common.rgb(228, 228, 234);
+const gui_heading_color = common.rgb(245, 245, 250);
+const gui_link_color = common.rgb(74, 158, 255);
+const gui_track_color = common.rgb(24, 24, 29);
+const gui_thumb_color = common.rgb(72, 74, 88);
 const text_color = common.rgb(204, 204, 204);
 const dim = common.rgb(140, 140, 160);
 const heading_color = common.rgb(235, 235, 235);
@@ -71,9 +81,19 @@ const Scene = struct {
         const content = details.parent orelse return;
         const window = details.ownerDocument().defaultView() orelse return;
         window.ensureLayout() catch return;
-        scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), content.boundingRect().h.snap());
+        scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), contentRows(details.ownerDocument(), content));
     }
 };
+
+fn contentRows(doc: *const ui.Document, content: *const ui.Node) usize {
+    const h = content.boundingRect().h;
+    if (doc.viewport.mode == .gui) {
+        // Include top/bottom card margins (16px + 20px) so the bottom edge is never clipped.
+        const total = h.add(ui.LayoutUnit.fromFloat(36.0));
+        return @intCast(@max(1, total.div(doc.viewport.cell_height).ceil()));
+    }
+    return h.snap();
+}
 
 pub fn main(init: std.process.Init) !void {
     var gpa: std.heap.DebugAllocator(.{}) = .init;
@@ -118,6 +138,7 @@ fn build(
 ) !void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
 
+    const is_gui = doc.viewport.mode == .gui;
     const previous_scroll = if (scene.initialized) scene.scroll_view.scrollTop() else 0;
     try scene.scroll_view.init(doc, parent, .{
         .width = size.width,
@@ -125,13 +146,25 @@ fn build(
         // Reserve the scrollbar before measuring the wrapping document.
         .content_width = ui.ScrollView.contentWidth(size.width, size.height, size.height + 1),
         .content_height = size.height + 1,
-        .background = panel_background,
-        .track_color = scrollbar_track_color,
-        .thumb_color = scrollbar_thumb_color,
+        .background = if (is_gui) gui_outer_background else panel_background,
+        .track_color = if (is_gui) gui_track_color else scrollbar_track_color,
+        .thumb_color = if (is_gui) gui_thumb_color else scrollbar_thumb_color,
     });
     scene.initialized = true;
 
-    const content = try common.addBox(doc, scene.scroll_view.contentNode(), .{
+    const content = try common.addBox(doc, scene.scroll_view.contentNode(), if (is_gui) .{
+        .margin = .{ .top = .{ .px = 16 }, .right = .{ .px = 24 }, .bottom = .{ .px = 20 }, .left = .{ .px = 24 } },
+        .padding = .{ .top = 24, .right = 32, .bottom = 28, .left = 32, .unit = .px },
+        .background = gui_card_background,
+        .border = ui.EdgeDecl.allPx(1),
+        .border_style = .rounded,
+        .border_color = gui_border_color,
+        .border_radius = ui.CornerRadiiDecl.all(10),
+        .color = gui_text_color,
+        .line_height = .{ .multiplier = 1.45 },
+        .user_select = .text,
+        .pointer = .text,
+    } else .{
         .margin = .{ .left = .{ .cells = 1 }, .right = .{ .cells = 1 } },
         .color = text_color,
         .user_select = .text,
@@ -139,7 +172,7 @@ fn build(
     });
     try addContent(scene, doc, content);
     try doc.defaultView().?.ensureLayout();
-    scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), content.boundingRect().h.snap());
+    scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), contentRows(doc, content));
     _ = scene.scroll_view.scrollTo(previous_scroll);
 }
 
@@ -151,7 +184,7 @@ fn addQuickOpen(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
     const platforms = try addList(content, .ul, 1);
     for (shortcuts) |shortcut| {
         const row = try addItem(platforms);
-        if (scene.images.enabled()) {
+        if (doc.supportsImages()) {
             const icon = try doc.createElement(.img);
             try icon.setStyle(.{ .margin = .{ .right = .{ .cells = 1 } } });
             if (scene.io) |io| try icon.setSrc(shortcut.src, io);
@@ -175,11 +208,12 @@ fn element(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
 }
 
 fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
+    const is_gui = doc.viewport.mode == .gui;
     var row = try element(content, .h1, 0);
-    try addRun(row, "Terminal Markdown", .{
-        .color = heading_color,
+    try addRun(row, if (is_gui) "Markdown" else "Terminal Markdown", .{
+        .color = if (is_gui) gui_heading_color else heading_color,
         .bold = true,
-        .underline = true,
+        .underline = !is_gui,
     });
 
     try addQuickOpen(scene, doc, content);
@@ -203,7 +237,9 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
 
     row = try addRow(content, 0);
     try addRun(row, "see ", .{ .color = text_color });
-    try addRun(try element(row, .a, 0), "docs", .{ .color = link_color, .underline = true });
+    const docs_link = try element(row, .a, 0);
+    try docs_link.setAttribute("href", "https://example.com");
+    try addRun(docs_link, "docs", .{ .color = link_color, .underline = true });
     try addRun(row, " (https://example.com)", .{ .color = link_color, .dim = true });
 
     const items = try addList(content, .ul, 1);
@@ -310,10 +346,20 @@ fn addCheckbox(row: *ui.Node, checked: bool) !void {
 }
 
 fn addCodeBlock(parent: *ui.Node, gap: usize, text: []const u8) !void {
+    const is_gui = parent.ownerDocument().viewport.mode == .gui;
     const pre = try element(parent, .pre, gap);
     try pre.setStyleField(.position, .relative);
-    try pre.setStyleField(.background, code_background);
-    try pre.setStyleField(.padding, .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
+    try pre.setStyleField(.background, if (is_gui) gui_code_background else code_background);
+    if (is_gui) {
+        try pre.setStyleField(.border, ui.EdgeDecl.allPx(1));
+        try pre.setStyleField(.border_style, .rounded);
+        try pre.setStyleField(.border_color, gui_border_color);
+        try pre.setStyleField(.border_radius, ui.CornerRadiiDecl.all(8));
+        try pre.setStyleField(.padding, .{ .top = 14, .right = 16, .bottom = 14, .left = 16, .unit = .px });
+        try pre.setStyleField(.font_size, 13.0);
+    } else {
+        try pre.setStyleField(.padding, .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
+    }
     try pre.setStyleField(.white_space, .pre_wrap);
     try addRun(try element(pre, .code, 0), text, .{ .color = code_color });
     _ = try ui.CopyButton.create(pre, .{
@@ -383,10 +429,11 @@ const FullMarkdown = struct {
         const gap: usize = if (node.parent.?.data == .root or (node.data == .paragraph and node.prev != null)) 1 else 0;
         const target = switch (node.data) {
             .heading => |heading| blk: {
+                const is_gui = parent.ownerDocument().viewport.mode == .gui;
                 const tags = [_]ui.dom.Tag{ .h1, .h2, .h3, .h4, .h5, .h6 };
                 const title = try element(parent, tags[heading.depth - 1], gap);
-                try title.setStyleField(.color, heading_color);
-                if (heading.depth <= 2) try title.setStyleField(.underline, true);
+                try title.setStyleField(.color, if (is_gui) gui_heading_color else heading_color);
+                if (heading.depth <= 2 and !is_gui) try title.setStyleField(.underline, true);
                 break :blk title;
             },
             .paragraph => try element(parent, .p, gap),
@@ -395,7 +442,20 @@ const FullMarkdown = struct {
             .strong => try element(parent, .strong, 0),
             .delete => try element(parent, .del, 0),
             .break_ => try element(parent, .br, 0),
-            .inline_code => |value| return addRun(try element(parent, .code, 0), value, key_style),
+            .inline_code => |value| {
+                const is_gui = parent.ownerDocument().viewport.mode == .gui;
+                const code = try element(parent, .code, 0);
+                if (is_gui) {
+                    try code.setStyle(.{
+                        .background = gui_inline_code_bg,
+                        .border_radius = ui.CornerRadiiDecl.all(4),
+                        .padding = .{ .left = 4, .right = 4, .unit = .px },
+                        .font_size = 13.0,
+                    });
+                    return addRun(code, value, .{ .color = gui_text_color });
+                }
+                return addRun(code, value, key_style);
+            },
             .code => |code| {
                 // Drop just the parser's final line break, preserving blank lines.
                 const value = std.mem.cutSuffix(u8, code.value, "\n") orelse code.value;

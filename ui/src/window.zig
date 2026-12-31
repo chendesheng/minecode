@@ -778,7 +778,31 @@ pub const Window = struct {
     pub fn paintDisplayListInto(self: *Window, target: *display_list.DisplayList) !void {
         try self.ensureLayout();
         self.resolveHover();
+        self.resolveTextInputCaret();
         try paint.paintDisplayList(self.box_tree, &self.doc, target);
+    }
+
+    fn resolveTextInputCaret(self: *Window) void {
+        if (self.doc.text_input) |*state| {
+            if (self.doc.focusedElement() != state.owner) return;
+            if (!state.use_content_offset) return;
+            const current = self.box_tree.find(state.owner) orelse return;
+            const content = current.contentRect();
+            const w = if (self.doc.viewport.mode == .gui)
+                style.LayoutUnit.fromFloat(2.0)
+            else
+                style.LayoutUnit.one;
+            const h = if (state.caret_height.raw > 0)
+                state.caret_height
+            else
+                self.doc.viewport.cell_height;
+            state.caret_rect = .{
+                .x = content.x.add(state.caret_offset_x),
+                .y = content.y.add(state.caret_offset_y),
+                .w = w,
+                .h = h,
+            };
+        }
     }
 
     /// Paints this viewport into a host frame with the same dimensions.

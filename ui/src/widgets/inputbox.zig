@@ -31,6 +31,7 @@ const cell = @import("../render/cell.zig");
 const dom = @import("../dom/dom.zig");
 const scroll = @import("scroll.zig");
 const style_mod = @import("../style/style.zig");
+const text_engine = @import("../text/engine.zig");
 
 const SelectionFlash = @import("../dom/selection_flash.zig").SelectionFlash;
 const selection = @import("../dom/selection.zig");
@@ -39,6 +40,7 @@ const Color = style_mod.Color;
 const Document = dom.Document;
 const ScrollWindow = scroll.ScrollWindow;
 const event_mod = @import("../dom/event.zig");
+const CompositionEvent = event_mod.CompositionEvent;
 const Key = event_mod.Key;
 const KeyEvent = event_mod.KeyEvent;
 const FocusEvent = event_mod.FocusEvent;
@@ -140,6 +142,13 @@ pub const InputBox = struct {
     redo_stack: std.ArrayList(Snapshot) = .empty,
     last_edit_group: EditGroup = .none,
 
+    /// Active IME marked (preedit) text, kept on `InputBox` across rebuilds
+    /// so retained-rebuild hosts preserve composition state while typing.
+    composition: std.ArrayList(u8) = .empty,
+    composition_sel_start: usize = 0,
+    composition_sel_end: usize = 0,
+    composing: bool = false,
+
     callback_context: ?*anyopaque = null,
     on_change: ?*const fn (context: ?*anyopaque, value: []const u8) void = null,
     /// A control may reserve modified Enter for an ancestor keybinding.
@@ -162,6 +171,7 @@ pub const InputBox = struct {
         self.flash.cancel();
         self.releaseNode();
         self.clearHistory();
+        self.composition.deinit(self.allocator);
         self.undo_stack.deinit(self.allocator);
         self.redo_stack.deinit(self.allocator);
         self.value.deinit(self.allocator);
@@ -169,7 +179,9 @@ pub const InputBox = struct {
 
     pub fn releaseNode(self: *InputBox) void {
         if (self.currentNode()) |node| {
-            node.ownerDocument().clearTextCursor(node);
+            const doc = node.ownerDocument();
+            doc.clearTextCursor(node);
+            doc.clearTextInputState(node);
             node.release();
         }
         self.node = null;
@@ -225,6 +237,7 @@ pub const InputBox = struct {
             sanitized = .empty;
         }
         self.flash.cancel();
+        self.clearCompositionState();
         self.cursor = self.value.items.len;
         self.anchor = self.cursor;
         self.view_start = 0;
@@ -303,12 +316,69 @@ pub const InputBox = struct {
     pub fn disable(self: *InputBox) void {
         self.enabled = false;
         self.focused = false;
+        self.clearCompositionState();
         self.last_edit_group = .none;
         if (self.currentNode()) |node| {
             node.setFocusable(false);
-            node.ownerDocument().clearTextCursor(node);
+            const doc = node.ownerDocument();
+            doc.clearTextCursor(node);
+            doc.clearTextInputState(node);
             node.blur();
         }
+    }
+
+    /// Handles IME composition lifecycle events (`start`, `update`, `end`).
+    pub fn handleComposition(self: *InputBox, event: *CompositionEvent) bool {
+        if (!self.focused or !self.enabled) return false;
+        self.clampState();
+        switch (event.kind) {
+            .start => {
+                self.composing = true;
+                self.composition.clearRetainingCapacity();
+                self.composition_sel_start = 0;
+                self.composition_sel_end = 0;
+            },
+            .update => {
+                self.composition.clearRetainingCapacity();
+                if (event.data.len > 0) {
+                    self.composition.appendSlice(self.allocator, event.data) catch {};
+                    self.composing = true;
+                } else {
+                    self.composing = false;
+                }
+                const comp_len = self.composition.items.len;
+                self.composition_sel_start = @min(event.selected_start, comp_len);
+                self.composition_sel_end = @min(@max(event.selected_end, self.composition_sel_start), comp_len);
+                self.follow_caret = true;
+            },
+            .end => {
+                self.clearCompositionState();
+                if (event.data.len > 0) {
+                    self.last_edit_group = .none;
+                    self.insertText(event.data) catch {};
+                    self.last_edit_group = .none;
+                }
+            },
+        }
+        event.stopPropagation();
+        event.preventDefault();
+        self.refreshNode();
+        return true;
+    }
+
+    pub fn isComposing(self: *const InputBox) bool {
+        return self.composing;
+    }
+
+    pub fn compositionText(self: *const InputBox) []const u8 {
+        return self.composition.items;
+    }
+
+    fn clearCompositionState(self: *InputBox) void {
+        self.composing = false;
+        self.composition.clearRetainingCapacity();
+        self.composition_sel_start = 0;
+        self.composition_sel_end = 0;
     }
 
     /// Handles an editing key. Returns true when the input consumed it; the
@@ -326,10 +396,11 @@ pub const InputBox = struct {
         var handled = true;
         switch (event.key) {
             .text => |text| {
+                self.clearCompositionState();
                 self.insertText(text) catch {};
             },
             .char => |ch| {
-                if (event.mods.ctrl or event.mods.alt) {
+                if (event.mods.ctrl or event.mods.alt or event.mods.meta) {
                     // Like a browser input, let unused shortcuts bubble to
                     // the window. Direct calls outside DOM dispatch have no
                     // ancestor to receive them and keep the editing scope.
@@ -341,13 +412,29 @@ pub const InputBox = struct {
                 }
             },
             .backspace => {
-                self.deleteBackward(event.mods.ctrl or event.mods.alt) catch {};
+                if (event.mods.meta) {
+                    self.deleteToLineStart() catch {};
+                } else {
+                    self.deleteBackward(event.mods.ctrl or event.mods.alt) catch {};
+                }
             },
             .delete => {
                 self.deleteForward(event.mods.ctrl or event.mods.alt) catch {};
             },
-            .left => self.moveHorizontal(false, event.mods.shift, event.mods.ctrl or event.mods.alt),
-            .right => self.moveHorizontal(true, event.mods.shift, event.mods.ctrl or event.mods.alt),
+            .left => {
+                if (event.mods.meta) {
+                    self.moveTo(if (self.multiline) self.lineStartAt(self.cursor) else 0, event.mods.shift);
+                } else {
+                    self.moveHorizontal(false, event.mods.shift, event.mods.ctrl or event.mods.alt);
+                }
+            },
+            .right => {
+                if (event.mods.meta) {
+                    self.moveTo(if (self.multiline) self.lineEndAt(self.cursor) else self.value.items.len, event.mods.shift);
+                } else {
+                    self.moveHorizontal(true, event.mods.shift, event.mods.ctrl or event.mods.alt);
+                }
+            },
             .up => {
                 handled = if (self.multiline) self.moveVertical(false, event.mods.shift) else false;
             },
@@ -357,7 +444,7 @@ pub const InputBox = struct {
             .home => self.moveTo(if (self.multiline) self.lineStartAt(self.cursor) else 0, event.mods.shift),
             .end => self.moveTo(if (self.multiline) self.lineEndAt(self.cursor) else self.value.items.len, event.mods.shift),
             .enter => {
-                if (self.multiline and !(event.mods.ctrl or event.mods.alt)) {
+                if (self.multiline and !(event.mods.ctrl or event.mods.alt or event.mods.meta)) {
                     self.last_edit_group = .none;
                     self.insertText("\n") catch {};
                     self.last_edit_group = .none;
@@ -377,14 +464,18 @@ pub const InputBox = struct {
                 }
             },
             .escape => {
-                self.last_edit_group = .none;
-                if (self.on_escape) |callback| {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    callback(self.callback_context);
-                    return true;
+                if (self.composing) {
+                    self.clearCompositionState();
                 } else {
-                    handled = event.document == null;
+                    self.last_edit_group = .none;
+                    if (self.on_escape) |callback| {
+                        event.stopPropagation();
+                        event.preventDefault();
+                        callback(self.callback_context);
+                        return true;
+                    } else {
+                        handled = event.document == null;
+                    }
                 }
             },
             .paste_start, .paste_end => {},
@@ -420,6 +511,9 @@ pub const InputBox = struct {
         try root.addEventListener(.{
             .context = self,
             .key_down = onKey,
+            .composition_start = onComposition,
+            .composition_update = onComposition,
+            .composition_end = onComposition,
             .focus = onFocus,
             .blur = onBlur,
             .mouse_down = onMouse,
@@ -479,7 +573,7 @@ pub const InputBox = struct {
             return;
         }
 
-        if (self.value.items.len == 0 and
+        if (self.value.items.len == 0 and !(self.composing and self.composition.items.len > 0) and
             (!self.focused or !self.enabled or self.placeholder_when_focused))
         {
             try appendText(doc, root, self.placeholder, .{ .color = self.placeholder_color, .dim = true });
@@ -517,6 +611,38 @@ pub const InputBox = struct {
         self.last_width = text_width;
 
         const start = self.view_start;
+        if (self.composing and self.composition.items.len > 0) {
+            const insert_start = @max(start, self.selectionStart());
+            const insert_end = @min(@max(self.selectionEnd(), insert_start), len);
+            if (insert_start > start) {
+                try self.appendValue(doc, root, self.value.items[start..insert_start], self.baseStyle());
+            }
+            const comp = self.composition.items;
+            const sel_s = @min(self.composition_sel_start, comp.len);
+            const sel_e = @min(@max(self.composition_sel_end, sel_s), comp.len);
+            const preedit_style: style_mod.Style = .{
+                .color = self.color,
+                .underline = true,
+                .underline_style = .single,
+            };
+            const active_clause_style: style_mod.Style = .{
+                .color = self.color,
+                .underline = true,
+                .underline_style = .double,
+            };
+            if (sel_e > sel_s) {
+                if (sel_s > 0) try appendText(doc, root, comp[0..sel_s], preedit_style);
+                try appendText(doc, root, comp[sel_s..sel_e], active_clause_style);
+                if (sel_e < comp.len) try appendText(doc, root, comp[sel_e..], preedit_style);
+            } else {
+                try appendText(doc, root, comp, preedit_style);
+            }
+            if (insert_end < len) {
+                try self.appendValue(doc, root, self.value.items[insert_end..], self.baseStyle());
+            }
+            return;
+        }
+
         if (self.hasSelection()) {
             const visible_start = @max(start, self.selectionStart());
             const visible_end = @min(self.selectionEnd(), len);
@@ -541,30 +667,141 @@ pub const InputBox = struct {
     fn updateTextCursor(self: *const InputBox, node: *Node) void {
         const doc = node.ownerDocument();
         const active = doc.focusedElement();
+        if (active != node or !self.focused or !self.enabled) {
+            doc.clearTextCursor(node);
+            doc.clearTextInputState(node);
+            return;
+        }
+
+        const sel_start = self.selectionStart();
+        const sel_end = self.selectionEnd();
+        const marked: ?dom.TextInputState.ByteRange = if (self.composing and self.composition.items.len > 0)
+            .{ .start = sel_start, .end = sel_start + self.composition.items.len }
+        else
+            null;
+
         if (self.multiline) {
-            if (active == node and self.focused and self.enabled and !self.hasSelection() and
+            if (!self.hasSelection() and
                 self.caret_visual_row >= self.scroll_y and
                 self.caret_visual_row < self.scroll_y + self.content_rows and
                 self.caret_visual_col < self.last_width)
             {
+                const rel_row = self.caret_visual_row - self.scroll_y;
                 doc.text_cursor = .{
                     .owner = node,
-                    .row = self.caret_visual_row - self.scroll_y,
+                    .row = rel_row,
                     .column = self.caret_visual_col,
                 };
+                const cell_w = doc.viewport.cell_width;
+                const cell_h = doc.viewport.cell_height;
+                const offset_x = cell_w.mulUsize(self.caret_visual_col);
+                const offset_y = cell_h.mulUsize(rel_row);
+                doc.setTextInputState(self.makeTextInputState(node, doc, offset_x, offset_y, cell_h, true, marked, sel_start, sel_end));
                 return;
             }
             doc.clearTextCursor(node);
+            doc.setTextInputState(self.makeTextInputState(node, doc, style_mod.LayoutUnit.zero, style_mod.LayoutUnit.zero, doc.viewport.cell_height, false, marked, sel_start, sel_end));
             return;
         }
-        if (active == node and self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
-            const column = self.measureValue(doc, self.value.items[self.view_start..self.cursor]);
+
+        const show_caret = (!self.hasSelection() or self.composing) and self.cursor >= self.view_start;
+        if (show_caret) {
+            const prefix_end = if (self.composing) sel_start else self.cursor;
+            const prefix = if (prefix_end >= self.view_start) self.value.items[self.view_start..prefix_end] else "";
+            const comp_caret_end = if (self.composing and self.composition.items.len > 0)
+                (if (self.composition_sel_end > 0) @min(self.composition_sel_end, self.composition.items.len) else self.composition.items.len)
+            else
+                0;
+            const comp_prefix = if (comp_caret_end > 0) self.composition.items[0..comp_caret_end] else "";
+
+            const column = self.measureValue(doc, prefix) + if (comp_prefix.len > 0) doc.measureText(comp_prefix) else 0;
             if (column < self.last_width) {
                 doc.text_cursor = .{ .owner = node, .column = column };
-                return;
+            } else {
+                doc.clearTextCursor(node);
             }
+
+            const font = text_engine.FontDesc.fromComputed(&doc.computedStyle(node));
+            const prefix_w = self.measureValueLogical(doc, font, prefix);
+            const comp_w = if (comp_prefix.len > 0) doc.measureTextLogical(font, comp_prefix) else style_mod.LayoutUnit.zero;
+            const line_h = if (doc.customTextEngine()) |eng| eng.fontMetrics(font).line_height else doc.viewport.cell_height;
+            doc.setTextInputState(self.makeTextInputState(
+                node,
+                doc,
+                prefix_w.add(comp_w),
+                style_mod.LayoutUnit.zero,
+                line_h,
+                true,
+                marked,
+                sel_start,
+                sel_end,
+            ));
+            return;
         }
         doc.clearTextCursor(node);
+        doc.setTextInputState(self.makeTextInputState(
+            node,
+            doc,
+            style_mod.LayoutUnit.zero,
+            style_mod.LayoutUnit.zero,
+            doc.viewport.cell_height,
+            false,
+            marked,
+            sel_start,
+            sel_end,
+        ));
+    }
+
+    fn makeTextInputState(
+        self: *const InputBox,
+        node: *Node,
+        doc: *const Document,
+        offset_x: style_mod.LayoutUnit,
+        offset_y: style_mod.LayoutUnit,
+        line_h: style_mod.LayoutUnit,
+        show_caret: bool,
+        marked: ?dom.TextInputState.ByteRange,
+        sel_start: usize,
+        sel_end: usize,
+    ) dom.TextInputState {
+        var caret_rect: style_mod.Rect = .{};
+        if (show_caret) {
+            const bounds = node.boundingRect();
+            if (!bounds.isEmpty()) {
+                const inset = doc.viewport.cell_width.mulUsize(self.textInset());
+                const w = if (doc.viewport.mode == .gui)
+                    style_mod.LayoutUnit.fromFloat(2.0)
+                else
+                    style_mod.LayoutUnit.one;
+                caret_rect = .{
+                    .x = bounds.x.add(inset).add(offset_x),
+                    .y = bounds.y.add(offset_y),
+                    .w = w,
+                    .h = if (line_h.raw > 0) line_h else doc.viewport.cell_height,
+                };
+            }
+        }
+        return .{
+            .owner = node,
+            .caret_rect = caret_rect,
+            .caret_offset_x = offset_x,
+            .caret_offset_y = offset_y,
+            .caret_height = line_h,
+            .use_content_offset = show_caret,
+            .marked_range = marked,
+            .selected_range = .{ .start = sel_start, .end = sel_end },
+        };
+    }
+
+    fn measureValueLogical(self: *const InputBox, doc: *const Document, font: text_engine.FontDesc, value: []const u8) style_mod.LayoutUnit {
+        if (value.len == 0) return style_mod.LayoutUnit.zero;
+        if (!self.password) return doc.measureTextLogical(font, value);
+        var count: usize = 0;
+        for (value) |byte| if (byte & 0xc0 != 0x80) {
+            count += 1;
+        };
+        const star_w = doc.measureTextLogical(font, "*");
+        return star_w.mulUsize(count);
     }
 
     /// Maps a pointer event inside the box to a byte caret. A press collapses
@@ -584,14 +821,20 @@ pub const InputBox = struct {
             },
             .down, .move => {
                 if (event.button != .left) return false;
-                const left = root.boundingRect().x.snap();
+                const bounds = root.boundingRect();
+                const left = bounds.x.snap();
+                const use_gui_coords = doc.viewport.mode == .gui and event.has_client_coords;
+                const content_left = bounds.x.add(doc.viewport.cell_width.mulUsize(self.textInset()));
                 // The text starts after the border and left padding.
                 const local = event.x -| (left + self.textInset());
 
                 if (event.kind == .down) {
                     self.mouse_selecting = true;
                     self.mouse_unit = null;
-                    const position = self.caretAtCell(doc, local);
+                    const position = if (use_gui_coords)
+                        self.caretAtLogicalX(doc, root, event.logicalX().sub(content_left))
+                    else
+                        self.caretAtCell(doc, local);
                     if (event.mods.shift) {
                         self.cursor = position;
                     } else {
@@ -622,7 +865,11 @@ pub const InputBox = struct {
                     return true;
                 }
 
-                if (event.x < left) {
+                const past_left = if (use_gui_coords)
+                    event.logicalX().raw < content_left.raw
+                else
+                    event.x < left;
+                if (past_left) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, -1);
                         self.applyMousePosition(self.caretAtCell(doc, 0));
@@ -631,7 +878,12 @@ pub const InputBox = struct {
                     }
                     return true;
                 }
-                if (self.last_width > 0 and local >= self.last_width) {
+                const right_edge = content_left.add(doc.viewport.cell_width.mulUsize(self.last_width));
+                const past_right = if (use_gui_coords)
+                    self.last_width > 0 and event.logicalX().raw >= right_edge.raw
+                else
+                    self.last_width > 0 and local >= self.last_width;
+                if (past_right) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, 1);
                         self.applyMousePosition(self.caretAtCell(doc, self.last_width));
@@ -641,7 +893,10 @@ pub const InputBox = struct {
                     return true;
                 }
 
-                const position = self.caretAtCell(doc, local);
+                const position = if (use_gui_coords)
+                    self.caretAtLogicalX(doc, root, event.logicalX().sub(content_left))
+                else
+                    self.caretAtCell(doc, local);
                 if (self.mouse_selecting) {
                     self.applyMousePosition(position);
                 } else {
@@ -1120,7 +1375,7 @@ pub const InputBox = struct {
     }
 
     fn handleChord(self: *InputBox, ch: u21, mods: Modifiers) bool {
-        if (!mods.ctrl or mods.alt) return false;
+        if (!(mods.ctrl or mods.meta) or mods.alt) return false;
         switch (ch) {
             'a', 'A' => self.select(null),
             'x', 'X' => self.cutSelection() catch {},
@@ -1195,21 +1450,53 @@ pub const InputBox = struct {
     fn cutSelection(self: *InputBox) !void {
         if (self.password) return;
         if (!self.hasSelection()) return;
-        const callback = self.on_copy orelse return;
         const start = self.selectionStart();
         const end = self.selectionEnd();
-        callback(self.callback_context, self.value.items[start..end]);
+        const slice = self.value.items[start..end];
+        if (self.on_copy) |callback| {
+            callback(self.callback_context, slice);
+        } else {
+            const doc = if (self.currentNode()) |node| node.ownerDocument() else null;
+            const support: *const selection.CopySupport = self.copy_support orelse if (doc) |d| d.copy_support else &.{};
+            const clipboard = (if (doc) |d| d.selection_clipboard else null) orelse support.clipboard orelse return;
+            clipboard.write(clipboard.context, slice) catch return;
+        }
         self.last_edit_group = .none;
         _ = try self.applyEdit(.delete, start, end, "");
         self.last_edit_group = .none;
     }
 
     fn pasteClipboard(self: *InputBox) !void {
-        const callback = self.on_paste orelse return;
-        const text = callback(self.callback_context) orelse return;
+        if (self.on_paste) |callback| {
+            const text = callback(self.callback_context) orelse return;
+            self.last_edit_group = .none;
+            try self.insertText(text);
+            self.last_edit_group = .none;
+            return;
+        }
+        const doc = if (self.currentNode()) |node| node.ownerDocument() else null;
+        const support: *const selection.CopySupport = self.copy_support orelse if (doc) |d| d.copy_support else &.{};
+        const clipboard = (if (doc) |d| d.selection_clipboard else null) orelse support.clipboard orelse return;
+        const read_fn = clipboard.read orelse return;
+        const owned = (read_fn(clipboard.context, self.allocator) catch return) orelse return;
+        defer self.allocator.free(owned);
         self.last_edit_group = .none;
-        try self.insertText(text);
+        try self.insertText(owned);
         self.last_edit_group = .none;
+    }
+
+    fn deleteToLineStart(self: *InputBox) !void {
+        const len = self.value.items.len;
+        if (self.cursor > len) self.cursor = len;
+        const start = self.selectionStart();
+        const end = self.selectionEnd();
+        if (start != end) {
+            _ = try self.applyEdit(.delete, start, end, "");
+            return;
+        }
+        const line_start = if (self.multiline) self.lineStartAt(self.cursor) else 0;
+        if (self.cursor <= line_start) return;
+        _ = try self.applyEdit(.delete, line_start, self.cursor, "");
     }
 
     fn insertText(self: *InputBox, text: []const u8) !void {
@@ -1442,6 +1729,22 @@ pub const InputBox = struct {
         self.view_start = @min(self.view_start, self.cursor);
     }
 
+    fn caretAtLogicalX(self: *const InputBox, doc: *Document, root: *const Node, local_x: style_mod.LayoutUnit) usize {
+        if (local_x.raw <= 0) return if (self.focused) self.view_start else 0;
+        const start = if (self.focused) self.view_start else 0;
+        const visible = self.value.items[start..];
+        if (visible.len == 0) return start;
+        const font = text_engine.FontDesc.fromComputed(&doc.computedStyle(root));
+        if (self.password) {
+            const star_w = doc.measureTextLogical(font, "*");
+            if (star_w.raw <= 0) return start;
+            const target_cells: usize = @intCast(@max(0, local_x.div(star_w).round()));
+            return self.caretAtCell(doc, target_cells);
+        }
+        const rel = doc.textEngine().byteIndexForX(font, visible, local_x);
+        return self.clampBoundary(start + rel);
+    }
+
     /// Byte caret for a visible cell offset. Tabs never reach the value (control
     /// bytes are filtered), but wide characters still need the nearest edge.
     fn caretAtCell(self: *const InputBox, doc: *Document, target: usize) usize {
@@ -1585,6 +1888,11 @@ fn onKey(context: ?*anyopaque, event: *KeyEvent) void {
     _ = self.handleKey(event);
 }
 
+fn onComposition(context: ?*anyopaque, event: *CompositionEvent) void {
+    const self: *InputBox = @ptrCast(@alignCast(context orelse return));
+    _ = self.handleComposition(event);
+}
+
 fn onMouse(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *InputBox = @ptrCast(@alignCast(context orelse return));
     if (self.handleMouse(event) and event.kind == .wheel) {
@@ -1608,7 +1916,12 @@ fn onFocus(context: ?*anyopaque, event: *FocusEvent) void {
 fn onBlur(context: ?*anyopaque, event: *FocusEvent) void {
     const self: *InputBox = @ptrCast(@alignCast(context orelse return));
     self.focused = false;
-    if (event.target) |node| node.ownerDocument().clearTextCursor(node);
+    self.clearCompositionState();
+    if (event.target) |node| {
+        const doc = node.ownerDocument();
+        doc.clearTextCursor(node);
+        doc.clearTextInputState(node);
+    }
     self.mouse_selecting = false;
     self.mouse_unit = null;
     self.last_edit_group = .none;

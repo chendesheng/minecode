@@ -357,6 +357,7 @@ pub const GeometryProvider = struct {
     clipped_bounding_rect: ?*const fn (context: *anyopaque, node: *const Node) Rect = null,
     element_from_point: ?*const fn (*anyopaque, usize, usize) ?*Node = null,
     text_column_at: ?*const fn (*anyopaque, *const Node, usize, usize) ?usize = null,
+    text_column_at_logical: ?*const fn (*anyopaque, *const Node, style_mod.LayoutUnit, style_mod.LayoutUnit) ?usize = null,
     list_marker: ?*const fn (*anyopaque, *const Node) []const u8 = null,
 };
 
@@ -420,8 +421,16 @@ pub const TextInputState = struct {
     pub const ByteRange = struct { start: usize = 0, end: usize = 0 };
 
     owner: *Node,
-    /// Caret rectangle in viewport logical coordinates (for IME candidate popup).
+    /// Caret rectangle in viewport logical coordinates (for IME candidate popup
+    /// and GUI caret painting).
     caret_rect: style_mod.Rect = .{},
+    /// Offset of the caret inside `owner`'s content box. When
+    /// `use_content_offset` is true, `Window.paintDisplayListInto` resolves
+    /// `caret_rect` from `owner`'s laid-out `contentRect()` after layout.
+    caret_offset_x: style_mod.LayoutUnit = style_mod.LayoutUnit.zero,
+    caret_offset_y: style_mod.LayoutUnit = style_mod.LayoutUnit.zero,
+    caret_height: style_mod.LayoutUnit = style_mod.LayoutUnit.zero,
+    use_content_offset: bool = false,
     /// Active marked (preedit) byte range in the control's text, if composing.
     marked_range: ?ByteRange = null,
     /// Current selection byte range in the control's text.
@@ -685,11 +694,11 @@ pub const Document = struct {
         errdefer images.deinit();
         const viewport = options.viewport orelse style_mod.ViewportMetrics.tui(options.cols, options.rows);
         const cols: usize = if (options.viewport != null)
-            @max(viewport.width.div(viewport.cell_width).snap(), 1)
+            @intCast(@max(viewport.width.div(viewport.cell_width).floor(), 1))
         else
             @max(options.cols, 1);
         const rows: usize = if (options.viewport != null)
-            @max(viewport.height.div(viewport.cell_height).snap(), 1)
+            @intCast(@max(viewport.height.div(viewport.cell_height).floor(), 1))
         else
             @max(options.rows, 1);
         return .{
@@ -732,8 +741,8 @@ pub const Document = struct {
             self.cols = @max(metrics.width.snap(), 1);
             self.rows = @max(metrics.height.snap(), 1);
         } else {
-            self.cols = @max(metrics.width.div(metrics.cell_width).snap(), 1);
-            self.rows = @max(metrics.height.div(metrics.cell_height).snap(), 1);
+            self.cols = @intCast(@max(metrics.width.div(metrics.cell_width).floor(), 1));
+            self.rows = @intCast(@max(metrics.height.div(metrics.cell_height).floor(), 1));
         }
     }
 
@@ -1544,6 +1553,14 @@ pub const Node = struct {
         return hit(provider.context, self, col, row);
     }
 
+    /// Map a logical viewport coordinate (GUI pixels) to a grapheme column in
+    /// this block's inline text using the active `TextEngine`.
+    pub fn textColumnAtLogical(self: *const Node, x: style_mod.LayoutUnit, y: style_mod.LayoutUnit) ?usize {
+        const provider = self.ownerDocument().geometry_provider orelse return null;
+        const hit = provider.text_column_at_logical orelse return null;
+        return hit(provider.context, self, x, y);
+    }
+
     /// Generated marker from the last layout, separate from DOM textContent.
     pub fn listMarker(self: *const Node) []const u8 {
         const provider = self.ownerDocument().geometry_provider orelse return "";
@@ -1922,8 +1939,13 @@ pub const Node = struct {
                     result.setBold(true);
                     if (metrics.mode == .gui) result.font_weight = .bold;
                 }
-                result.padding.left = metrics.cell_width;
-                result.padding.right = metrics.cell_width;
+                if (metrics.mode != .gui) {
+                    result.padding.left = metrics.cell_width;
+                    result.padding.right = metrics.cell_width;
+                }
+            },
+            .a => {
+                if (metrics.mode == .gui) result.pointer = .pointer;
             },
             .em => {
                 result.setItalic(true);
@@ -2361,6 +2383,31 @@ pub const Node = struct {
             }
             rare.tag_data = .{ .image_key = copy };
             _ = document.images.request(src, io);
+        } else if (self.rareData()) |rare| {
+            if (rare.tag_data) |existing| {
+                if (existing == .image_key) document.allocator.free(existing.image_key);
+            }
+            rare.tag_data = null;
+        }
+        try self.setAttribute("src", src);
+        document.notifyMutation(self, .style);
+    }
+
+    /// Loads an inline `data:` URL (such as an embedded SVG widget icon)
+    /// synchronously without requiring a `std.Io` handle.
+    pub fn setDataUrlSrc(self: *Node, src: []const u8) !void {
+        if (self.bits.kind != .element) return error.NotElement;
+        if (self.elementBits().tag != .img) return error.NotImage;
+        const document = self.ownerDocument();
+        const key = document.images.keyFor(src) catch null;
+        if (key) |resolved| {
+            const rare = try self.ensureRare();
+            const copy = try document.allocator.dupe(u8, resolved);
+            if (rare.tag_data) |existing| {
+                if (existing == .image_key) document.allocator.free(existing.image_key);
+            }
+            rare.tag_data = .{ .image_key = copy };
+            _ = document.images.requestDataUrl(src);
         } else if (self.rareData()) |rare| {
             if (rare.tag_data) |existing| {
                 if (existing == .image_key) document.allocator.free(existing.image_key);

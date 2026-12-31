@@ -321,3 +321,350 @@ test "GuiHost(Headless): Markdown-like scene with headings, lists, table, detail
     const p_rect = p.boundingRect();
     try std.testing.expect(h1_rect.floatH() > p_rect.floatH());
 }
+
+test "glyph atlas: skyline packing, padding, color separation, and reset on overflow" {
+    const allocator = std.testing.allocator;
+    var atlas = try ui.GlyphAtlas.init(allocator, 32, 32);
+    defer atlas.deinit();
+
+    const scale_q4 = ui.GlyphAtlas.quantizeScale(2.0);
+    const k1 = ui.glyph_atlas.GlyphKey{ .font_id = 1, .glyph_id = 42, .scale_q4 = scale_q4 };
+    const k2 = ui.glyph_atlas.GlyphKey{ .font_id = 1, .glyph_id = 43, .scale_q4 = scale_q4 };
+    const k3 = ui.glyph_atlas.GlyphKey{ .font_id = 2, .glyph_id = 99, .scale_q4 = scale_q4 };
+
+    const e1 = (try atlas.reserve(k1, .alpha8, 12, 14, 1, 12)).?;
+    const e2 = (try atlas.reserve(k2, .alpha8, 12, 14, 0, 12)).?;
+    try std.testing.expectEqual(ui.platform.types.AtlasKind.alpha8, e1.atlas_kind);
+    try std.testing.expectEqual(ui.platform.types.AtlasKind.alpha8, e2.atlas_kind);
+    // Packed side-by-side with 1px padding so regions never overlap.
+    try std.testing.expect(e2.x >= e1.x + e1.w + 1);
+    try std.testing.expectEqual(e1.x, atlas.get(k1).?.x);
+
+    // Color glyph goes to the separate BGRA8 page.
+    const e3 = (try atlas.reserve(k3, .bgra8, 16, 16, 0, 14)).?;
+    try std.testing.expectEqual(ui.platform.types.AtlasKind.bgra8, e3.atlas_kind);
+    try std.testing.expectEqual(@as(u16, 0), e3.x);
+    try std.testing.expectEqual(@as(u16, 0), e3.y);
+
+    // Oversized glyph fails packing cleanly, then reset() clears cache so fresh entries fit.
+    const k_big = ui.glyph_atlas.GlyphKey{ .font_id = 1, .glyph_id = 50, .scale_q4 = scale_q4 };
+    try std.testing.expectEqual(@as(?ui.glyph_atlas.CachedGlyph, null), try atlas.reserve(k_big, .alpha8, 24, 24, 0, 20));
+    try atlas.reset();
+    try std.testing.expectEqual(@as(?ui.glyph_atlas.CachedGlyph, null), atlas.get(k1));
+    const after_reset = (try atlas.reserve(k_big, .alpha8, 24, 24, 0, 20)).?;
+    try std.testing.expectEqual(@as(u16, 0), after_reset.x);
+}
+
+test "utf8_utf16: round-trip and offset mapping for ASCII, CJK, and emoji surrogate pairs" {
+    const allocator = std.testing.allocator;
+    const conv = ui.platform.utf8_utf16;
+    const sample = "Hi你好🚀!";
+
+    const u16s = try conv.utf8ToUtf16(allocator, sample);
+    defer allocator.free(u16s);
+    // 'H'(1) 'i'(1) '你'(1) '好'(1) '🚀'(2 surrogate units) '!'(1) = 7 UTF-16 code units.
+    try std.testing.expectEqual(@as(usize, 7), u16s.len);
+
+    const back = try conv.utf16ToUtf8(allocator, u16s);
+    defer allocator.free(back);
+    try std.testing.expectEqualStrings(sample, back);
+
+    // Byte offsets: "Hi" = 2, "你" = 3 (5), "好" = 3 (8), "🚀" = 4 (12), "!" = 1 (13).
+    try std.testing.expectEqual(@as(usize, 2), conv.utf8OffsetToUtf16(sample, 2));
+    try std.testing.expectEqual(@as(usize, 3), conv.utf8OffsetToUtf16(sample, 5));
+    try std.testing.expectEqual(@as(usize, 4), conv.utf8OffsetToUtf16(sample, 8));
+    try std.testing.expectEqual(@as(usize, 6), conv.utf8OffsetToUtf16(sample, 12));
+    try std.testing.expectEqual(@as(usize, 7), conv.utf8OffsetToUtf16(sample, 13));
+
+    try std.testing.expectEqual(@as(usize, 2), conv.utf16OffsetToUtf8(sample, 2));
+    try std.testing.expectEqual(@as(usize, 5), conv.utf16OffsetToUtf8(sample, 3));
+    try std.testing.expectEqual(@as(usize, 8), conv.utf16OffsetToUtf8(sample, 4));
+    // Mid-surrogate unit snaps cleanly without splitting the 4-byte emoji.
+    try std.testing.expectEqual(@as(usize, 12), conv.utf16OffsetToUtf8(sample, 6));
+    try std.testing.expectEqual(@as(usize, 13), conv.utf16OffsetToUtf8(sample, 7));
+}
+
+test "InputBox: IME composition, single undo step, Cmd shortcuts, clipboard, and GUI caret rect" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "InputBox GUI", .width = 600, .height = 200 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(12),
+    });
+    doc.setRoot(root);
+
+    var input = ui.InputBox.init(allocator);
+    defer input.deinit();
+    try input.setValue("hello ");
+    input.focused = true;
+
+    const node = try input.build(doc, 40);
+    _ = try root.appendChild(node);
+    try std.testing.expect(doc.focus(node));
+
+    // IME composition start -> update -> end commits as a single undoable step.
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .start } });
+    try std.testing.expect(input.isComposing());
+
+    host.dispatchOsEvent(.{ .composition = .{
+        .kind = .update,
+        .data = "nihao",
+        .selected_start = 2,
+        .selected_end = 5,
+    } });
+    try std.testing.expect(input.isComposing());
+    try std.testing.expectEqualStrings("nihao", input.compositionText());
+    try std.testing.expectEqualStrings("hello ", input.getValue());
+
+    // Caret rect resolves inside the laid-out input box and includes preedit text.
+    _ = try host.renderFrame();
+    const ime_state = doc.textInputState().?;
+    try std.testing.expect(ime_state.marked_range != null);
+    try std.testing.expect(ime_state.caret_rect.floatX() > 12.0);
+    try std.testing.expect(ime_state.caret_rect.floatH() > 0.0);
+
+    host.dispatchOsEvent(.{ .composition = .{ .kind = .end, .data = "你好" } });
+    try std.testing.expect(!input.isComposing());
+    try std.testing.expectEqualStrings("hello 你好", input.getValue());
+
+    // Cmd+Z undoes the entire committed composition in one step.
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'z' }, .mods = .{ .meta = true } } });
+    try std.testing.expectEqualStrings("hello ", input.getValue());
+
+    // Cmd+Shift+Z redoes it.
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'z' }, .mods = .{ .meta = true, .shift = true } } });
+    try std.testing.expectEqualStrings("hello 你好", input.getValue());
+
+    // Cmd+A, Cmd+C, Cmd+Backspace, Cmd+V round-trip through GuiHost clipboard.
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'a' }, .mods = .{ .meta = true } } });
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'c' }, .mods = .{ .meta = true } } });
+    host.dispatchOsEvent(.{ .key = .{ .key = .backspace, .mods = .{ .meta = true } } });
+    try std.testing.expectEqualStrings("", input.getValue());
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'v' }, .mods = .{ .meta = true } } });
+    try std.testing.expectEqualStrings("hello 你好", input.getValue());
+}
+
+test "macOS CoreText native backend: font resolution, shaping, caret hit-test, and glyph rasterization" {
+    if (!ui.platform.native_gui_enabled) return;
+
+    const allocator = std.testing.allocator;
+    var text = try ui.platform.Native.Text.init(allocator);
+    defer text.deinit();
+
+    const eng = text.textEngine();
+    const font = ui.FontDesc{ .family = .system_ui, .size_px = 15.0 };
+    const metrics = eng.fontMetrics(font);
+    try std.testing.expect(metrics.ascent.toFloat() > 0.0);
+    try std.testing.expect(metrics.line_height.toFloat() >= 15.0);
+
+    const sample = "Hello 你好 🚀";
+    const shaped = try eng.shapeFragment(allocator, font, sample);
+    defer allocator.free(shaped.glyphs);
+    try std.testing.expect(shaped.glyphs.len > 0);
+    try std.testing.expect(shaped.width.toFloat() > 0.0);
+
+    // Caret offset round-trips through hit testing for ASCII and CJK boundaries.
+    const x_hello = eng.caretOffsetForByte(font, sample, 6);
+    try std.testing.expectEqual(@as(usize, 6), eng.byteIndexForX(font, sample, x_hello));
+
+    // Rasterize first shaped glyph at Retina 2x scale.
+    const first = shaped.glyphs[0];
+    var bmp = try text.rasterizeGlyph(allocator, first.font_id, first.glyph_id, 2.0);
+    defer bmp.deinit(allocator);
+    try std.testing.expect(bmp.width > 0 and bmp.height > 0);
+    try std.testing.expect(bmp.pixels.len > 0);
+}
+
+test "GuiHost(Headless): proportional drag text selection, highlight DisplayList, and Cmd+C copy" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Selection GUI", .width = 640, .height = 300 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(16),
+        .user_select = .text,
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+
+    const p = try doc.createElement(.p);
+    _ = try p.appendText("Hello proportional world");
+    _ = try root.appendChild(p);
+
+    const before_list = try host.renderFrame();
+    const fills_before = before_list.countKind(.fill_rect);
+
+    // Double-click inside "proportional" (around x = 16 + width("Hello pro")) selects the word.
+    const p_rect = p.boundingRect();
+    const font = ui.FontDesc{ .family = .system_ui, .size_px = 14.0 };
+    const click_x: f32 = @floatCast(p_rect.floatX() + doc.measureTextLogical(font, "Hello pro").toFloat());
+    const click_y: f32 = @floatCast(p_rect.floatY() + p_rect.floatH() * 0.5);
+
+    host.dispatchOsEvent(.{ .mouse = .{
+        .kind = .down,
+        .button = .left,
+        .client_x = click_x,
+        .client_y = click_y,
+        .has_client_coords = true,
+        .detail = 2,
+    } });
+    host.dispatchOsEvent(.{ .mouse = .{
+        .kind = .up,
+        .button = .left,
+        .client_x = click_x,
+        .client_y = click_y,
+        .has_client_coords = true,
+        .detail = 2,
+    } });
+
+    // Selection emits a highlight fill_rect in the GUI DisplayList.
+    const after_list = try host.renderFrame();
+    try std.testing.expect(after_list.countKind(.fill_rect) > fills_before);
+
+    // Cmd+C copies the exact selected word into the host clipboard.
+    host.dispatchOsEvent(.{ .key = .{ .key = .{ .char = 'c' }, .mods = .{ .meta = true } } });
+    const copied = (try host.clipboardRead(allocator)).?;
+    defer allocator.free(copied);
+    try std.testing.expectEqualStrings("proportional", copied);
+}
+
+test "GuiHost(Headless): ScrollView wheel scrolling and GUI track hit coordinates" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "ScrollView GUI", .width = 400, .height = 240 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    var sv: ui.ScrollView = undefined;
+    try sv.init(doc, root, .{
+        .width = doc.cols,
+        .height = doc.rows,
+        .content_height = doc.rows * 3,
+    });
+    for (0..doc.rows * 3) |_| {
+        const line = try doc.createElement(.p);
+        _ = try line.appendText("Scrollable markdown paragraph line");
+        _ = try sv.contentNode().appendChild(line);
+    }
+
+    _ = try host.renderFrame();
+    try std.testing.expect(sv.hasVerticalScrollbar());
+    try std.testing.expectEqual(@as(usize, 0), sv.scrollTop());
+
+    host.dispatchOsEvent(.{ .mouse = .{
+        .kind = .wheel,
+        .client_x = 100,
+        .client_y = 100,
+        .has_client_coords = true,
+        .delta_y = 3,
+    } });
+    try std.testing.expectEqual(@as(usize, 3), sv.scrollTop());
+}
+
+test "GuiHost(Headless): pre preserves newlines, table cells fit code pills, and links open URLs" {
+    const allocator = std.testing.allocator;
+    const Host = ui.GuiHost(ui.HeadlessPlatform);
+    const host = try Host.create(allocator, .{ .title = "Markdown Fixes", .width = 640, .height = 480 });
+    defer host.destroy();
+
+    const doc = host.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .padding = ui.EdgeDecl.allPx(16),
+        .font_family = .system_ui,
+        .font_size = 14.0,
+    });
+    doc.setRoot(root);
+
+    // 1. `<pre>` preserves explicit `\n` newlines on distinct vertical lines.
+    const pre = try doc.createElement(.pre);
+    try pre.setStyle(.{ .white_space = .pre_wrap });
+    const code = try doc.createElement(.code);
+    _ = try code.appendText("line1();\nline2();\nline3();");
+    _ = try pre.appendChild(code);
+    _ = try root.appendChild(pre);
+
+    // 2. Table cell with monospace inline `<code>` pill does not overflow its column.
+    const tbl = try doc.createElement(.table);
+    const tbody = try doc.createElement(.tbody);
+    const tr = try doc.createElement(.tr);
+    const td1 = try doc.createElement(.td);
+    const pill = try doc.createElement(.code);
+    try pill.setStyle(.{ .padding = .{ .left = 4, .right = 4, .unit = .px }, .font_size = 13.0 });
+    _ = try pill.appendText("renders");
+    _ = try td1.appendChild(pill);
+    const td2 = try doc.createElement(.td);
+    _ = try td2.appendText("nicely");
+    _ = try tr.appendChild(td1);
+    _ = try tr.appendChild(td2);
+    _ = try tbody.appendChild(tr);
+    _ = try tbl.appendChild(tbody);
+    _ = try root.appendChild(tbl);
+
+    // 3. `<a href="...">` has pointing-hand cursor on hover and opens URL on click.
+    const p = try doc.createElement(.p);
+    const link = try doc.createElement(.a);
+    try link.setAttribute("href", "https://example.com");
+    _ = try link.appendText("Open docs");
+    _ = try p.appendChild(link);
+    _ = try root.appendChild(p);
+
+    const list = try host.renderFrame();
+
+    // Verify `<pre>` produced 3 text commands on strictly increasing Y coordinates.
+    var pre_ys: [3]f64 = undefined;
+    var pre_count: usize = 0;
+    for (list.items()) |cmd| {
+        if (cmd == .draw_text) {
+            const t = cmd.draw_text;
+            if (std.mem.startsWith(u8, t.text, "line")) {
+                try std.testing.expect(pre_count < 3);
+                pre_ys[pre_count] = t.y.toFloat();
+                pre_count += 1;
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 3), pre_count);
+    try std.testing.expect(pre_ys[1] > pre_ys[0]);
+    try std.testing.expect(pre_ys[2] > pre_ys[1]);
+
+    // Verify `renders` pill stays inside td1's bounding box.
+    const td1_rect = td1.boundingRect();
+    const pill_rect = pill.boundingRect();
+    try std.testing.expect(pill_rect.floatRight() <= td1_rect.floatRight() + 0.5);
+
+    // Verify hovering link sets `.pointer` cursor and clicking opens the URL.
+    const link_rect = link.boundingRect();
+    const lx: f32 = @floatCast(link_rect.floatX() + link_rect.floatW() * 0.5);
+    const ly: f32 = @floatCast(link_rect.floatY() + link_rect.floatH() * 0.5);
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .move, .client_x = lx, .client_y = ly, .has_client_coords = true } });
+    try std.testing.expectEqual(ui.Pointer.pointer, host.native_window.cursor);
+
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .down, .button = .left, .client_x = lx, .client_y = ly, .has_client_coords = true, .detail = 1 } });
+    host.dispatchOsEvent(.{ .mouse = .{ .kind = .up, .button = .left, .client_x = lx, .client_y = ly, .has_client_coords = true, .detail = 1 } });
+    try std.testing.expectEqualStrings("https://example.com", host.app.last_opened_url.?);
+}

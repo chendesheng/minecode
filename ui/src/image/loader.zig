@@ -327,6 +327,44 @@ pub const Store = struct {
         return if (self.entries.contains(resolved)) .ready else .failed;
     }
 
+    /// Synchronously decodes and caches an inline `data:` URL (such as an
+    /// embedded SVG icon) without requiring a `std.Io` handle.
+    pub fn requestDataUrl(self: *Store, src: []const u8) Status {
+        const key = self.keyFor(src) catch return .failed;
+        const resolved = key orelse return .failed;
+        if (!std.mem.startsWith(u8, resolved, "data:")) return .failed;
+        if (self.entries.contains(resolved)) return .ready;
+        if (self.loading.contains(resolved)) return .loading;
+        if (self.failed.contains(resolved)) return .failed;
+
+        const owned_key = self.allocator.dupe(u8, resolved) catch return .failed;
+        self.loading.put(self.allocator, owned_key, {}) catch {
+            self.allocator.free(owned_key);
+            return .failed;
+        };
+
+        const bytes = decodeDataUrl(self.allocator, resolved) catch {
+            self.failLoading(owned_key);
+            self.markFailed(resolved);
+            return .failed;
+        };
+        defer self.allocator.free(bytes);
+
+        const decoded = decode.decodeForDisplay(self.allocator, bytes) catch |err| switch (err) {
+            error.OutOfMemory => {
+                self.failLoading(owned_key);
+                return .failed;
+            },
+            else => {
+                self.failLoading(owned_key);
+                self.markFailed(resolved);
+                return .failed;
+            },
+        };
+        self.finish(owned_key, resolved, decoded);
+        return if (self.entries.contains(resolved)) .ready else .failed;
+    }
+
     /// Uploads the entry on the terminal runtime when needed and returns the
     /// kitty image id, or 0 when the terminal cannot render images.
     pub fn ensureUploaded(self: *Store, entry: *Entry) !u32 {

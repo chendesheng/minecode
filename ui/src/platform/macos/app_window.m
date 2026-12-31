@@ -1,0 +1,682 @@
+#import "macos_bridge.h"
+
+#import <AppKit/AppKit.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <dispatch/dispatch.h>
+#import <stdlib.h>
+#import <string.h>
+
+@class UiMetalView;
+@class UiWindowDelegate;
+
+struct UiMacApp {
+    UiMacCallbacks callbacks;
+    bool stopped;
+};
+
+struct UiMacWindow {
+    UiMacApp *app;
+    NSWindow *ns_window;
+    UiMetalView *view;
+    UiWindowDelegate *delegate;
+};
+
+static uint8_t convert_mods(NSEventModifierFlags flags) {
+    uint8_t mods = 0;
+    if (flags & NSEventModifierFlagShift)   mods |= UI_MAC_MOD_SHIFT;
+    if (flags & NSEventModifierFlagControl) mods |= UI_MAC_MOD_CTRL;
+    if (flags & NSEventModifierFlagOption)  mods |= UI_MAC_MOD_ALT;
+    if (flags & NSEventModifierFlagCommand) mods |= UI_MAC_MOD_META;
+    return mods;
+}
+
+static NSCursor *cursor_for_pointer(uint8_t pointer_id) {
+    // Matches `ui.style.Pointer` enum order.
+    switch (pointer_id) {
+        case 0:  return [NSCursor arrowCursor]; // default
+        case 1:  return [NSCursor dragLinkCursor]; // alias
+        case 2:  return [NSCursor crosshairCursor]; // cell
+        case 3:  return [NSCursor dragCopyCursor]; // copy
+        case 4:  return [NSCursor crosshairCursor]; // crosshair
+        case 5:  return [NSCursor resizeRightCursor]; // e_resize
+        case 6:  return [NSCursor resizeLeftRightCursor]; // ew_resize
+        case 7:  return [NSCursor openHandCursor]; // grab
+        case 8:  return [NSCursor closedHandCursor]; // grabbing
+        case 11: return [NSCursor resizeUpCursor]; // n_resize
+        case 15: return [NSCursor operationNotAllowedCursor]; // no_drop
+        case 16: return [NSCursor operationNotAllowedCursor]; // not_allowed
+        case 17: return [NSCursor resizeUpDownCursor]; // ns_resize
+        case 20: return [NSCursor pointingHandCursor]; // pointer
+        case 22: return [NSCursor resizeDownCursor]; // s_resize
+        case 25: return [NSCursor IBeamCursor]; // text
+        case 26: return [NSCursor IBeamCursorForVerticalLayout]; // vertical_text
+        case 27: return [NSCursor resizeLeftCursor]; // w_resize
+        default: return [NSCursor arrowCursor];
+    }
+}
+
+static bool is_control_or_nav_keycode(uint16_t kc) {
+    switch (kc) {
+        case 36:  // Return
+        case 48:  // Tab
+        case 51:  // Backspace
+        case 53:  // Escape
+        case 76:  // Keypad Enter
+        case 115: // Home
+        case 116: // PageUp
+        case 117: // Forward Delete
+        case 119: // End
+        case 121: // PageDown
+        case 123: // Left
+        case 124: // Right
+        case 125: // Down
+        case 126: // Up
+        case 122: // F1
+        case 120: // F2
+        case 99:  // F3
+        case 118: // F4
+        case 96:  // F5
+        case 97:  // F6
+        case 98:  // F7
+        case 100: // F8
+        case 101: // F9
+        case 109: // F10
+        case 103: // F11
+        case 111: // F12
+            return true;
+        default:
+            return false;
+    }
+}
+
+@interface UiMetalView : NSView <NSTextInputClient>
+@property (nonatomic, assign) UiMacWindow *owner;
+@property (nonatomic, strong) NSTrackingArea *trackingArea;
+@property (nonatomic, assign) uint8_t currentPointer;
+@property (nonatomic, assign) bool imeEnabled;
+@property (nonatomic, assign) NSRect imeCursorRect;
+@property (nonatomic, strong) NSMutableString *markedText;
+@property (nonatomic, assign) NSRange markedSelectedRange;
+@property (nonatomic, assign) bool redrawScheduled;
+- (void)scheduleRedraw;
+- (void)cancelMarked;
+@end
+
+@implementation UiMetalView
+
+- (instancetype)initWithFrame:(NSRect)frame owner:(UiMacWindow *)owner {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _owner = owner;
+        _currentPointer = 0;
+        _imeEnabled = false;
+        _imeCursorRect = NSMakeRect(0, 0, 2, 16);
+        _markedText = [[NSMutableString alloc] init];
+        _markedSelectedRange = NSMakeRange(0, 0);
+        self.wantsLayer = YES;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+    }
+    return self;
+}
+
+- (CALayer *)makeBackingLayer {
+    CAMetalLayer *layer = [CAMetalLayer layer];
+    layer.contentsScale = self.window ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
+    return layer;
+}
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.trackingArea) {
+        [self removeTrackingArea:self.trackingArea];
+    }
+    NSTrackingAreaOptions opts = NSTrackingMouseMoved |
+                                 NSTrackingMouseEnteredAndExited |
+                                 NSTrackingCursorUpdate |
+                                 NSTrackingActiveInKeyWindow |
+                                 NSTrackingInVisibleRect;
+    self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:self.trackingArea];
+}
+
+- (void)cursorUpdate:(NSEvent *)event {
+    (void)event;
+    [cursor_for_pointer(self.currentPointer) set];
+}
+
+- (void)scheduleRedraw {
+    if (self.redrawScheduled) return;
+    self.redrawScheduled = YES;
+    __weak UiMetalView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UiMetalView *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.redrawScheduled = NO;
+        UiMacWindow *w = strongSelf.owner;
+        if (w && w->app && w->app->callbacks.on_redraw) {
+            w->app->callbacks.on_redraw(w->app->callbacks.context);
+        }
+    });
+}
+
+- (void)cancelMarked {
+    if (self.markedText.length > 0) {
+        [self.markedText setString:@""];
+        self.markedSelectedRange = NSMakeRange(0, 0);
+        [[self inputContext] discardMarkedText];
+        if (self.owner && self.owner->app && self.owner->app->callbacks.on_ime_unmark) {
+            self.owner->app->callbacks.on_ime_unmark(self.owner->app->callbacks.context);
+        }
+    }
+}
+
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self notifyResize];
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [self notifyResize];
+}
+
+- (void)notifyResize {
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app) return;
+    CGFloat scale = self.window ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
+    if (scale <= 0.0) scale = 1.0;
+    NSSize bounds = self.bounds.size;
+    CAMetalLayer *ml = (CAMetalLayer *)self.layer;
+    ml.contentsScale = scale;
+    ml.drawableSize = CGSizeMake(fmax(bounds.width * scale, 1.0), fmax(bounds.height * scale, 1.0));
+    if (w->app->callbacks.on_resize) {
+        w->app->callbacks.on_resize(w->app->callbacks.context, (float)bounds.width, (float)bounds.height, (float)scale);
+    }
+}
+
+// --- Mouse Events ---
+
+- (void)dispatchMouse:(NSEvent *)event kind:(uint8_t)kind button:(uint8_t)button {
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_mouse) return;
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    uint8_t mods = convert_mods(event.modifierFlags);
+    uint32_t clicks = (kind == UI_MAC_MOUSE_DOWN || kind == UI_MAC_MOUSE_UP) ? (uint32_t)event.clickCount : 0;
+    w->app->callbacks.on_mouse(
+        w->app->callbacks.context,
+        kind,
+        button,
+        (float)pt.x,
+        (float)pt.y,
+        mods,
+        clicks,
+        0.0f,
+        0.0f,
+        false
+    );
+}
+
+- (void)mouseDown:(NSEvent *)event      { [self dispatchMouse:event kind:UI_MAC_MOUSE_DOWN button:UI_MAC_BTN_LEFT]; }
+- (void)mouseUp:(NSEvent *)event        { [self dispatchMouse:event kind:UI_MAC_MOUSE_UP   button:UI_MAC_BTN_LEFT]; }
+- (void)mouseDragged:(NSEvent *)event   { [self dispatchMouse:event kind:UI_MAC_MOUSE_MOVE button:UI_MAC_BTN_LEFT]; }
+- (void)rightMouseDown:(NSEvent *)event { [self dispatchMouse:event kind:UI_MAC_MOUSE_DOWN button:UI_MAC_BTN_RIGHT]; }
+- (void)rightMouseUp:(NSEvent *)event   { [self dispatchMouse:event kind:UI_MAC_MOUSE_UP   button:UI_MAC_BTN_RIGHT]; }
+- (void)rightMouseDragged:(NSEvent *)ev { [self dispatchMouse:ev    kind:UI_MAC_MOUSE_MOVE button:UI_MAC_BTN_RIGHT]; }
+- (void)otherMouseDown:(NSEvent *)event { [self dispatchMouse:event kind:UI_MAC_MOUSE_DOWN button:UI_MAC_BTN_MIDDLE]; }
+- (void)otherMouseUp:(NSEvent *)event   { [self dispatchMouse:event kind:UI_MAC_MOUSE_UP   button:UI_MAC_BTN_MIDDLE]; }
+- (void)otherMouseDragged:(NSEvent *)ev { [self dispatchMouse:ev    kind:UI_MAC_MOUSE_MOVE button:UI_MAC_BTN_MIDDLE]; }
+- (void)mouseMoved:(NSEvent *)event     { [self dispatchMouse:event kind:UI_MAC_MOUSE_MOVE button:UI_MAC_BTN_NONE]; }
+
+- (void)scrollWheel:(NSEvent *)event {
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_mouse) return;
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    uint8_t mods = convert_mods(event.modifierFlags);
+    bool precise = event.hasPreciseScrollingDeltas;
+    // Flip sign so positive delta scrolls down/right (matching browser/DOM WheelEvent).
+    float dx = -(float)event.scrollingDeltaX;
+    float dy = -(float)event.scrollingDeltaY;
+    w->app->callbacks.on_mouse(
+        w->app->callbacks.context,
+        UI_MAC_MOUSE_WHEEL,
+        UI_MAC_BTN_NONE,
+        (float)pt.x,
+        (float)pt.y,
+        mods,
+        0,
+        dx,
+        dy,
+        precise
+    );
+}
+
+// --- Keyboard & IME (NSTextInputClient) ---
+
+- (void)keyDown:(NSEvent *)event {
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_key) return;
+
+    uint8_t mods = convert_mods(event.modifierFlags);
+    uint16_t kc = event.keyCode;
+    bool composing = (self.markedText.length > 0);
+    bool has_cmd_or_ctrl = (mods & (UI_MAC_MOD_META | UI_MAC_MOD_CTRL)) != 0;
+    bool special = is_control_or_nav_keycode(kc);
+
+    // When IME is active (marked text in progress), let NSTextInputContext process
+    // every non-Cmd key so Backspace/Return/Arrows/Digits drive the IME candidate box.
+    if (composing && !has_cmd_or_ctrl) {
+        [self interpretKeyEvents:@[event]];
+        return;
+    }
+
+    // When a text input owns focus and this is a character-producing key without
+    // Cmd/Ctrl, route through interpretKeyEvents: so dead keys, press-and-hold
+    // accents, and CJK/Emoji IMEs work natively without double-inserting.
+    if (self.imeEnabled && !has_cmd_or_ctrl && !special) {
+        [self interpretKeyEvents:@[event]];
+        return;
+    }
+
+    NSString *chars = event.charactersIgnoringModifiers ?: @"";
+    const char *utf8 = [chars UTF8String];
+    size_t utf8_len = utf8 ? strlen(utf8) : 0;
+    bool consumed = w->app->callbacks.on_key(
+        w->app->callbacks.context,
+        false,
+        kc,
+        mods,
+        event.isARepeat,
+        composing,
+        (const uint8_t *)utf8,
+        utf8_len
+    );
+    if (!consumed && self.imeEnabled && !has_cmd_or_ctrl) {
+        [self interpretKeyEvents:@[event]];
+    }
+}
+
+- (void)keyUp:(NSEvent *)event {
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_key) return;
+    NSString *chars = event.charactersIgnoringModifiers ?: @"";
+    const char *utf8 = [chars UTF8String];
+    size_t utf8_len = utf8 ? strlen(utf8) : 0;
+    w->app->callbacks.on_key(
+        w->app->callbacks.context,
+        true,
+        event.keyCode,
+        convert_mods(event.modifierFlags),
+        false,
+        self.markedText.length > 0,
+        (const uint8_t *)utf8,
+        utf8_len
+    );
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    NSString *str = [string isKindOfClass:[NSAttributedString class]]
+        ? [(NSAttributedString *)string string]
+        : (NSString *)string;
+    [self.markedText setString:@""];
+    self.markedSelectedRange = NSMakeRange(0, 0);
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_ime_insert) return;
+    const char *utf8 = [str UTF8String];
+    size_t len = utf8 ? strlen(utf8) : 0;
+    w->app->callbacks.on_ime_insert(w->app->callbacks.context, (const uint8_t *)utf8, len);
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    NSString *str = [string isKindOfClass:[NSAttributedString class]]
+        ? [(NSAttributedString *)string string]
+        : (NSString *)string;
+    [self.markedText setString:str ?: @""];
+    self.markedSelectedRange = selectedRange;
+    UiMacWindow *w = self.owner;
+    if (!w || !w->app || !w->app->callbacks.on_ime_marked) return;
+    const char *utf8 = [self.markedText UTF8String];
+    size_t len = utf8 ? strlen(utf8) : 0;
+    w->app->callbacks.on_ime_marked(
+        w->app->callbacks.context,
+        (const uint8_t *)utf8,
+        len,
+        (uint32_t)selectedRange.location,
+        (uint32_t)selectedRange.length
+    );
+}
+
+- (void)unmarkText {
+    [self.markedText setString:@""];
+    self.markedSelectedRange = NSMakeRange(0, 0);
+    UiMacWindow *w = self.owner;
+    if (w && w->app && w->app->callbacks.on_ime_unmark) {
+        w->app->callbacks.on_ime_unmark(w->app->callbacks.context);
+    }
+}
+
+- (NSRange)selectedRange {
+    return NSMakeRange(0, 0);
+}
+
+- (NSRange)markedRange {
+    if (self.markedText.length == 0) return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(0, self.markedText.length);
+}
+
+- (BOOL)hasMarkedText {
+    return self.markedText.length > 0;
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    (void)range;
+    (void)actualRange;
+    return nil;
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText {
+    return @[];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    (void)range;
+    if (actualRange) *actualRange = NSMakeRange(0, 0);
+    NSRect winRect = [self convertRect:self.imeCursorRect toView:nil];
+    if (!self.window) return winRect;
+    return [self.window convertRectToScreen:winRect];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    (void)point;
+    return 0;
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+    (void)selector;
+    // Navigation/editing commands are handled via DOM keyDown before interpretKeyEvents.
+}
+
+@end
+
+@interface UiWindowDelegate : NSObject <NSWindowDelegate>
+@property (nonatomic, assign) UiMacWindow *owner;
+@end
+
+@implementation UiWindowDelegate
+
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    UiMacWindow *w = self.owner;
+    if (w && w->app && w->app->callbacks.on_close) {
+        w->app->callbacks.on_close(w->app->callbacks.context);
+    }
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    (void)notification;
+    UiMacWindow *w = self.owner;
+    if (w && w->app && w->app->callbacks.on_focus) {
+        w->app->callbacks.on_focus(w->app->callbacks.context, true);
+    }
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    UiMacWindow *w = self.owner;
+    if (w && w->view) [w->view cancelMarked];
+    if (w && w->app && w->app->callbacks.on_focus) {
+        w->app->callbacks.on_focus(w->app->callbacks.context, false);
+    }
+}
+
+@end
+
+// --- C API ---
+
+UiMacApp *ui_mac_app_create(UiMacCallbacks callbacks) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        UiMacApp *app = (UiMacApp *)calloc(1, sizeof(UiMacApp));
+        if (!app) return NULL;
+        app->callbacks = callbacks;
+        app->stopped = false;
+        return app;
+    }
+}
+
+void ui_mac_app_destroy(UiMacApp *app) {
+    free(app);
+}
+
+void ui_mac_app_run(UiMacApp *app) {
+    if (!app) return;
+    @autoreleasepool {
+        [NSApp finishLaunching];
+        [NSApp activateIgnoringOtherApps:YES];
+        // Pump NSApp event loop until ui_mac_app_stop() sets app->stopped.
+        while (!app->stopped) {
+            @autoreleasepool {
+                NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                                    untilDate:[NSDate distantFuture]
+                                                       inMode:NSDefaultRunLoopMode
+                                                      dequeue:YES];
+                if (event) {
+                    [NSApp sendEvent:event];
+                    [NSApp updateWindows];
+                }
+            }
+        }
+    }
+}
+
+void ui_mac_app_stop(UiMacApp *app) {
+    if (!app) return;
+    app->stopped = true;
+    @autoreleasepool {
+        NSEvent *dummy = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                            location:NSZeroPoint
+                                       modifierFlags:0
+                                           timestamp:0
+                                        windowNumber:0
+                                             context:nil
+                                             subtype:0
+                                               data1:0
+                                               data2:0];
+        [NSApp postEvent:dummy atStart:YES];
+    }
+}
+
+void ui_mac_app_wake(UiMacApp *app) {
+    if (!app) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (app->callbacks.on_wake) {
+            app->callbacks.on_wake(app->callbacks.context);
+        }
+    });
+}
+
+uint8_t *ui_mac_clipboard_read(size_t *out_len) {
+    if (out_len) *out_len = 0;
+    @autoreleasepool {
+        NSString *str = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+        if (!str) return NULL;
+        const char *utf8 = [str UTF8String];
+        if (!utf8) return NULL;
+        size_t len = strlen(utf8);
+        uint8_t *copy = (uint8_t *)malloc(len);
+        if (!copy) return NULL;
+        memcpy(copy, utf8, len);
+        if (out_len) *out_len = len;
+        return copy;
+    }
+}
+
+bool ui_mac_clipboard_write(const uint8_t *utf8, size_t len) {
+    @autoreleasepool {
+        NSString *str = [[NSString alloc] initWithBytes:utf8 length:len encoding:NSUTF8StringEncoding];
+        if (!str) return false;
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        return [pb setString:str forType:NSPasteboardTypeString];
+    }
+}
+
+bool ui_mac_open_url(const uint8_t *utf8, size_t len) {
+    if (!utf8 || len == 0) return false;
+    @autoreleasepool {
+        NSString *str = [[NSString alloc] initWithBytes:utf8 length:len encoding:NSUTF8StringEncoding];
+        if (!str) return false;
+        NSURL *url = [NSURL URLWithString:str];
+        if (!url || !url.scheme) return false;
+        NSString *scheme = [url.scheme lowercaseString];
+        if (![scheme isEqualToString:@"http"] &&
+            ![scheme isEqualToString:@"https"] &&
+            ![scheme isEqualToString:@"mailto"]) {
+            return false;
+        }
+        return [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+void ui_mac_free(void *ptr) {
+    free(ptr);
+}
+
+UiMacWindow *ui_mac_window_create(
+    UiMacApp *app,
+    const char *title_utf8,
+    float width_pt,
+    float height_pt,
+    float min_width_pt,
+    float min_height_pt,
+    bool resizable
+) {
+    if (!app) return NULL;
+    @autoreleasepool {
+        UiMacWindow *win = (UiMacWindow *)calloc(1, sizeof(UiMacWindow));
+        if (!win) return NULL;
+        win->app = app;
+
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled |
+                                 NSWindowStyleMaskClosable |
+                                 NSWindowStyleMaskMiniaturizable;
+        if (resizable) mask |= NSWindowStyleMaskResizable;
+
+        NSRect frame = NSMakeRect(0, 0, width_pt, height_pt);
+        NSWindow *ns_win = [[NSWindow alloc] initWithContentRect:frame
+                                                       styleMask:mask
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        ns_win.minSize = NSMakeSize(min_width_pt, min_height_pt);
+        ns_win.releasedWhenClosed = NO;
+        if (title_utf8) {
+            ns_win.title = [NSString stringWithUTF8String:title_utf8];
+        }
+
+        UiMetalView *view = [[UiMetalView alloc] initWithFrame:NSMakeRect(0, 0, width_pt, height_pt) owner:NULL];
+        UiWindowDelegate *delegate = [[UiWindowDelegate alloc] init];
+        delegate.owner = NULL;
+
+        ns_win.contentView = view;
+        ns_win.delegate = delegate;
+        [ns_win center];
+        [ns_win makeKeyAndOrderFront:nil];
+        [ns_win makeFirstResponder:view];
+
+        CGFloat scale = ns_win.backingScaleFactor > 0.0 ? ns_win.backingScaleFactor : 1.0;
+        NSSize bounds = view.bounds.size;
+        CAMetalLayer *ml = (CAMetalLayer *)view.layer;
+        ml.contentsScale = scale;
+        ml.drawableSize = CGSizeMake(fmax(bounds.width * scale, 1.0), fmax(bounds.height * scale, 1.0));
+
+        win->ns_window = ns_win;
+        win->view = view;
+        win->delegate = delegate;
+        view.owner = win;
+        delegate.owner = win;
+        return win;
+    }
+}
+
+void ui_mac_window_destroy(UiMacWindow *win) {
+    if (!win) return;
+    @autoreleasepool {
+        if (win->view) win->view.owner = NULL;
+        if (win->delegate) win->delegate.owner = NULL;
+        if (win->ns_window) {
+            win->ns_window.delegate = nil;
+            [win->ns_window close];
+        }
+        win->view = nil;
+        win->delegate = nil;
+        win->ns_window = nil;
+        free(win);
+    }
+}
+
+void ui_mac_window_set_title(UiMacWindow *win, const char *title_utf8) {
+    if (!win || !win->ns_window || !title_utf8) return;
+    @autoreleasepool {
+        win->ns_window.title = [NSString stringWithUTF8String:title_utf8];
+    }
+}
+
+void ui_mac_window_get_metrics(UiMacWindow *win, float *out_w, float *out_h, float *out_scale) {
+    float w = 800.0f, h = 600.0f, s = 1.0f;
+    if (win && win->view) {
+        @autoreleasepool {
+            NSSize sz = win->view.bounds.size;
+            w = (float)sz.width;
+            h = (float)sz.height;
+            CGFloat sf = win->ns_window ? win->ns_window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
+            if (sf > 0.0) s = (float)sf;
+        }
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    if (out_scale) *out_scale = s;
+}
+
+void ui_mac_window_request_redraw(UiMacWindow *win) {
+    if (!win || !win->view) return;
+    [win->view scheduleRedraw];
+}
+
+void ui_mac_window_set_cursor(UiMacWindow *win, uint8_t pointer_id) {
+    if (!win || !win->view) return;
+    if (win->view.currentPointer == pointer_id) return;
+    win->view.currentPointer = pointer_id;
+    @autoreleasepool {
+        [cursor_for_pointer(pointer_id) set];
+    }
+}
+
+void ui_mac_window_set_ime_enabled(UiMacWindow *win, bool enabled) {
+    if (!win || !win->view) return;
+    win->view.imeEnabled = enabled;
+}
+
+void ui_mac_window_set_ime_cursor_rect(UiMacWindow *win, float x, float y, float w, float h) {
+    if (!win || !win->view) return;
+    win->view.imeCursorRect = NSMakeRect(x, y, w, h);
+}
+
+void ui_mac_window_cancel_ime(UiMacWindow *win) {
+    if (!win || !win->view) return;
+    [win->view cancelMarked];
+}
+
+void *ui_mac_window_metal_layer(UiMacWindow *win) {
+    if (!win || !win->view) return NULL;
+    return (__bridge void *)win->view.layer;
+}

@@ -785,7 +785,15 @@ pub const BoxTree = struct {
     /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
     /// before destroying this tree, as `Surface.deinit` does.
     pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
-        return .{ .context = self, .bounding_rect = boundingRect, .clipped_bounding_rect = clippedBoundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt, .list_marker = listMarker };
+        return .{
+            .context = self,
+            .bounding_rect = boundingRect,
+            .clipped_bounding_rect = clippedBoundingRect,
+            .element_from_point = hitCell,
+            .text_column_at = textColumnAt,
+            .text_column_at_logical = textColumnAtLogical,
+            .list_marker = listMarker,
+        };
     }
 
     fn listMarker(context: *anyopaque, node: *const dom.Node) []const u8 {
@@ -833,6 +841,73 @@ pub const BoxTree = struct {
         }
         var hit = TextHit{};
         hit.visit(current, Unit.fromUsize(col), Unit.fromUsize(line));
+        return hit.column;
+    }
+
+    const LogicalTextHit = struct {
+        tree: *const BoxTree,
+        doc: *dom.Document,
+        column: ?usize = null,
+        dy: u64 = std.math.maxInt(u64),
+        dx: u64 = std.math.maxInt(u64),
+
+        fn visit(self: *LogicalTextHit, current: *const LayoutBox, x: Unit, y: Unit) void {
+            if (current.isText()) {
+                const font = if (current.parent) |p|
+                    text_engine_mod.FontDesc.fromComputed(p.styleConst())
+                else
+                    text_engine_mod.FontDesc{};
+                const engine = self.doc.textEngine();
+                const shapes = self.tree.fragmentShapesFor(current);
+                for (current.asTextConst().text_fragments, 0..) |fragment, idx| {
+                    const shape = if (idx < shapes.len) shapes[idx] else text_engine_mod.FragmentShape{
+                        .height = self.doc.viewport.cell_height,
+                        .baseline = self.doc.viewport.cell_height,
+                    };
+                    const frag_bottom = fragment.y.add(shape.height);
+                    const dy: u64 = if (y.raw < fragment.y.raw)
+                        @intCast(@as(i64, fragment.y.raw) - @as(i64, y.raw))
+                    else if (y.raw >= frag_bottom.raw)
+                        @intCast(@as(i64, y.raw) - @as(i64, frag_bottom.raw) + 1)
+                    else
+                        0;
+                    const local = x.sub(fragment.x);
+                    const clamped = local.clamp(Unit.zero, fragment.width);
+                    const dx: u64 = @abs(@as(i64, local.raw) - @as(i64, clamped.raw));
+                    if (dy > self.dy or (dy == self.dy and dx >= self.dx)) continue;
+                    const byte_idx = engine.byteIndexForX(font, fragment.text, clamped);
+                    const col_in_frag = self.doc.measureText(fragment.text[0..@min(byte_idx, fragment.text.len)]);
+                    self.column = fragment.text_column.snap() + col_in_frag;
+                    self.dy = dy;
+                    self.dx = dx;
+                }
+                return;
+            }
+            var child = current.firstChild();
+            while (child) |c| : (child = c.next) {
+                if (c.isText() or c.displayInline()) self.visit(c, x, y);
+            }
+        }
+    };
+
+    fn textColumnAtLogical(context: *anyopaque, row: *const dom.Node, x: Unit, y: Unit) ?usize {
+        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return null;
+        const current = self.node_boxes.get(@constCast(row)) orelse return null;
+        const doc = row.ownerDocument();
+        if (self.list_markers.get(current)) |marker| {
+            const content_rect = current.contentRect();
+            const marker_top = content_rect.y.add(marker.line_offset);
+            const marker_bottom = marker_top.add(doc.viewport.cell_height);
+            if (x.raw < content_rect.x.raw and y.raw >= marker_top.raw and y.raw < marker_bottom.raw) {
+                const font = text_engine_mod.FontDesc.fromComputed(current.styleConst());
+                const local = x.sub(content_rect.x.sub(marker.width)).clamp(Unit.zero, marker.width);
+                const byte_idx = doc.textEngine().byteIndexForX(font, marker.text, local);
+                return doc.measureText(marker.text[0..@min(byte_idx, marker.text.len)]);
+            }
+        }
+        var hit = LogicalTextHit{ .tree = self, .doc = doc };
+        hit.visit(current, x, y);
         return hit.column;
     }
 
@@ -1827,7 +1902,11 @@ fn deriveListMarkers(tree: *BoxTree, parent: *LayoutBox) !void {
         const marker = tree.list_markers.getPtr(child) orelse continue;
         const item_gutter = if (child.owner.?.listOrdinal()) |o| @max(o.gutter, marker.width.snap()) else gutter;
         marker.text = try list.alignMarker(allocator, marker.text, marker.width.snap(), item_gutter);
-        marker.width = Unit.fromUsize(item_gutter);
+        const doc = child.owner.?.ownerDocument();
+        marker.width = if (doc.viewport.mode == .gui)
+            doc.viewport.cell_width.mulUsize(item_gutter)
+        else
+            Unit.fromUsize(item_gutter);
         child.stylePtr().padding.left = child.stylePtr().padding.left.add(marker.width);
     }
 }

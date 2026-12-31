@@ -14,6 +14,7 @@ const image_loader = @import("../image/loader.zig");
 const spinner_mod = @import("../spinner.zig");
 const style_mod = @import("../style/style.zig");
 const text_engine = @import("../text/engine.zig");
+const text_width = @import("../text_width.zig");
 
 const Color = style_mod.Color;
 const CornerRadii = style_mod.CornerRadii;
@@ -157,6 +158,7 @@ pub const DisplayListRecorder = struct {
 
     list: *DisplayList,
     tree: *const box.BoxTree,
+    viewport: style_mod.ViewportMetrics = .{},
 
     pub fn init(list: *DisplayList, tree: *const box.BoxTree) DisplayListRecorder {
         return .{ .list = list, .tree = tree };
@@ -164,6 +166,7 @@ pub const DisplayListRecorder = struct {
 
     pub fn beginTree(self: *DisplayListRecorder, doc: *const dom.Document) void {
         self.list.clear();
+        self.viewport = doc.viewport;
         self.list.viewport = if (doc.viewport.mode == .gui)
             .{ .w = doc.viewport.width, .h = doc.viewport.height }
         else
@@ -315,14 +318,204 @@ pub const DisplayListRecorder = struct {
             }
         }
         if (has_border) {
+            try self.emitBorder(rect, border, border_color, computed.border_style, radii);
+        }
+
+        if (self.viewport.mode == .gui) if (current.owner) |owner| {
+            if (owner.isTag(.blockquote)) {
+                const bar_color = computed.border_color orelse Color{ .r = 86, .g = 86, .b = 98 };
+                const bar_rect = Rect.intersect(clip, .{
+                    .x = elem.padding_rect.x,
+                    .y = elem.content_rect.y,
+                    .w = Unit.fromFloat(3.0),
+                    .h = elem.content_rect.h,
+                });
+                if (!bar_rect.isEmpty()) {
+                    try self.list.append(.{ .fill_rect = .{
+                        .rect = bar_rect,
+                        .color = bar_color,
+                        .corner_radii = CornerRadii.all(1.5),
+                    } });
+                }
+            } else if (owner.isTag(.table)) {
+                try self.emitGuiTableChrome(current, computed, clip);
+            }
+        };
+    }
+
+    fn emitGuiTableChrome(
+        self: *DisplayListRecorder,
+        table_box: *const LayoutBox,
+        computed: *const style_mod.ComputedStyle,
+        clip: Rect,
+    ) !void {
+        const rect = table_box.rect;
+        if (Rect.intersect(rect, clip).isEmpty()) return;
+        const line_color = computed.border_color orelse Color{ .r = 52, .g = 52, .b = 62 };
+        const radii = if (!computed.border_radius.isZero()) computed.border_radius else CornerRadii.all(6.0);
+
+        // Subtle table surface fill
+        try self.list.append(.{ .fill_rect = .{
+            .rect = Rect.intersect(rect, clip),
+            .color = computed.background orelse Color{ .r = 25, .g = 25, .b = 31 },
+            .corner_radii = radii,
+        } });
+
+        // Header row subtle tint + horizontal & vertical grid dividers
+        var row_index: usize = 0;
+        var child = table_box.firstChild();
+        while (child) |node| : (child = node.next) {
+            if (node.isText()) continue;
+            const d = node.styleConst().display;
+            if (d == .table_row_group) {
+                const is_head = if (node.owner) |o| o.isTag(.thead) else false;
+                var tr = node.firstChild();
+                while (tr) |row_box| : (tr = row_box.next) {
+                    if (row_box.isText() or row_box.styleConst().display != .table_row) continue;
+                    try self.emitGuiTableRowChrome(row_box, is_head, row_index, line_color, radii, clip);
+                    row_index += 1;
+                }
+            } else if (d == .table_row) {
+                try self.emitGuiTableRowChrome(node, false, row_index, line_color, radii, clip);
+                row_index += 1;
+            }
+        }
+
+        // Crisp 1px rounded outer frame
+        try self.list.append(.{ .stroke_border = .{
+            .rect = rect,
+            .widths = Edges.all(1),
+            .color = line_color,
+            .style = .rounded,
+            .corner_radii = radii,
+        } });
+    }
+
+    fn emitGuiTableRowChrome(
+        self: *DisplayListRecorder,
+        row_box: *const LayoutBox,
+        is_thead: bool,
+        row_index: usize,
+        line_color: Color,
+        outer_radii: CornerRadii,
+        clip: Rect,
+    ) !void {
+        const row_rect = row_box.rect;
+        if (row_rect.isEmpty()) return;
+        const is_header = is_thead or blk: {
+            var c = row_box.firstChild();
+            while (c) |cell| : (c = cell.next) {
+                if (!cell.isText() and cell.owner != null and cell.owner.?.isTag(.th)) break :blk true;
+            }
+            break :blk false;
+        };
+        if (is_header) {
+            const fill = Rect.intersect(row_rect, clip);
+            if (!fill.isEmpty()) {
+                try self.list.append(.{ .fill_rect = .{
+                    .rect = fill,
+                    .color = Color{ .r = 34, .g = 34, .b = 42 },
+                    .corner_radii = if (row_index == 0) .{
+                        .top_left = outer_radii.top_left,
+                        .top_right = outer_radii.top_right,
+                    } else .{},
+                } });
+            }
+        }
+        if (row_index > 0) {
+            const hline = Rect.intersect(clip, .{
+                .x = row_rect.x,
+                .y = row_rect.y,
+                .w = row_rect.w,
+                .h = Unit.one,
+            });
+            if (!hline.isEmpty()) {
+                try self.list.append(.{ .fill_rect = .{ .rect = hline, .color = line_color } });
+            }
+        }
+        // Vertical dividers between adjacent cells
+        var col_index: usize = 0;
+        var cell = row_box.firstChild();
+        while (cell) |c| : (cell = c.next) {
+            if (c.isText() or c.styleConst().display != .table_cell) continue;
+            if (col_index > 0) {
+                const vline = Rect.intersect(clip, .{
+                    .x = c.rect.x,
+                    .y = row_rect.y,
+                    .w = Unit.one,
+                    .h = row_rect.h,
+                });
+                if (!vline.isEmpty()) {
+                    try self.list.append(.{ .fill_rect = .{ .rect = vline, .color = line_color } });
+                }
+            }
+            col_index += 1;
+        }
+    }
+
+    fn emitBorder(
+        self: *DisplayListRecorder,
+        rect: Rect,
+        border: Edges,
+        color: Color,
+        border_style: style_mod.BorderStyle,
+        radii: CornerRadii,
+    ) !void {
+        if (self.viewport.mode != .gui) {
             try self.list.append(.{ .stroke_border = .{
                 .rect = rect,
                 .widths = border,
-                .color = border_color,
-                .style = computed.border_style,
+                .color = color,
+                .style = border_style,
                 .corner_radii = radii,
             } });
+            return;
         }
+        // Cell-authored borders (e.g. `.border = .{ .bottom = 1 }`) reserve a
+        // full terminal cell track in layout (`cell_w`/`cell_h` logical px).
+        // Like box-drawing characters in a terminal cell, render a crisp
+        // hairline stroke centered inside that cell track instead of a solid
+        // cell-thick block; explicit pixel borders (< 0.75 cell) keep exact widths.
+        const hairline = Unit.fromFloat(1.5);
+        const h_thresh = self.viewport.cell_width.mulFloat(0.75);
+        const v_thresh = self.viewport.cell_height.mulFloat(0.75);
+
+        var stroke = border;
+        var inset_top = Unit.zero;
+        var inset_right = Unit.zero;
+        var inset_bottom = Unit.zero;
+        var inset_left = Unit.zero;
+
+        if (border.top.raw >= v_thresh.raw and v_thresh.raw > hairline.raw) {
+            inset_top = border.top.sub(hairline).mulFloat(0.5);
+            stroke.top = hairline;
+        }
+        if (border.bottom.raw >= v_thresh.raw and v_thresh.raw > hairline.raw) {
+            inset_bottom = border.bottom.sub(hairline).mulFloat(0.5);
+            stroke.bottom = hairline;
+        }
+        if (border.left.raw >= h_thresh.raw and h_thresh.raw > hairline.raw) {
+            inset_left = border.left.sub(hairline).mulFloat(0.5);
+            stroke.left = hairline;
+        }
+        if (border.right.raw >= h_thresh.raw and h_thresh.raw > hairline.raw) {
+            inset_right = border.right.sub(hairline).mulFloat(0.5);
+            stroke.right = hairline;
+        }
+
+        const stroke_rect = Rect{
+            .x = rect.x.add(inset_left),
+            .y = rect.y.add(inset_top),
+            .w = .{ .raw = @max(0, rect.w.raw - inset_left.raw - inset_right.raw) },
+            .h = .{ .raw = @max(0, rect.h.raw - inset_top.raw - inset_bottom.raw) },
+        };
+        try self.list.append(.{ .stroke_border = .{
+            .rect = stroke_rect,
+            .widths = stroke,
+            .color = color,
+            .style = border_style,
+            .corner_radii = radii,
+        } });
     }
 
     pub fn paintDecoration(
@@ -374,7 +567,7 @@ pub const DisplayListRecorder = struct {
 
         // Paint selection/flash background highlight behind text when present.
         if (allow_selection and doc.selected_text_rows != 0) {
-            try self.emitSelectionOverlays(current, fragment, shape, clip);
+            try self.emitSelectionOverlays(doc, current, fragment, shape, own.font, clip);
         }
 
         try self.list.append(.{ .draw_text = .{
@@ -400,9 +593,11 @@ pub const DisplayListRecorder = struct {
 
     fn emitSelectionOverlays(
         self: *DisplayListRecorder,
+        doc: *const dom.Document,
         current: *const LayoutBox,
         fragment: box.TextFragment,
         shape: text_engine.FragmentShape,
+        font: text_engine.FontDesc,
         clip: Rect,
     ) !void {
         var owner = current.owner;
@@ -413,6 +608,15 @@ pub const DisplayListRecorder = struct {
             if ((selectable and rare.text_selection != null) or rare.text_flash != null) {
                 const rect = layoutRectForOwner(current, node);
                 const inline_flow = if (rare.selectable_text_row) |info| info.inline_flow else false;
+                if (self.viewport.mode == .gui) {
+                    if (selectable) if (rare.text_selection) |sel| {
+                        try self.emitGuiSelectionRect(doc, fragment, shape, font, clip, sel);
+                    };
+                    if (rare.text_flash) |flash| {
+                        try self.emitGuiSelectionRect(doc, fragment, shape, font, clip, flash);
+                    }
+                    return;
+                }
                 const origin = if (inline_flow) fragment.x.sub(fragment.text_column) else rect.x;
                 if (selectable) if (rare.text_selection) |sel| {
                     try self.emitOverlayRect(rect, origin, fragment.y, shape.height, clip, sel);
@@ -424,6 +628,51 @@ pub const DisplayListRecorder = struct {
             }
             if (node.isSelectableTextRow()) return;
         }
+    }
+
+    fn emitGuiSelectionRect(
+        self: *DisplayListRecorder,
+        doc: *const dom.Document,
+        fragment: box.TextFragment,
+        shape: text_engine.FragmentShape,
+        font: text_engine.FontDesc,
+        clip: Rect,
+        overlay: @import("../dom/selection.zig").Paint,
+    ) !void {
+        const frag_start = fragment.text_column.snap();
+        const frag_cols = doc.measureText(fragment.text);
+        if (frag_cols == 0) return;
+        const frag_end = frag_start + frag_cols;
+        const sel_start = @max(frag_start, overlay.range.start);
+        const sel_end = @min(frag_end, overlay.range.end);
+        if (sel_end <= sel_start) return;
+
+        const rel_start = sel_start - frag_start;
+        const rel_end = sel_end - frag_start;
+
+        const start_x: Unit = if (rel_start == 0)
+            Unit.zero
+        else if (doc.customTextEngine()) |eng|
+            eng.caretOffsetForByte(font, fragment.text, byteOffsetForColumn(fragment.text, rel_start))
+        else
+            self.viewport.cell_width.mulUsize(rel_start);
+
+        const end_x: Unit = if (rel_end >= frag_cols)
+            fragment.width
+        else if (doc.customTextEngine()) |eng|
+            eng.caretOffsetForByte(font, fragment.text, byteOffsetForColumn(fragment.text, rel_end))
+        else
+            self.viewport.cell_width.mulUsize(rel_end);
+
+        if (end_x.raw <= start_x.raw) return;
+        const sel_rect = Rect.intersect(clip, .{
+            .x = fragment.x.add(start_x),
+            .y = fragment.y,
+            .w = end_x.sub(start_x),
+            .h = shape.height,
+        });
+        if (sel_rect.isEmpty()) return;
+        try self.list.append(.{ .fill_rect = .{ .rect = sel_rect, .color = overlay.background } });
     }
 
     fn emitOverlayRect(
@@ -458,6 +707,58 @@ pub const DisplayListRecorder = struct {
             .bold = inherited.bold,
             .italic = inherited.italic,
         } });
+    }
+
+    pub fn paintCheckbox(
+        self: *DisplayListRecorder,
+        _: *const dom.Document,
+        owner: *const dom.Node,
+        content_rect: Rect,
+        own: StyleState,
+        clip: Rect,
+    ) !bool {
+        if (self.viewport.mode != .gui) return false;
+        const size_f: f32 = 14.0;
+        const box_size = Unit.fromFloat(size_f);
+        const cx = content_rect.x;
+        const cy = content_rect.y.add(content_rect.h.sub(box_size).mulFloat(0.5));
+        const box_rect = Rect{ .x = cx, .y = cy, .w = box_size, .h = box_size };
+        if (Rect.intersect(box_rect, clip).isEmpty()) return true;
+
+        const radii = CornerRadii.all(3.5);
+        if (owner.isChecked()) {
+            try self.list.append(.{ .fill_rect = .{
+                .rect = box_rect,
+                .color = Color{ .r = 47, .g = 129, .b = 247 },
+                .corner_radii = radii,
+            } });
+            try self.list.append(.{ .draw_text = .{
+                .x = cx.add(Unit.fromFloat(2.0)),
+                .y = cy.add(Unit.fromFloat(0.5)),
+                .width = box_size,
+                .height = box_size,
+                .baseline = Unit.fromFloat(11.0),
+                .text = "✓",
+                .font = .{ .family = .system_ui, .size_px = 11.0, .weight = .bold },
+                .color = Color{ .r = 255, .g = 255, .b = 255 },
+                .bold = true,
+            } });
+        } else {
+            try self.list.append(.{ .fill_rect = .{
+                .rect = box_rect,
+                .color = Color{ .r = 28, .g = 28, .b = 34 },
+                .corner_radii = radii,
+            } });
+            try self.list.append(.{ .stroke_border = .{
+                .rect = box_rect,
+                .widths = Edges.all(1),
+                .color = Color{ .r = 108, .g = 108, .b = 122 },
+                .style = .rounded,
+                .corner_radii = radii,
+            } });
+        }
+        _ = own;
+        return true;
     }
 
     pub fn paintSpinner(self: *DisplayListRecorder, _: *const dom.Document, owner: *const dom.Node, content_rect: Rect, own: StyleState, clip: Rect) !void {
@@ -532,6 +833,20 @@ fn resolvedRadii(computed: *const style_mod.ComputedStyle) CornerRadii {
     if (!computed.border_radius.isZero()) return computed.border_radius;
     if (computed.border_style == .rounded) return CornerRadii.all(4.0);
     return .{};
+}
+
+fn byteOffsetForColumn(text: []const u8, target_col: usize) usize {
+    if (target_col == 0) return 0;
+    var it = text_width.iterator(text);
+    defer it.deinit();
+    var col: usize = 0;
+    var bytes: usize = 0;
+    while (it.next()) |cluster| {
+        if (col >= target_col) break;
+        col += cluster.columns;
+        bytes += cluster.bytes.len;
+    }
+    return bytes;
 }
 
 fn layoutRectForOwner(current: *const LayoutBox, node: *const dom.Node) Rect {

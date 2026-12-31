@@ -42,6 +42,10 @@ pub fn build(b: *std.Build) void {
     // Text-only fast development: keep PNG pass-through, drop the ~96 MB of
     // static ImageMagick/codec archives and every non-PNG decoder.
     const magickwand_enabled = b.option(bool, "magickwand", "Link ImageMagick and LunaSVG (disable for text-only builds)") orelse true;
+    const gui_enabled = b.option(bool, "gui", "Enable native macOS GUI backend (AppKit + Metal + CoreText)") orelse false;
+
+    const ui_options = b.addOptions();
+    ui_options.addOption(bool, "gui", gui_enabled and target.result.os.tag == .macos);
 
     const ui = b.addModule("ui", .{
         .root_source_file = b.path("src/ui.zig"),
@@ -50,6 +54,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    ui.addOptions("build_options", ui_options);
+    if (gui_enabled and target.result.os.tag == .macos) {
+        attachMacosGui(b, ui);
+    }
     const magickwand_binding = if (magickwand_enabled)
         magickwand.addBinding(b, target, optimize)
     else
@@ -249,4 +257,71 @@ pub fn build(b: *std.Build) void {
     all_examples.dependOn(&run_gallery.step);
     test_step.dependOn(&gallery_exe.step);
     check_step.dependOn(&gallery_exe.step);
+
+    // Native macOS GUI example target (always enables AppKit + Metal + CoreText on macOS).
+    const gui_ui_module = if (target.result.os.tag == .macos and !gui_enabled) blk: {
+        const gui_opts = b.addOptions();
+        gui_opts.addOption(bool, "gui", true);
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/ui.zig"),
+            .link_libc = true,
+            .target = target,
+            .optimize = optimize,
+        });
+        mod.addOptions("build_options", gui_opts);
+        attachMacosGui(b, mod);
+        mod.addImport("magickwand", magickwand_binding);
+        if (magickwand_enabled) @import("native/lunasvg.zig").link(b, mod, target, optimize);
+        applyCodegen(mod, strip, fast_dev);
+        break :blk mod;
+    } else ui;
+
+    const gui_todo_exe = b.addExecutable(.{
+        .name = "gui-example-todo",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/gui_todo.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCodegen(gui_todo_exe.root_module, strip, fast_dev);
+    gui_todo_exe.root_module.addImport("ui", gui_ui_module);
+    const run_gui_todo = b.addRunArtifact(gui_todo_exe);
+    b.step("gui-example-todo", "Run the TodoMVC example in a native GUI window").dependOn(&run_gui_todo.step);
+
+    const gui_markdown_exe = b.addExecutable(.{
+        .name = "gui-example-markdown",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/gui_markdown.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCodegen(gui_markdown_exe.root_module, strip, fast_dev);
+    gui_markdown_exe.root_module.addImport("ui", gui_ui_module);
+    gui_markdown_exe.root_module.addImport("markdown", markdown);
+    const run_gui_markdown = b.addRunArtifact(gui_markdown_exe);
+    b.step("gui-example-markdown", "Run the Markdown example in a native GUI window").dependOn(&run_gui_markdown.step);
+
+    const check_gui_step = b.step("check-gui", "Compile the native GUI examples without running them");
+    check_gui_step.dependOn(&gui_todo_exe.step);
+    check_gui_step.dependOn(&gui_markdown_exe.step);
+}
+
+fn attachMacosGui(b: *std.Build, module: *std.Build.Module) void {
+    module.addIncludePath(b.path("src/platform/macos"));
+    module.addCSourceFiles(.{
+        .files = &.{
+            "src/platform/macos/app_window.m",
+            "src/platform/macos/metal_renderer.m",
+            "src/platform/macos/coretext_bridge.m",
+        },
+        .flags = &.{"-fobjc-arc"},
+    });
+    module.linkFramework("AppKit", .{});
+    module.linkFramework("Metal", .{});
+    module.linkFramework("QuartzCore", .{});
+    module.linkFramework("CoreText", .{});
+    module.linkFramework("CoreGraphics", .{});
+    module.linkFramework("CoreFoundation", .{});
 }

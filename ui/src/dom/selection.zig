@@ -659,9 +659,10 @@ fn appendOptedText(doc: *const dom.Document, node: *dom.Node, inherited_select: 
 }
 
 pub fn isCopyKey(event: *const dom.KeyEvent) bool {
-    return event.mods.ctrl and !event.mods.alt and !event.mods.shift and switch (event.key) {
-        .char => |c| c == 'c' or c == 'C',
-        .insert => true,
+    if (event.mods.alt or event.mods.shift) return false;
+    return switch (event.key) {
+        .char => |c| (event.mods.ctrl or event.mods.meta) and (c == 'c' or c == 'C'),
+        .insert => event.mods.ctrl and !event.mods.meta,
         else => false,
     };
 }
@@ -697,10 +698,12 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
 }
 
 fn handleMouseWithRows(root: *dom.Node, rows: []const *dom.Node, selection: *Selection, event: *dom.MouseEvent) !bool {
-    const allocator = root.ownerDocument().allocator;
+    const doc = root.ownerDocument();
+    const allocator = doc.allocator;
     const Unit = style.LayoutUnit;
-    const x = Unit.fromUsize(event.x);
-    const y = Unit.fromUsize(event.y);
+    const use_logical = doc.viewport.mode == .gui and event.has_client_coords;
+    const x = if (use_logical) event.logicalX() else Unit.fromUsize(event.x);
+    const y = if (use_logical) event.logicalY() else Unit.fromUsize(event.y);
     var closest: ?usize = null;
     var vertical: i64 = std.math.maxInt(i64);
     var horizontal: i64 = std.math.maxInt(i64);
@@ -739,8 +742,14 @@ fn handleMouseWithRows(root: *dom.Node, rows: []const *dom.Node, selection: *Sel
     const row = rows[index];
     const value = try renderedRowText(row, allocator);
     defer allocator.free(value);
-    const text_column = if (row.selectableTextRowInfo().?.inline_flow) row.textColumnAt(event.x, event.y) else null;
-    const col: usize = text_column orelse @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
+    const text_column = if (row.selectableTextRowInfo().?.inline_flow)
+        (if (use_logical) row.textColumnAtLogical(x, y) else row.textColumnAt(event.x, event.y))
+    else
+        null;
+    const col: usize = text_column orelse if (use_logical)
+        @intCast(@max(0, x.sub(row.boundingRect().x).div(doc.viewport.cell_width).floor()))
+    else
+        @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
     const pos: Position = .{ .row = index, .column = try boundary(value, col) };
     const had_range = selection.nonempty();
     var node_source = NodeRowSource{ .rows = rows };
@@ -820,6 +829,7 @@ pub const CopySupport = struct {
 pub const Clipboard = struct {
     context: *anyopaque,
     write: *const fn (*anyopaque, []const u8) anyerror!void,
+    read: ?*const fn (*anyopaque, std.mem.Allocator) anyerror!?[]u8 = null,
 };
 
 fn within(node: *const dom.Node, root: *const dom.Node) bool {
