@@ -70,7 +70,7 @@ fn build(
     context: ?*anyopaque,
     doc: *ui.Document,
     parent: *ui.Node,
-    _: common.Size,
+    size: common.Size,
 ) !void {
     const app: *App = @ptrCast(@alignCast(context orelse return));
     const root = try common.addBox(doc, parent, .{
@@ -144,6 +144,7 @@ fn build(
         .bold = true,
     });
 
+    const log_width = @max(cols - 4, size.width -| 4);
     for (0..log_lines) |index| {
         const top: f64 = @floatFromInt(log_top + index);
         // Text nodes are inline content; a positioned box owns the row.
@@ -151,8 +152,9 @@ fn build(
             .position = .absolute,
             .left = .{ .cells = 2 },
             .top = .{ .cells = @floatCast(top) },
-            .width = .{ .cells = cols - 4 },
+            .width = .{ .cells = @floatFromInt(log_width) },
             .height = .{ .cells = 1 },
+            .white_space = .nowrap,
         });
         const text = try common.addText(doc, row, "", .{
             .color = log_color,
@@ -216,8 +218,36 @@ const App = struct {
 
     fn record(self: *App, event: *ui.MouseEvent) void {
         var buffer: [120]u8 = undefined;
+        var mods_buf: [4]u8 = undefined;
+        const mods = modsName(event.mods, &mods_buf);
         const zone = self.zoneName(event.target);
-        const text = switch (event.kind) {
+        const use_px = self.doc.viewport.mode == .gui and event.has_client_coords;
+        const text = if (use_px) switch (event.kind) {
+            .wheel => std.fmt.bufPrint(
+                &buffer,
+                "{s:<5} x={d:>6.1} y={d:>6.1}  dy={d:>6.1} dx={d:>6.1}px  -> {s}",
+                .{
+                    kindName(event.kind),
+                    event.client_x,
+                    event.client_y,
+                    event.wheel_delta_y_px,
+                    event.wheel_delta_x_px,
+                    zone,
+                },
+            ) catch "",
+            else => std.fmt.bufPrint(
+                &buffer,
+                "{s:<5} x={d:>6.1} y={d:>6.1}  {s:<6} {s:<4} -> {s}",
+                .{
+                    kindName(event.kind),
+                    event.client_x,
+                    event.client_y,
+                    buttonName(event.button),
+                    mods,
+                    zone,
+                },
+            ) catch "",
+        } else switch (event.kind) {
             .wheel => std.fmt.bufPrint(
                 &buffer,
                 "{s:<5} x={d:>2} y={d:>2}  dy={d:>3} dx={d:>3}  -> {s}",
@@ -225,13 +255,13 @@ const App = struct {
             ) catch "",
             else => std.fmt.bufPrint(
                 &buffer,
-                "{s:<5} x={d:>2} y={d:>2}  {s:<6} {s:<3} -> {s}",
+                "{s:<5} x={d:>2} y={d:>2}  {s:<6} {s:<4} -> {s}",
                 .{
                     kindName(event.kind),
                     event.x,
                     event.y,
                     buttonName(event.button),
-                    modsName(event.mods),
+                    mods,
                     zone,
                 },
             ) catch "",
@@ -291,13 +321,24 @@ fn buttonName(button: ui.MouseButton) []const u8 {
     };
 }
 
-fn modsName(mods: ui.Modifiers) []const u8 {
-    if (mods.shift and mods.alt and mods.ctrl) return "sac";
-    if (mods.shift and mods.alt) return "sa";
-    if (mods.shift and mods.ctrl) return "sc";
-    if (mods.alt and mods.ctrl) return "ac";
-    if (mods.shift) return "s";
-    if (mods.alt) return "a";
-    if (mods.ctrl) return "c";
-    return "-";
+fn modsName(mods: ui.Modifiers, buf: *[4]u8) []const u8 {
+    var len: usize = 0;
+    if (mods.shift) {
+        buf[len] = 's';
+        len += 1;
+    }
+    if (mods.alt) {
+        buf[len] = 'a';
+        len += 1;
+    }
+    if (mods.ctrl) {
+        buf[len] = 'c';
+        len += 1;
+    }
+    if (mods.meta) {
+        buf[len] = 'm';
+        len += 1;
+    }
+    if (len == 0) return "-";
+    return buf[0..len];
 }
