@@ -63,6 +63,9 @@ OS version. It has no Developer ID signature or notarization.
 The native picker opens one file or folder. Cancelling it exits the app.
 The menu contains About Minecode, Settings (⌘,), a separator and Quit (⌘Q).
 The About menu item uses the bundle name and has no icon.
+The top-right title bar buttons toggle the primary side bar, toggle the
+panel and open Settings. The shaded pane in each layout icon follows the
+workbench's visibility state, including changes made with keyboard shortcuts.
 Closing the window and Quit both use the workbench shutdown lifecycle, including
 Hot Exit and save prompts. The child can cancel Quit.
 
@@ -93,10 +96,10 @@ The size range is 6–100 logical pixels. A single grid follows the active
 editor's effective settings, including language overrides. The host translates
 a comma-separated family list into Ghostty fallbacks. It does not parse CSS.
 
-A private per-window Unix socket carries Settings and Quit requests to the
+A private per-window Unix socket carries layout, Settings and Quit requests to the
 existing workbench commands. AppKit also sends the title bar height and
 window button clearance in cells when the font or display scale changes.
-The workbench returns font and color updates and shutdown vetoes.
+The workbench returns layout, font and color updates and shutdown vetoes.
 The socket path is passed only to the bundled child. Ordinary CLI sessions
 and nested terminals retain their own configuration.
 

@@ -9,7 +9,7 @@ link=$2
 shift 2
 xcrun swiftc -parse-as-library -module-name Minecode -module-cache-path "$cache/modules" \
     -target "arm64-apple-macos$(sw_vers -productVersion)" \
-    -I "$kit/include" "$@" macos/{main,WindowChannel,TerminalView,Input}.swift \
+    -I "$kit/include" "$@" macos/{main,WindowChannel,TitlebarControls,TerminalView,Input}.swift \
     "$link"/*.a "$kit/lib/libghostty-internal.a" -Xlinker -dead_strip \
     -lc++ -framework CoreServices -framework Metal -framework QuartzCore \
     -framework CoreText -framework CoreGraphics -framework Carbon -framework IOSurface \

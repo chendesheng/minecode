@@ -365,6 +365,8 @@ test "terminal host: test-id metadata record carries duplicate ids and coordinat
 /// AppKit adaptation of the native window IPC boundary. One-byte requests
 /// avoid parsing untrusted command IDs. Responses are newline-delimited JSON.
 /// A single terminal grid follows the active editor's effective font.
+/// The native title bar exposes the primary sidebar and panel toggles from
+/// VS Code's LayoutControlMenu, with visibility owned by the workbench.
 pub const AppChannel = struct {
     const Connection = @import("../../base/parts/ipc/node/ipc.net.zig").Connection;
     const Subscription = @import("../../base/common/event.zig").SignalSubscription;
@@ -377,6 +379,7 @@ pub const AppChannel = struct {
     disposing: ?Subscription = null,
     settings: ?Subscription = null,
     colors: ?Subscription = null,
+    visibility: ?Subscription = null,
     veto: ?Subscription = null,
 
     pub fn attach(self: *AppChannel, host: *TerminalHostLoop, connection: Connection) !void {
@@ -388,8 +391,10 @@ pub const AppChannel = struct {
         self.active = try wb.service.on_did_active_editor_change.listenSignal(self, activeChanged);
         self.settings = try wb.configuration_api.on_did_change_configuration.?.listenDisposable(self, configurationChanged);
         self.colors = try wb.theme_controller.on_did_change_colors.listenSignal(self, sendAppearance);
+        self.visibility = try wb.layout.on_did_change_part_visibility.listenSignal(self, sendLayout);
         self.veto = try wb.lifecycle.on_shutdown_veto.listenSignal(self, cancelled);
         try self.activeChanged();
+        try self.sendLayout();
     }
 
     pub fn detach(self: *AppChannel) void {
@@ -398,6 +403,7 @@ pub const AppChannel = struct {
         if (self.active) |sub| sub.dispose();
         if (self.settings) |sub| sub.dispose();
         if (self.colors) |sub| sub.dispose();
+        if (self.visibility) |sub| sub.dispose();
         if (self.veto) |sub| sub.dispose();
     }
 
@@ -434,6 +440,8 @@ pub const AppChannel = struct {
             return;
         }
         const id: []const u8 = switch (request) {
+            'B' => @import("../browser/actions/layoutActions.zig").toggle_sidebar_visibility_action.command.id,
+            'P' => @import("../browser/parts/panel/panelActions.zig").toggle_panel_action.command.id,
             'S' => "workbench.action.openSettings",
             'Q' => @import("desktop.contribution.zig").quit_id,
             else => return,
@@ -475,7 +483,17 @@ pub const AppChannel = struct {
     }
 
     fn configurationChanged(change: config.Change, self: *AppChannel) !void {
+        if (config.affectsConfiguration(change, "workbench.sideBar.location")) try self.sendLayout();
         if (config.affectsConfiguration(change, "editor.fontFamily") or config.affectsConfiguration(change, "editor.fontSize") or (change.source == .DEFAULT and change.keys.len == 0)) try self.sendAppearance();
+    }
+
+    fn sendLayout(self: *AppChannel) !void {
+        const layout = self.host.workbench.layout;
+        try self.send(.{
+            .sidebarVisible = layout.isVisible(.sidebar),
+            .sidebarRight = layout.getSideBarPosition() == .right,
+            .panelVisible = layout.isVisible(.panel),
+        });
     }
 
     fn sendAppearance(self: *AppChannel) !void {

@@ -8,6 +8,7 @@ final class TerminalView: NSView {
     private(set) var surface: ghostty_surface_t?
     private var configFile: URL!
     private weak var channel: WindowChannel?
+    weak var titlebarControls: TitlebarControls?
     static let topPadding = 6
     // VS Code 2026 Dark's sideBar.background, until the first theme event.
     static let defaultBackground: UInt32 = 0x191a1b
@@ -235,8 +236,12 @@ final class TerminalView: NSView {
         let scale = window.backingScaleFactor
         let height = max(0, bounds.maxY - window.contentLayoutRect.maxY - CGFloat(Self.topPadding))
         let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-        let edge = buttons.compactMap { window.standardWindowButton($0) }
+        let leading = buttons.compactMap { window.standardWindowButton($0) }
             .map { convert($0.bounds, from: $0).maxX }.max() ?? 0
+        // Quick Access is centered, so reserve the wider side on both edges.
+        // During live resize AppKit can position the accessory after this callback.
+        let trailing = titlebarControls?.bounds.width ?? 0
+        let edge = max(leading, trailing)
         channel?.setTitlebar(rows: Int(ceil(height * scale / CGFloat(size.cell_height_px))),
                              inset: Int(ceil((edge + 8) * scale / CGFloat(size.cell_width_px))))
     }

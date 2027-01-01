@@ -84,9 +84,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         view.onExit = { [weak self] in self?.finish() }
         view.autoresizingMask = [.width, .height]
         window.contentView = view
+        let controls = TitlebarControls(channel: channel)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = controls
+        accessory.layoutAttribute = .right
+        window.addTitlebarAccessoryViewController(accessory)
+        view.titlebarControls = controls
         window.center()
         try view.start(url, channel: channel)
-        channel.receive = { [weak view] update in
+        channel.disconnected = { [weak controls] in controls?.disconnect() }
+        channel.receive = { [weak view, weak controls] update in
+            controls?.update(update)
             if let family = update.family, let size = update.size, let background = update.background {
                 view?.setAppearance(family: family, size: size, background: background)
             }

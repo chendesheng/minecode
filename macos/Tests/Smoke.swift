@@ -31,6 +31,7 @@ func runSmoke(_ app: Application) {
     else { fail("expected pinned Ghostty release, got \(version)") }
     let view = app.terminal!
     let surface = view.surface!
+    guard let controls = view.titlebarControls else { fail("missing title bar controls") }
     func checkWindowLayout() {
         let window = app.window!
         let size = ghostty_surface_size(surface)
@@ -40,6 +41,16 @@ func runSmoke(_ app: Application) {
               window.titlebarSeparatorStyle == .none, view.bounds.height == window.frame.height,
               window.standardWindowButton(.closeButton) != nil,
               gridHeight > 0, gridHeight <= available else { fail("full window surface and unobstructed rows") }
+        let frame = view.superview!
+        var right = view.bounds.maxX
+        for button in [controls.settings, controls.panel, controls.sidebar] {
+            let rect = button.convert(button.bounds, to: nil)
+            guard rect.maxX <= right, rect.minX >= view.bounds.maxX - controls.bounds.width,
+                  rect.minY >= window.contentLayoutRect.maxY, rect.maxY <= view.bounds.maxY,
+                  frame.hitTest(NSPoint(x: rect.midX, y: rect.midY)) === button
+            else { fail("title bar placement and hit testing") }
+            right = rect.minX
+        }
     }
     func key(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
@@ -64,6 +75,7 @@ func runSmoke(_ app: Application) {
         else { fail("application menu") }
         guard menu.items[0].image == nil else { fail("About should be text-only") }
         await waitFor("connected") { app.channel!.connected }
+        await waitFor("layout actions ready") { controls.sidebar.isEnabled && controls.panel.isEnabled && controls.settings.isEnabled }
         checkWindowLayout()
         if fixture.hasDirectoryPath || fixture.pathExtension == "png" {
             if fixture.hasDirectoryPath {
@@ -99,6 +111,19 @@ func runSmoke(_ app: Application) {
         await waitFor("extension host with an installed runtime") {
             (try? String(contentsOf: log, encoding: .utf8))?.contains("startup: extension-host-ready=") == true
         }
+        let originalSidebar = controls.sidebar.state
+        controls.sidebar.performClick(nil)
+        await waitFor("toggle primary side bar") { controls.sidebar.state != originalSidebar }
+        key(11, "b", flags: .control)
+        await waitFor("sidebar shortcut updates title bar") { controls.sidebar.state == originalSidebar }
+        controls.panel.performClick(nil)
+        await waitFor("show panel") { controls.panel.state == .on && screen(app).contains("PROBLEMS") }
+        controls.panel.performClick(nil)
+        await waitFor("hide panel") { controls.panel.state == .off && !screen(app).contains("PROBLEMS") }
+        controls.settings.performClick(nil)
+        await waitFor("title bar settings") { screen(app).contains("Search settings") }
+        key(53, "\u{1b}")
+        await waitFor("dismiss title bar settings") { !screen(app).contains("Search settings") }
         menu.performActionForItem(at: 0)
         guard let about = NSApp.windows.first(where: { $0.isVisible && $0 is NSPanel })
         else { fail("About Minecode") }
@@ -110,11 +135,12 @@ func runSmoke(_ app: Application) {
             return text.contains("Editor: Font Family") && text.contains("Editor: Font Size") && text.contains("Menlo")
         }
         let initial = ghostty_surface_size(surface)
-        try #"{"editor.fontFamily":"'No such family', Monaco","editor.fontSize":20}"#
+        try #"{"editor.fontFamily":"'No such family', Monaco","editor.fontSize":20,"workbench.sideBar.location":"right"}"#
             .write(to: settings, atomically: true, encoding: .utf8)
         await waitFor("live font change") {
             ghostty_surface_size(surface).cell_height_px > initial.cell_height_px
         }
+        await waitFor("sidebar icon follows placement") { controls.sidebar.divider == .right }
         try ##"{"editor.fontFamily":"'No such family', Monaco","editor.fontSize":20,"workbench.colorCustomizations":{"sideBar.background":"#30353a","editor.background":"#101010"}}"##
             .write(to: settings, atomically: true, encoding: .utf8)
         await waitFor("frame follows the sidebar independently of the font and editor") {
@@ -123,6 +149,7 @@ func runSmoke(_ app: Application) {
         try #"{"files.hotExit":"off"}"#.write(to: settings, atomically: true, encoding: .utf8)
         await waitFor("reset to default") {
             ghostty_surface_size(surface).cell_height_px < initial.cell_height_px &&
+                controls.sidebar.divider == .left &&
                 app.window!.backgroundColor == TerminalView.windowColor(TerminalView.defaultBackground)
         }
         key(53, "\u{1b}")

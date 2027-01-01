@@ -9,6 +9,9 @@ final class WindowChannel {
         var size: Double?
         var background: UInt32?
         var cancelled: Bool?
+        var sidebarVisible: Bool?
+        var sidebarRight: Bool?
+        var panelVisible: Bool?
     }
 
     let directory: URL
@@ -19,6 +22,7 @@ final class WindowChannel {
     private var pendingQuit = false
     private var titlebar: (rows: UInt8, inset: UInt8)?
     var receive: ((Update) -> Void)?
+    var disconnected: (() -> Void)?
     var connected: Bool { client != nil }
 
     init() throws {
@@ -74,6 +78,7 @@ final class WindowChannel {
         guard count > 0 else {
             client?.cancel()
             client = nil
+            disconnected?()
             return
         }
         input.append(contentsOf: bytes.prefix(count))
@@ -102,7 +107,9 @@ final class WindowChannel {
         titlebar = next
     }
 
-    func openSettings() { send(Character("S").asciiValue!) }
+    @objc func toggleSidebar() { send(Character("B").asciiValue!) }
+    @objc func togglePanel() { send(Character("P").asciiValue!) }
+    @objc func openSettings() { send(Character("S").asciiValue!) }
     func quit() {
         guard !pendingQuit else { return }
         pendingQuit = true
