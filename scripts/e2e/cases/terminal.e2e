@@ -26,6 +26,28 @@ app.type("printf 'TerminalInterrupt%s\\n' Done")
 app.press("Enter")
 expect screen() contains "TerminalInterruptDone"
 
+# Like a nested editor scrolling to EOF, replace many styled runs with one
+# short line. Pause on each frame so a later repaint can't hide stale text.
+file("repaint.sh").write(```sh
+    printf '\033[?1049h\033[?2026h\033[H'
+    printf '\033[90m%s \033[32mschedule:\033[0m\r\n' 15 16 17 18
+    printf '\033[90m19 \033[32minterval: \033[34mweekly\033[0m\033[?2026l'
+    read -rs
+    printf '\033[?2026h\033[H\033[2JEndOfBuffer\033[?2026l'
+    read -rs
+    printf '\033[?1049l'
+    ```)
+app.type("bash repaint.sh", key("Enter"))
+expect screen() contains "19 interval: weekly"
+app.press("Enter")
+expect screen() contains "EndOfBuffer"
+expect(timeout=0s) {
+    screen() not contains "schedule:"
+    screen() not contains "interval: weekly"
+}
+app.press("Enter")
+expect screen() contains "TerminalInterruptDone"
+
 # The same shell and its environment survive a move in each direction.
 app.type(key("Ctrl+P"), ">Move Terminal into Editor Area")
 expect screen(.picker) contains "Move Terminal into Editor Area"

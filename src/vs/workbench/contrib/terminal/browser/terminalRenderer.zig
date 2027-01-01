@@ -200,7 +200,10 @@ pub fn render(emulator: *TerminalEmulator, parent: *ui.Node, left: usize, top: u
         }
     }
 
-    while (next_child) |node| : (next_child = node.nextSibling()) node.remove();
+    while (next_child) |node| {
+        next_child = node.nextSibling();
+        node.remove();
+    }
     if (!state.held) emulator.cleanRenderState();
 }
 

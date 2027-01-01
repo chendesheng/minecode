@@ -120,6 +120,37 @@ test "terminalView: repaint reconciles retained run nodes on the same parent" {
     try std.testing.expectEqual(first_span, root.firstChild().?);
 }
 
+test "terminalView: the first sparse repaint clears all obsolete styled runs" {
+    const allocator = std.testing.allocator;
+    var emulator: emulator_mod.TerminalEmulator = undefined;
+    try emulator.init(allocator, std.testing.io, .{ .cols = 20, .rows = 2, .host = .{ .context = undefined } });
+    defer emulator.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    // Scrolling a nested editor past its last line replaces many styled
+    // runs with a line number and blank space on the same terminal surface.
+    emulator.feed("\x1b[?1049h\x1b[90m18 \x1b[32mschedule:\x1b[m\r\n\x1b[90m19 \x1b[32minterval: \x1b[34mweekly\x1b[m");
+    try view.render(&emulator, root, 0, 0, 20, 2);
+    try window.paintFrame();
+    const before = try window.grid().rowText(allocator, 1);
+    defer allocator.free(before);
+    try std.testing.expect(std.mem.startsWith(u8, before, "19 interval: weekly"));
+
+    emulator.feed("\x1b[?2026h\x1b[H\x1b[2J19\x1b[?2026l");
+    try view.render(&emulator, root, 0, 0, 20, 2);
+    try window.paintFrame();
+    const first = try window.grid().rowText(allocator, 0);
+    defer allocator.free(first);
+    const second = try window.grid().rowText(allocator, 1);
+    defer allocator.free(second);
+    try std.testing.expectEqualStrings("19", std.mem.trimEnd(u8, first, " "));
+    try std.testing.expectEqualStrings("", std.mem.trimEnd(u8, second, " "));
+}
+
 fn appendKittyRawRgba(command: *std.ArrayList(u8), allocator: std.mem.Allocator, image_id: u32, width: usize, height: usize, pixels: []const u8, display: bool) !void {
     var encoded: [std.base64.standard.Encoder.calcSize(16)]u8 = undefined;
     const size = std.base64.standard.Encoder.calcSize(pixels.len);
