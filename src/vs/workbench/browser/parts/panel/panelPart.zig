@@ -38,6 +38,8 @@
 // `ui.Select`, icon actions, hidden/secondary actions in a More Actions menu,
 // and a trailing separator before the PanelTitle actions. Floating panels and
 // the composite-bar overflow switcher are not ported.
+// The UI hover style replaces workbench/browser/media/style.css :hover for
+// toolbar buttons. Only tab hover participates in rebuilding the title.
 
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -246,7 +248,8 @@ pub const PanelPart = struct {
         const self: *PanelPart = @ptrCast(@alignCast(context.?));
         const target = self.titleTarget(event.target);
         if (event.kind == .move) {
-            self.setHovered(if (target) |item| item.id() else null);
+            const item = target orelse return self.setHovered(null);
+            self.setHovered(if (item.action) null else item.id());
             return;
         }
         if (event.button != .left) return;
@@ -1381,7 +1384,10 @@ pub fn renderTitle(
 
     const focused_element = doc.focusedElement();
     const focused_control = part.titleTarget(focused_element);
-    const focused_id = if (focused_control) |target| target.id() else null;
+    // Like ActionBar.clear, preserve focus only when the bar owns it. The
+    // old button's ID storage is released before its replacement is built.
+    const focused_id = if (focused_control) |target| try part.allocator.dupe(u8, target.id()) else null;
+    defer if (focused_id) |id| part.allocator.free(id);
     const filter_focused = if (toolbar.filter) |filter| blk: {
         const widget = filter.widget(filter.context) orelse break :blk false;
         break :blk widget.hasFocus();
@@ -1712,7 +1718,7 @@ fn renderTitleActionButton(
     try button.setAttribute("aria-disabled", if (action.enabled()) "false" else "true");
     button.setFocusable(true);
     try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
-    const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
+    if (action.enabled()) try button.setHoverStyle(.{ .background = hover_background });
     try button.setStyle(.{
         .display = .flex,
         .align_items = .center,
@@ -1721,7 +1727,6 @@ fn renderTitleActionButton(
         .height = .{ .cells = 1 },
         .flex_shrink = 0,
         .overflow = .hidden,
-        .background = if (hovered and action.enabled()) hover_background else null,
         .color = if (action.enabled()) active_foreground else inactive_foreground,
         .pointer = if (action.enabled()) .pointer else .default,
         .dim = if (!action.enabled()) true else null,
@@ -1750,7 +1755,7 @@ fn renderMoreActionsButton(
     try button.setAttribute("aria-haspopup", "menu");
     button.setFocusable(true);
     try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
-    const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, more_action_id);
+    try button.setHoverStyle(.{ .background = hover_background });
     try button.setStyle(.{
         .display = .flex,
         .align_items = .center,
@@ -1759,7 +1764,6 @@ fn renderMoreActionsButton(
         .height = .{ .cells = 1 },
         .flex_shrink = 0,
         .overflow = .hidden,
-        .background = if (hovered) hover_background else null,
         .color = active_foreground,
         .pointer = .pointer,
     });

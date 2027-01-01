@@ -1316,6 +1316,23 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const x = findPanelTitleActionCell(wb, maximize_id) orelse return error.TestUnexpectedResult;
             var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = ui.cell.snap(wb.geometry().panelRect().y) };
             try std.testing.expectEqualStrings("Maximize Panel", wb.panel_part.titleActionTooltip(maximize_id).?);
+            // Leaving a hovered tab rebuilds the title. Keep keyboard focus on
+            // Close while the pointer moves onto Maximize and then off the bar.
+            const tab = wb.panel_part.title_nodes.items[0].node.boundingRect();
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = tab.x.snap() + 1, .y = click.y });
+            try renderFrame(wb, &out.writer);
+            const cell = wb.ui_window.grid().index(x, click.y);
+            const normal = wb.ui_window.grid().bg[cell];
+            const close_x = findPanelTitleActionCell(wb, close_id) orelse return error.TestUnexpectedResult;
+            const close = (try wb.ui_window.elementFromPoint(close_x, click.y)).?;
+            try std.testing.expect(close.focus());
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = click.y });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expect(wb.ui_window.grid().bg[cell] != normal);
+            try std.testing.expectEqual(try wb.ui_window.elementFromPoint(close_x, click.y), wb.ui_window.document().focusedElement());
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = click.y + 1 });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(normal, wb.ui_window.grid().bg[cell]);
             // The title action must win over the panel sash in the compact border mode.
             try std.testing.expect(wb.layout.workbench_grid.sashes.target(try wb.ui_window.elementFromPoint(click.x, click.y)) == null);
             try dispatchWindowPointer(wb, click);
