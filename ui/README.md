@@ -113,9 +113,11 @@ into one frame and writes the ANSI diff.
   viewport, whole-cell translated content, optional vertical and horizontal
   proportional scrollbars with themed track/thumb/hover/active colors, track
   click paging/centering, pointer-captured thumb dragging, visibility modes
-  and wheel handling. Retained lists and panes reconfigure it in place instead
-  of using native browser scrollbars. It is built on the shared `ScrollWindow`
-  state, which also backs the single-line `InputBox` horizontal window. There
+  and wheel handling. One-row terminal horizontal bars use lower half blocks
+  (`▄`) for the thumb and any colored track. The whole row accepts pointer
+  input. Retained lists and panes reconfigure it in place instead
+  of using native browser scrollbars. Set `scrollbar` or `horizontal_scrollbar` to
+  `false` to scroll without reserving space for the corresponding bar. There
   is no CSS `overflow: scroll`; editor area vertical scrolling keeps its own
   view-model state.
 - A reusable modal `Dialog` for confirmations: a warning icon, wrapped message

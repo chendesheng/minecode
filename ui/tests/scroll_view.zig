@@ -469,3 +469,96 @@ test "scroll view splits wheel axes and honors external callbacks" {
     try testing.expect(!blocked.default_prevented);
     try testing.expectEqual(@as(usize, 1), state.calls);
 }
+
+test "horizontal scrollbar captures drags and can be removed without disabling scrolling" {
+    const testing = std.testing;
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var view: ScrollView = undefined;
+    try view.init(doc, root, .{
+        .width = 10,
+        .height = 3,
+        .content_width = 30,
+        .content_height = 2,
+        .scrollbar = false,
+        .horizontal_scrollbar = true,
+    });
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 2 };
+    _ = try window.dispatchMouseAt(&down);
+    try testing.expect(view.horizontal_track.?.hasPointerCapture());
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = 19, .y = 7 };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expectEqual(20, view.scrollLeft());
+    try view.setHorizontalScrollbar(false, null, view.thumb_color);
+    try testing.expect(doc.pointer_capture == null);
+    try testing.expect(view.horizontal_track == null);
+    try testing.expectEqual(3, view.viewport_height);
+    try testing.expect(view.scrollToX(4));
+    try testing.expectEqual(4, view.scrollLeft());
+
+    try view.setHorizontalScrollbar(true, null, view.thumb_color);
+    const track = view.horizontal_track.?;
+    view.setVisibility(.hidden, .hidden);
+    try testing.expectEqual(.none, track.style().display.?);
+    try testing.expect(view.scrollToX(0));
+    view.setVisibility(.hidden, .visible);
+    try testing.expectEqual(.block, track.style().display.?);
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&press);
+    try testing.expectEqual(20, view.scrollLeft());
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&up);
+    try testing.expect(!view.isScrollbarDragging());
+}
+
+test "horizontal scrollbar paints lower half blocks with the track and thumb foregrounds" {
+    const testing = std.testing;
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 6 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const track = ui.scroll_view.default_track_color;
+    const thumb = ui.scroll_view.default_thumb_color;
+    const background = ui.Color{ .r = 10, .g = 20, .b = 30 };
+    var view: ScrollView = undefined;
+    try view.init(doc, root, .{
+        .width = 10,
+        .height = 3,
+        .content_width = 20,
+        .content_height = 2,
+        .horizontal_scrollbar = true,
+        .background = background,
+        .track_color = track,
+        .thumb_color = thumb,
+    });
+    try window.paintFrame();
+    const grid = window.grid();
+    for (0..10) |x| {
+        const i = grid.index(x, 2);
+        try testing.expectEqual(@as(u32, '▄'), grid.cluster[i]);
+        try testing.expectEqual(ui.cell.packColor(if (x < 5) thumb else track), grid.fg[i]);
+        try testing.expectEqual(ui.cell.packColor(background), grid.bg[i]);
+    }
+
+    view.setViewportRect(0, 0, 12, 3);
+    view.setContentSize(36, 2);
+    try testing.expect(view.scrollToX(view.maxScrollX()));
+    try window.paintFrame();
+    const resized = window.grid();
+    for (0..12) |x| {
+        const i = resized.index(x, 2);
+        try testing.expectEqual(@as(u32, '▄'), resized.cluster[i]);
+        try testing.expectEqual(ui.cell.packColor(if (x < 8) track else thumb), resized.fg[i]);
+    }
+
+    // A transparent track leaves the preview background visible.
+    view.setScrollbarColors(null, thumb, null, null);
+    try window.paintFrame();
+    const transparent = window.grid();
+    try testing.expect(transparent.cluster[transparent.index(0, 2)] != '▄');
+    try testing.expectEqual(@as(u32, '▄'), transparent.cluster[transparent.index(11, 2)]);
+}
