@@ -2368,7 +2368,7 @@ const ResourceDiff = struct {
             if (self.text) |value| return .{ .text = value, .resource = self.resource };
             const bytes = try std.Io.Dir.cwd().readFileAlloc(io, self.resource.path, a, .unlimited);
             defer a.free(bytes);
-            const decoded = try @import("../../textfile/common/encoding.zig").decodeTextWithEncoding(a, bytes, self.encoding.select(bytes)) orelse return error.BinaryFile;
+            const decoded = try @import("../../textfile/common/encoding.zig").decodeTextWithEncoding(a, bytes, try self.encoding.select(a, bytes)) orelse return error.BinaryFile;
             var resource = self.resource;
             resource.encoding = @tagName(decoded.encoding);
             return .{ .text = decoded.text, .resource = resource };

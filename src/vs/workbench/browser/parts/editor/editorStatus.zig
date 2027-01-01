@@ -9,7 +9,9 @@ const indentation_actions = @import("../../../../editor/contrib/indentation/brow
 // the active pane supplies an IEditorStatusTarget. A pooled Multi Diff
 // widget can release its model before the pane itself closes.
 // ChangeEncodingAction chains native quick picks without the browser focus
-// delay. Guessed-from-content suggestions require the unported jschardet.
+// delay. Populate the native picker before yielding to the worker so
+// keyboard focus and list layout survive the asynchronous suggestion.
+// setPickItems retains any filter typed during the detection read.
 
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -573,21 +575,52 @@ pub const EditorStatus = struct {
         const target = self.target orelse return;
         const editor = (self.active_pane orelse return).codeEditorControl() orelse return;
         const current = std.meta.stringToEnum(encoding_mod.Encoding, target.encoding(target.context)) orelse .utf8;
-        const configured = @import("../../../services/textfile/common/textFileService.zig").ReadEncoding.forResource(self.configuration_service, editor.document.path).configured;
-        var items: [encoding_mod.supported_encodings.len]QuickPickItem = undefined;
+        const text_file = @import("../../../services/textfile/common/textFileService.zig");
+        const options = text_file.ReadEncoding.forResource(self.configuration_service, editor.document.path);
+        const configured = options.configured;
+        self.encoding_mode = mode;
+        const input = self.quick_input;
+        var items: [encoding_mod.supported_encodings.len + 1]QuickPickItem = undefined;
+        const active_id = if (current == .utf8_with_bom and mode == .decode) "utf8" else current.info().id;
+        try input.showPick(encodingPicks(&items, mode, configured, null), .{
+            .placeholder = if (mode == .decode) "Select File Encoding to Reopen File" else "Select File Encoding to Save with",
+            .active_id = active_id,
+        }, onEncodingAccepted, self);
+
+        const model = TextFileEditorModel.fromDocument(editor.document) orelse return;
+        const allocator = self.allocator;
+        const path = try allocator.dupe(u8, editor.document.path);
+        defer allocator.free(path);
+        const io = if (model.window) |window| window.io else model.text_files.files.io;
+        const guessed = @import("../../../../base/common/windowDispatch.zig").workerCall(io, text_file.TextFileService.guessEncoding, .{ model.text_files, path, options }) catch |err| switch (err) {
+            error.FileNotFound => return,
+            else => return err,
+        };
+        if (!input.isVisible() or input.handler_context != @as(*anyopaque, self) or input.handler != onEncodingAccepted) return;
+        if (self.active_pane == null or self.active_pane.?.codeEditorControl() != editor) return input.hide();
+        if (guessed == configured) return;
+        const picker = input.pickerRef();
+        const selected = if (picker.activeItem()) |item| item.id else null;
+        const restore = if (current == guessed and current == .utf8_with_bom and picker.value.items.len == 0) "utf8" else selected;
+        try input.setPickItems(encodingPicks(&items, mode, configured, guessed), restore);
+    }
+
+    fn encodingPicks(items: *[encoding_mod.supported_encodings.len + 1]QuickPickItem, mode: EncodingMode, configured: encoding_mod.Encoding, guessed: ?encoding_mod.Encoding) []const QuickPickItem {
         var count: usize = 0;
+        if (guessed) |value| {
+            const info = value.info();
+            items[0] = .{ .item = .{ .id = info.id, .label = info.label, .description = "Guessed from content" } };
+            items[1] = .{ .separator = .{} };
+            count = 2;
+        }
         for ([_]bool{ true, false }) |first| {
             for (encoding_mod.supported_encodings) |entry| {
-                if ((entry.encoding == configured) != first or (mode == .decode and entry.encode_only)) continue;
+                if (entry.encoding == guessed or (entry.encoding == configured) != first or (mode == .decode and entry.encode_only)) continue;
                 items[count] = .{ .item = .{ .id = entry.id, .label = entry.label, .description = entry.id } };
                 count += 1;
             }
         }
-        self.encoding_mode = mode;
-        try self.quick_input.showPick(items[0..count], .{
-            .placeholder = if (mode == .decode) "Select File Encoding to Reopen File" else "Select File Encoding to Save with",
-            .active_id = if (mode == .decode and current == .utf8_with_bom) "utf8" else current.info().id,
-        }, onEncodingAccepted, self);
+        return items[0..count];
     }
 
     fn focusActiveEditor(self: *EditorStatus) void {

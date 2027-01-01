@@ -20,6 +20,29 @@ const encoding_labels = blk: {
     break :blk labels;
 };
 
+pub fn registerConfigurations(config: *registry.ConfigurationRegistry) !void {
+    const std = @import("std");
+    var arena = std.heap.ArenaAllocator.init(config.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ids = std.json.Array.init(a);
+    var labels = std.json.Array.init(a);
+    for (encodings) |entry| {
+        if (entry.guessable_name == null) continue;
+        try ids.append(.{ .string = entry.id });
+        try labels.append(.{ .string = entry.label });
+    }
+    var items = std.json.Value{ .object = .empty };
+    try items.object.put(a, "type", .{ .string = "string" });
+    try items.object.put(a, "enum", .{ .array = ids });
+    try items.object.put(a, "enumDescriptions", .{ .array = labels });
+    var schemas = properties;
+    for (&schemas) |*schema| {
+        if (std.mem.eql(u8, schema.key, "files.candidateGuessEncodings")) schema.items = items;
+    }
+    try config.registerConfiguration("files", &schemas);
+}
+
 pub const properties = [_]registry.PropertySchema{
     .{
         .key = "files.encoding",
@@ -28,6 +51,19 @@ pub const properties = [_]registry.PropertySchema{
         .enum_descriptions = &encoding_labels,
         .description = "The default character set encoding to use when reading and writing files.",
         .default = .{ .string = "utf8" },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "files.autoGuessEncoding",
+        .value_type = "boolean",
+        .default = .{ .bool = false },
+        .markdown_description = "When enabled, the editor will attempt to guess the character set encoding when opening files. This setting can also be configured per language. Note, this setting is not respected by text search. Only `#files.encoding#` is respected.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "files.candidateGuessEncodings",
+        .value_type = "array",
+        .markdown_description = "List of character set encodings that the editor should attempt to guess. If guessing fails for non-UTF-8 content, a legacy encoding is used only if it is the only lossless match among the candidates. If no encoding can be determined, `#files.encoding#` is respected.",
         .scope = .LANGUAGE_OVERRIDABLE,
     },
     .{ .key = "files.hotExit", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "onExit" }, .{ .string = "onExitAndWindowClose" } }, .default = .{ .string = "onExit" }, .description = "Controls whether unsaved files are remembered between sessions.", .scope = .APPLICATION },

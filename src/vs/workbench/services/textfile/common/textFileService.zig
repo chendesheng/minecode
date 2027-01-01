@@ -1,6 +1,6 @@
 // Terminal subset of `src/vs/workbench/services/textfile/common/textFileService.ts`:
 // The terminal disk provider decodes files and resolves editor inputs
-// to filesystem paths. Native readers replace browser streams. Charset guessing is omitted.
+// to filesystem paths. Native readers replace browser streams.
 const std = @import("std");
 const Io = std.Io;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -92,21 +92,34 @@ const IConfigurationService = @import("../../../../platform/configuration/common
 pub const ReadEncoding = struct {
     configured: Encoding = .utf8,
     preferred: ?Encoding = null,
+    auto_guess: bool = false,
+    candidates: encoding_mod.Candidates = .{},
 
     pub fn forResource(config: ?IConfigurationService, path: ?[]const u8) ReadEncoding {
         const service = config orelse return .{};
-        const value = service.getValueWithOverrides("files.encoding", .{ .resource = path }) orelse return .{};
-        if (value.* != .string) return .{};
-        return .{ .configured = Encoding.fromId(value.string) orelse .utf8 };
+        var options: ReadEncoding = .{};
+        if (service.getValueWithOverrides("files.encoding", .{ .resource = path })) |v| {
+            if (v.* == .string) options.configured = Encoding.fromId(v.string) orelse .utf8;
+        }
+        if (service.getValueWithOverrides("files.autoGuessEncoding", .{ .resource = path })) |v| {
+            options.auto_guess = v.* == .bool and v.bool;
+        }
+        if (service.getValueWithOverrides("files.candidateGuessEncodings", .{ .resource = path })) |v| {
+            if (v.* == .array) for (v.array.items) |item| {
+                if (item != .string) continue;
+                options.candidates.insert(encoding_mod.guessableEncoding(item.string) orelse continue);
+            };
+        }
+        return options;
     }
 
-    pub fn select(self: ReadEncoding, bytes: []const u8) Encoding {
-        const detected = encoding_mod.detectBOM(bytes);
+    pub fn select(self: ReadEncoding, allocator: Allocator, bytes: []const u8) !Encoding {
+        const detected = try encoding_mod.detectEncodingFromBuffer(allocator, bytes, self.auto_guess, self.candidates);
         if (self.preferred) |preferred| {
-            if (preferred == .utf8 and detected != null and detected.?.encoding == .utf8_with_bom) return .utf8_with_bom;
+            if (preferred == .utf8 and detected.encoding == .utf8_with_bom) return .utf8_with_bom;
             return preferred;
         }
-        if (detected) |bom| return bom.encoding;
+        if (detected.encoding) |encoding| return encoding;
         return if (self.configured == .utf8_with_bom) .utf8 else self.configured;
     }
 };
@@ -195,13 +208,23 @@ pub const TextFileService = struct {
         return self.readWithOptions(path, allocator, self.readEncoding(path, null));
     }
 
+    /// ChangeEncodingAction needs just the encoding from readStream.
+    /// Stop after the detection prefix, before materializing any text.
+    pub fn guessEncoding(self: *TextFileService, path: []const u8, options: ReadEncoding) !Encoding {
+        var stream = DecodedStream{ .allocator = self.allocator, .options = options, .out = null };
+        stream.options.auto_guess = true;
+        _ = try self.files.readFileStream(path, &stream);
+        return stream.encoding;
+    }
+
     const DecodedStream = struct {
         options: ReadEncoding,
-        out: *Io.Writer,
+        allocator: Allocator,
+        out: ?*Io.Writer,
         encoding: Encoding = .utf8,
 
         pub fn consume(self: *DecodedStream, source: *Io.Reader) !void {
-            self.encoding = encoding_mod.toDecodeStream(source, self.out, self.options) catch |err| switch (err) {
+            self.encoding = encoding_mod.toDecodeStream(self.allocator, source, self.out, self.options) catch |err| switch (err) {
                 error.WriteFailed => return error.OutOfMemory,
                 else => return err,
             };
@@ -211,7 +234,7 @@ pub const TextFileService = struct {
     pub fn readWithOptions(self: *TextFileService, path: []const u8, allocator: Allocator, options: ReadEncoding) !ReadWithEncodingResult {
         var out = Io.Writer.Allocating.init(allocator);
         defer out.deinit();
-        var stream: DecodedStream = .{ .options = options, .out = &out.writer };
+        var stream: DecodedStream = .{ .allocator = allocator, .options = options, .out = &out.writer };
         const version = try self.files.readFileStream(path, &stream);
         return .{ .disk_version = version, .text = try out.toOwnedSlice(), .encoding = stream.encoding };
     }
@@ -386,11 +409,11 @@ pub fn getEncodedReadable(allocator: Allocator, config: ?IConfigurationService) 
 
 test "encoding: explicit choice, BOM and configuration precedence" {
     const options: ReadEncoding = .{ .configured = .gb18030 };
-    try std.testing.expectEqual(Encoding.gb18030, options.select("\xd0\xf2"));
-    try std.testing.expectEqual(Encoding.utf8_with_bom, options.select(&encoding_mod.UTF8_BOM));
+    try std.testing.expectEqual(Encoding.gb18030, try options.select(std.testing.allocator, "\xd0\xf2"));
+    try std.testing.expectEqual(Encoding.utf8_with_bom, try options.select(std.testing.allocator, &encoding_mod.UTF8_BOM));
     var explicit: ReadEncoding = .{ .preferred = .gb18030 };
-    try std.testing.expectEqual(Encoding.gb18030, explicit.select(&encoding_mod.UTF8_BOM));
+    try std.testing.expectEqual(Encoding.gb18030, try explicit.select(std.testing.allocator, &encoding_mod.UTF8_BOM));
     explicit.preferred = .utf8;
-    try std.testing.expectEqual(Encoding.utf8_with_bom, explicit.select(&encoding_mod.UTF8_BOM));
-    try std.testing.expectEqual(Encoding.utf8, (ReadEncoding{ .configured = .utf8_with_bom }).select("text"));
+    try std.testing.expectEqual(Encoding.utf8_with_bom, try explicit.select(std.testing.allocator, &encoding_mod.UTF8_BOM));
+    try std.testing.expectEqual(Encoding.utf8, try (ReadEncoding{ .configured = .utf8_with_bom }).select(std.testing.allocator, "text"));
 }

@@ -1,0 +1,27 @@
+# 中文测试中文测试 in the GB2312 subset of GB18030.
+sh("printf '\\326\\320\\316\\304\\262\\342\\312\\324\\326\\320\\316\\304\\262\\342\\312\\324' > guide.txt")
+app.setSettings({"files.encoding":"utf8","files.autoGuessEncoding":false})
+app.launch("guide.txt", noWorkspace=true)
+expect screen(.status) contains "UTF-8"
+screen(.status).click("UTF-8")
+screen(.picker).click("Reopen with Encoding")
+expect screen(.picker) contains "Guessed from content"
+screen(.picker).click("Simplified Chinese (GB 2312)")
+expect screen(.editor.content) contains "中文测试中文测试"
+expect screen(.status) contains "GB 2312"
+app.press("Alt+Q")
+expect app.stopped
+app.setSettings({"files.encoding":"utf8","files.autoGuessEncoding":true})
+app.launch("guide.txt", noWorkspace=true)
+expect screen(.editor.content) contains "中文测试中文测试"
+expect screen(.status) contains "GB 2312"
+app.press("Alt+Q")
+expect app.stopped
+# Short Big5 content needs VS Code's candidate fallback.
+sh("printf '\\244\\100\\257\\353\\244\\244\\244\\345\\012' > big5.txt")
+app.setSettings({"files.autoGuessEncoding":true,"files.candidateGuessEncodings":["utf8","cp950"]})
+app.launch("big5.txt", noWorkspace=true)
+expect screen(.editor.content) contains "一般中文"
+expect screen(.status) contains "Big5"
+app.press("Alt+Q")
+expect app.stopped

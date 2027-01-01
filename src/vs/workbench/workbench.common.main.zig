@@ -156,7 +156,7 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").editor_layout_properties);
     try registry.registerConfiguration("breadcrumbs", &@import("browser/parts/editor/breadcrumbs.zig").properties);
     try registry.registerConfiguration("terminal", &@import("contrib/terminal/common/terminalConfiguration.zig").properties);
-    try registry.registerConfiguration("files", &@import("contrib/files/browser/files.contribution.zig").properties);
+    try @import("contrib/files/browser/files.contribution.zig").registerConfigurations(registry);
     try registry.registerConfiguration("explorer", &@import("contrib/files/browser/files.contribution.zig").explorer_properties);
     try registry.registerConfiguration("search", &@import("contrib/search/browser/search.contribution.zig").properties);
     try registry.registerConfiguration("output", &@import("contrib/output/browser/output.contribution.zig").properties);

@@ -1202,7 +1202,7 @@ const FileContentRequest = struct {
 };
 
 fn decodeFileContents(a: Allocator, result: *resolver.TextContentRequest.Result, bytes: []const u8, working_file: bool, options: text_file.ReadEncoding) !void {
-    const decoded = (try encoding.decodeTextWithEncoding(a, bytes, options.select(bytes))) orelse return;
+    const decoded = (try encoding.decodeTextWithEncoding(a, bytes, try options.select(a, bytes))) orelse return;
     result.is_working_file = working_file;
     result.encoding = @tagName(decoded.encoding);
     result.text = decoded.text;
