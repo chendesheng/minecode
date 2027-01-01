@@ -598,6 +598,165 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expectEqual(document, wb.activeTab().?.editor.model);
         }
 
+        test "Workbench: markdown preview wordWrap ignores transient editor toggles" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "toggle.md",
+                \\```
+                \\alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu
+                \\```
+            );
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 96, 18);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.markdown_previews.openDynamicPreview(true);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            try wb.markdown_previews.showSource();
+            const source = wb.activeTab().?.editor;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            const alt_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .alt = true } };
+            const before = source.viewLineCount();
+            try std.testing.expect(preview.mounted.?.code_blocks.items[0].code.boundingRect().h.snap() > 1);
+            try std.testing.expect(dispatchWindowKey(wb, &alt_z));
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(source.viewLineCount() < before);
+            try std.testing.expect(preview.mounted.?.code_blocks.items[0].code.boundingRect().h.snap() > 1);
+        }
+
+        test "Workbench: markdown preview wordWrap button toggles all code blocks" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const line = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+            const fence = "```\n" ++ line ++ "\n```";
+            const path = try seedFile(allocator, io, &tmp, "buttons.md", fence ++ "\n\n" ++ fence ++ "\n\n" ++ line);
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 48, 21);
+            defer window.deinit();
+            const wb = window.workbench;
+            wb.theme_controller.applyThemeSettings();
+            try wb.markdown_previews.togglePreview(wb.activePane().?);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+
+            // Use the second block to turn off wrapping, then the first to restore it.
+            for ([_]usize{ 1, 0 }, [_]u32{ '\u{f0bdf}', '\u{f05b6}' }) |index, glyph| {
+                const block = preview.mounted.?.code_blocks.items[index];
+                const copy = block.pre.firstChild().?.nextSibling().?;
+                const button = copy.nextSibling() orelse return error.MissingWrapButton;
+                try std.testing.expect(button.hasAttribute("data-code-block-wrap"));
+                const rect = button.boundingRect();
+                const x = rect.x.snap();
+                const y = rect.y.snap();
+                try std.testing.expectEqual(copy.boundingRect().x.snap(), x + rect.w.snap());
+                try std.testing.expectEqual(copy.boundingRect().y.snap(), y);
+                try std.testing.expectEqual(ui.Visibility.hidden, button.computedStyle().visibility);
+                try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = y + 1 });
+                try renderFrame(wb, &frame.writer);
+                const grid = wb.ui_window.grid();
+                try std.testing.expect(std.mem.indexOfScalar(u32, grid.cluster[grid.index(x, y)..][0..rect.w.snap()], glyph) != null);
+                try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = y });
+                try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+                try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = x, .y = y });
+                try renderFrame(wb, &frame.writer);
+
+                try std.testing.expect(preview.options.word_wrap);
+                try std.testing.expectEqual(2, preview.mounted.?.code_blocks.items.len);
+                for (preview.mounted.?.code_blocks.items, preview.document.?.code_blocks) |mounted, projected| {
+                    const expected: usize = if (index == 1) 1 else 2;
+                    try std.testing.expectEqual(index == 1, mounted.scroll_view != null);
+                    try std.testing.expectEqual(expected + 2, mounted.pre.boundingRect().h.snap());
+                    try std.testing.expectEqual(expected, mounted.code.boundingRect().h.snap());
+                    try std.testing.expectEqual(expected, projected.content_end_row - projected.content_start_row);
+                    try std.testing.expectEqualStrings(line, mounted.text);
+                }
+                try std.testing.expect(preview.mounted.?.root.lastChild().?.boundingRect().h.snap() > 1);
+            }
+        }
+
+        test "Workbench: markdown preview wordWrap respects the Markdown override" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const line = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+            const path = try seedFile(allocator, io, &tmp, "wrap.md", "```\n" ++ line ++ "\n```\n\n```\nshort\n```\n\n" ++ line);
+            defer allocator.free(path);
+            const settings = try seedFile(allocator, io, &tmp, "settings.json",
+                \\{"editor.wordWrap":"on","[markdown]":{"editor.wordWrap":"off"}}
+            );
+            defer allocator.free(settings);
+            const window = try TestWindow.init(allocator, io, &.{path}, 48, 18);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings});
+            try wb.markdown_previews.togglePreview(wb.activePane().?);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            const block = preview.document.?.code_blocks[0];
+            try std.testing.expectEqual(1, block.content_end_row - block.content_start_row);
+            try std.testing.expectEqualStrings(line, block.text);
+            const unwrapped = preview.mounted.?.code_blocks.items[0];
+            const css = @import("../../../../vs/editor/common/markdown/markdown_css.zig");
+            try std.testing.expect(!unwrapped.pre.hasClass(css.Class.markdown_word_wrap_pre));
+            try std.testing.expectEqual(ui.WhiteSpace.pre, unwrapped.code.firstChild().?.computedStyle().white_space);
+            try std.testing.expectEqual(1, unwrapped.code.boundingRect().h.snap());
+            const prose = preview.mounted.?.root.lastChild().?;
+            try std.testing.expect(prose.boundingRect().h.snap() > 1);
+
+            try std.testing.expect(preview.mounted.?.code_blocks.items[1].scroll_view == null);
+            const view = unwrapped.scroll_view orelse return error.MissingCodeScrollView;
+            const thumb = view.horizontal_thumb orelse return error.MissingCodeScrollbar;
+            const track = view.horizontal_track.?.boundingRect();
+            const bar_y = track.y.snap();
+            try std.testing.expectEqual(unwrapped.code.boundingRect().y.snap() + 1, bar_y);
+            const start = thumb.boundingRect().x.snap();
+            const end = start + track.w.snap() - 1;
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = start, .y = bar_y });
+            try dispatchWindowPointer(wb, .{ .kind = .move, .button = .left, .x = end, .y = bar_y });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = end, .y = bar_y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(view.maxScrollX(), view.scrollLeft());
+            try std.testing.expect(view.scrollToX(0));
+
+            // Shift+wheel is decoded as a horizontal wheel event by the terminal.
+            const y = unwrapped.code.boundingRect().y.snap();
+            try previewPointer(wb, preview, .{ .kind = .wheel, .delta_x = 100, .x = 5, .y = block.content_start_row });
+            try renderFrame(wb, &frame.writer);
+            const scrolled = try wb.ui_window.grid().rowText(allocator, y);
+            defer allocator.free(scrolled);
+            try std.testing.expect(std.mem.indexOf(u8, scrolled, "lambda mu") != null);
+            try std.testing.expectEqual(0, preview.scroll);
+
+            // VS Code maps every non-off mode to pre-wrap at the viewport width.
+            const wrapped_settings = try seedFile(allocator, io, &tmp, "wrapped.json",
+                \\{"editor.wordWrap":"off","[markdown]":{"editor.wordWrap":"wordWrapColumn","editor.wordWrapColumn":120}}
+            );
+            defer allocator.free(wrapped_settings);
+            try wb.setUserSettingsPaths(&.{wrapped_settings});
+            try std.testing.expect(preview.options.word_wrap);
+            const due = time_compat.milliTimestamp(io) + 350;
+            while (wb.window_events.nextTimeout(due, 1) == 0) _ = wb.window_events.dispatch(due);
+            try renderFrame(wb, &frame.writer);
+            const wrapped = preview.mounted.?.code_blocks.items[0];
+            try std.testing.expectEqual(ui.WhiteSpace.pre_wrap, wrapped.code.firstChild().?.computedStyle().white_space);
+            try std.testing.expect(wrapped.pre.hasClass(css.Class.markdown_word_wrap_pre));
+            try std.testing.expectEqual(2, wrapped.code.boundingRect().h.snap());
+            const updated = preview.document.?.code_blocks[0];
+            try std.testing.expectEqual(2, updated.content_end_row - updated.content_start_row);
+            try std.testing.expectEqualStrings(line, wrapped.text);
+        }
+
         test "Workbench: configuration events update a mounted markdown preview" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

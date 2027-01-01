@@ -17,6 +17,8 @@
 //! upstream scroll-sync contract that excludes vertical padding. The shared
 //! renderer's two-space code-line indent span is replaced by this padding so
 //! copied code does not contain synthetic leading spaces.
+//! The row projection follows the mounted preview's `body.wordWrap pre`
+//! rule so selection and scroll sync use the same code line breaks.
 //!
 //! The upstream HTML/CSP/resource-provider webview APIs
 //! (`WebviewResourceProvider.asWebviewUri`, security warnings and script
@@ -90,6 +92,7 @@ pub const ImageSpec = struct {
 };
 
 pub const BuildOptions = struct {
+    word_wrap: bool = true,
     images: []const ImageSpec = &.{},
     cell: ui.image.CellSize = ui.image.fallback_cell_size,
     /// Extension details inset list and quote prefixes. Resolve that margin
@@ -517,7 +520,7 @@ fn appendLineRows(
         try collectLinks(list_allocator, links, row_index, inset, line.spans);
         return;
     }
-    if (line.no_wrap) {
+    if (line.no_wrap or (!options.word_wrap and (line.block.kind == .code_block or line.tag == .pre))) {
         const row_index = rows.items.len;
         var copy_info: ui.text_selection.RowInfo = .{};
         if (line.table_row) |fragment| copy_info.decorative = switch (fragment.kind) {

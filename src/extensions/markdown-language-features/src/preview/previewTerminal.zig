@@ -14,7 +14,8 @@
 //! Virtual rows use
 //! cells relative to that body for selection, scrolling and links. The body
 //! scrolls through a retained `ui.ScrollView` (the terminal counterpart of the
-//! browser webview's native document scrollbar). The
+//! browser webview's native document scrollbar). Overflowing unwrapped pre
+//! elements use nested horizontal ScrollViews for markdown.css overflow:auto. The
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
 //! `src/extensions/markdown-language-features`. Displayable images are published as
@@ -34,6 +35,9 @@
 //! and the preview's shared `SelectionFlash` feedback instead of a
 //! checkmark/copied state; like upstream it is only painted while its code
 //! block is hovered.
+//! Minecode adds a wrap button immediately left of Copy. Like the editor's
+//! transient toggle, it switches between an override and the saved setting.
+//! The override belongs to one preview and covers all its code blocks.
 //!
 //! Mermaid fences render as centered SVG diagrams inside a padded code-block
 //! background card. Each diagram is mounted in a clipped viewport with
@@ -222,6 +226,7 @@ pub const MarkdownPreview = struct {
     active_block: u32 = 0,
     last_version: u32 = 0,
     options: preview_config.MarkdownPreviewConfig = .{},
+    word_wrap_override: ?bool = null,
 
     first_update: bool = true,
     force_next_update: bool = false,
@@ -1226,6 +1231,7 @@ pub const MarkdownPreview = struct {
         if (preview_config.MarkdownPreviewConfig.eql(self.options, config)) return;
         const render_changed = self.options.preview_breaks != config.preview_breaks or self.options.math_enabled != config.math_enabled;
         const selection_changed = self.options.mark_editor_selection != config.mark_editor_selection;
+        if (self.options.word_wrap != config.word_wrap) self.word_wrap_override = null;
         self.options = config;
         if (render_changed) {
             self.forceRefresh() catch {};
@@ -1933,6 +1939,7 @@ pub const MarkdownPreview = struct {
 
     fn buildOptions(self: *const MarkdownPreview) preview_doc.BuildOptions {
         return .{
+            .word_wrap = self.word_wrap_override orelse self.options.word_wrap,
             .images = self.image_specs.items,
             .cell = if (self.runtime) |runtime| runtime.cellSize() else ui.image.fallback_cell_size,
         };
@@ -2063,7 +2070,9 @@ pub const MarkdownPreview = struct {
         });
         _ = try root.appendChild(body_wrap);
 
+        const wrapped = self.buildOptions().word_wrap;
         self.mounted = try markdown_dom.renderContent(self.allocator, doc, body_wrap, content, .{
+            .word_wrap = wrapped,
             .foreground = preview_foreground,
             .divider = divider_color,
             .code_background = code_background,
@@ -2084,6 +2093,15 @@ pub const MarkdownPreview = struct {
         if (self.mounted) |*m| {
             try self.annotateWebviewContext(m);
             try self.applyDomFindHighlights(m.root);
+            for (m.code_blocks.items) |block| {
+                const copy = block.code.nextSibling() orelse continue;
+                try preview_dom.addCodeBlockWrapButton(copy, wrapped, if (self.theme) |palette| palette.icons else null, .{
+                    .context = self,
+                    .mouse_down = stopWrapSelection,
+                    .mouse_up = stopWrapSelection,
+                    .click = onToggleCodeWrap,
+                });
+            }
         }
 
         if (doc.defaultView()) |win| {
@@ -2093,6 +2111,10 @@ pub const MarkdownPreview = struct {
             updated.content_height = measured;
             try scroll.reconfigure(updated);
             try win.ensureLayout();
+            if (!wrapped) {
+                try self.mountCodeScrollViews();
+                try win.ensureLayout();
+            }
             measured = body_wrap.boundingRect().h.snap();
             self.dom_content_height = measured;
             updated.content_height = measured;
@@ -2198,11 +2220,60 @@ pub const MarkdownPreview = struct {
         return null;
     }
 
+    // Measure after the document scrollbar has claimed its column. Each
+    // overflowing pre keeps its actions fixed and uses its bottom padding
+    // for the track so the source-line geometry stays unchanged.
+    fn mountCodeScrollViews(self: *MarkdownPreview) !void {
+        const mounted = if (self.mounted) |*m| m else return;
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        for (mounted.code_blocks.items) |*block| {
+            if (block.unwrapped_width == 0 or block.scroll_view != null) continue;
+            const doc = block.pre.ownerDocument();
+            const viewport = block.pre.boundingRect().w.sub(block.pre.computedStyle().padding.horizontal());
+            const width = viewport.div(doc.viewport.cell_width).snap();
+            const height = block.code.boundingRect().h.div(doc.viewport.cell_height).snap();
+            if (width == 0 or height == 0 or block.unwrapped_width <= width) continue;
+
+            const view = try mounted.allocator.create(ui.ScrollView);
+            block.scroll_view = view;
+            try view.init(doc, block.pre, .{
+                .width = width,
+                .height = height + 1,
+                .content_width = block.unwrapped_width,
+                .content_height = height,
+                .scrollbar = false,
+                .horizontal_scrollbar = true,
+                .track_color = scrollbar.track,
+                .thumb_color = scrollbar.thumb,
+                .thumb_hover_color = scrollbar.hover,
+                .thumb_active_color = scrollbar.active,
+                .on_scroll = .{ .context = doc, .callback = onCodeScroll },
+            });
+            var style = block.pre.style();
+            style.padding = .{ .bottom = 0 };
+            try block.pre.setStyle(style);
+            var root_style = view.root.style();
+            root_style.position = .relative;
+            try view.root.setStyle(root_style);
+            _ = try block.pre.insertBefore(view.root, block.code);
+            _ = try view.contentNode().appendChild(block.code);
+        }
+    }
+
+    fn onCodeScroll(context: ?*anyopaque, _: usize, _: usize) void {
+        const doc: *ui.Document = @ptrCast(@alignCast(context orelse return));
+        if (doc.defaultView()) |window| window.requestPresentation();
+    }
+
     fn onDisclosureToggled(context: ?*anyopaque, _: *markdown.Details, _: bool) void {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
         const body = self.body.element orelse return;
         const win = body.ownerDocument().defaultView() orelse return;
         win.ensureLayout() catch return;
+        if (!self.buildOptions().word_wrap) {
+            self.mountCodeScrollViews() catch return;
+            win.ensureLayout() catch return;
+        }
         if (self.mounted) |*m| {
             if (m.root.parent) |wrap| {
                 self.dom_content_height = wrap.boundingRect().h.snap();
@@ -2372,6 +2443,40 @@ pub const MarkdownPreview = struct {
             _ = try controls_bar.appendChild(button);
         }
         return .{ .outer = wrapper, .content = image };
+    }
+
+    fn stopWrapSelection(_: ?*anyopaque, event: *ui.MouseEvent) void {
+        event.stopPropagation();
+    }
+
+    fn onToggleCodeWrap(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        event.preventDefault();
+        event.stopPropagation();
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+        const content = if (self.content) |*value| value else return;
+        const top_line = self.currentTopLine();
+        var options = self.buildOptions();
+        options.word_wrap = !options.word_wrap;
+        const layout = preview_doc.build(self.allocator, content, self.content_width, options) catch |err| {
+            self.last_error = err;
+            return;
+        };
+        self.word_wrap_override = if (self.word_wrap_override == null) options.word_wrap else null;
+        if (self.document) |*old| old.deinit();
+        self.document = layout;
+        // Earlier code blocks can change height too. Keep the same source
+        // location at the top of a scrolled preview, as on content refresh.
+        if (self.scroll > 0) {
+            if (top_line) |line| {
+                if (scroll_sync.scrollToRevealSourceLine(&self.document.?, line, 0)) |target| {
+                    self.scroll = @intFromFloat(@floor(@max(target, 0)));
+                }
+            }
+        }
+        self.selection.clear();
+        self.recomputeFindAfterLayout();
+        self.dirty = true;
+        if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn copyCodeBlock(context: ?*anyopaque, button: *ui.CopyButton) void {

@@ -12,6 +12,10 @@
 //! is read from each mounted block's `node.boundingRect()` after layout,
 //! matching upstream `preview-src/scroll-sync.ts` and remaining independent of
 //! whether the `ui` backend renders terminal cells or desktop pixels.
+//!
+//! For unwrapped blocks we measure the longest line. After layout the
+//! preview can mount a horizontal ScrollView inside pre for overflow:auto,
+//! keeping the copy and wrap buttons outside the scrolling content.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -68,6 +72,8 @@ pub const MermaidMount = struct {
 };
 
 pub const RenderOptions = struct {
+    /// The preview's body.wordWrap class applies only to preformatted blocks.
+    word_wrap: bool = true,
     foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
     divider: ui.Color = markdown.rule_color,
     code_background: ?ui.Color = .{ .r = 30, .g = 30, .b = 30 },
@@ -103,6 +109,8 @@ pub const MountedCodeBlock = struct {
     pre: *ui.Node,
     code: *ui.Node,
     text: []u8,
+    unwrapped_width: usize,
+    scroll_view: ?*ui.ScrollView = null,
 };
 
 pub const BlockGeometry = struct {
@@ -127,7 +135,10 @@ pub const MountedDocument = struct {
     anchors: std.StringHashMapUnmanaged(usize) = .empty,
 
     pub fn deinit(self: *MountedDocument) void {
-        for (self.code_blocks.items) |entry| self.allocator.free(entry.text);
+        for (self.code_blocks.items) |entry| {
+            if (entry.scroll_view) |view| self.allocator.destroy(view);
+            self.allocator.free(entry.text);
+        }
         self.code_blocks.deinit(self.allocator);
         self.blocks.deinit(self.allocator);
         self.anchors.deinit(self.allocator);
@@ -335,6 +346,7 @@ const OpenCode = struct {
     pre: *ui.Node,
     code: *ui.Node,
     line_count: usize = 0,
+    width: usize = 0,
     text: std.ArrayList(u8) = .empty,
 };
 
@@ -534,6 +546,7 @@ const Builder = struct {
             self.dl_node = null;
             const pre = try self.doc.createElement(.pre);
             try pre.addClass(css.Class.markdown_code_block);
+            if (self.options.word_wrap) try pre.addClass(css.Class.markdown_word_wrap_pre);
             var pre_style: ui.Style = .{ .background = line.background orelse self.options.code_background };
             if (pre_style.background == null and self.options.copy_button == null) {
                 pre_style.padding = ui.EdgeDecl.all(0);
@@ -543,7 +556,7 @@ const Builder = struct {
             _ = try parent.appendChild(pre);
 
             const code = try self.doc.createElement(.code);
-            try code.setStyle(.{ .display = .block, .white_space = .pre_wrap });
+            try code.setStyle(.{ .display = .block });
             _ = try pre.appendChild(code);
 
             self.open_code = .{
@@ -558,6 +571,7 @@ const Builder = struct {
             try open.text.append(self.allocator, '\n');
         }
         open.line_count += 1;
+        const line_start = open.text.items.len;
         const line_div = try self.doc.createElement(.div);
         var has_text = false;
         for (stripped.spans) |span| {
@@ -566,9 +580,9 @@ const Builder = struct {
             try open.text.appendSlice(self.allocator, span.text);
             try self.appendInlineSpan(line_div, span);
         }
+        if (!self.options.word_wrap) open.width = @max(open.width, self.doc.measureText(open.text.items[line_start..]));
         try line_div.setStyle(.{
             .display = .block,
-            .white_space = .pre_wrap,
             .height = if (!has_text) .{ .cells = 1 } else null,
         });
         try line_div.setSelectableTextRow(.{ .inline_flow = true });
@@ -586,6 +600,7 @@ const Builder = struct {
             .block_id = open.block.id,
             .pre = open.pre,
             .code = open.code,
+            .unwrapped_width = open.width,
             .text = owned_text,
         });
         if (self.options.copy_button) |copy_opts| {

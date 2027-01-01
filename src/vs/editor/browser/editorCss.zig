@@ -93,6 +93,9 @@ test "editor css: sheets register into disjoint class ranges" {
     const lines = doc.classStyle(@backingInt(view_lines_css.Class.view_lines)).?;
     try std.testing.expectEqual(ui.WhiteSpace.nowrap, lines.white_space.?);
 
+    const wrapped_pre = doc.classStyle(@backingInt(markdown.Class.markdown_word_wrap_pre)).?;
+    try std.testing.expectEqual(ui.WhiteSpace.pre_wrap, wrapped_pre.white_space.?);
+
     const line = doc.classStyle(@backingInt(view_lines_css.Class.view_line)).?;
     try std.testing.expectEqual(ui.Position.absolute, line.position.?);
 

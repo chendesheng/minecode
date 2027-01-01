@@ -1,5 +1,5 @@
 # platforms: linux, macos
-app.setSettings({"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678", "editor.copyHighlightBackground": "#ebbc62"}})
+app.setSettings({"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678", "editor.copyHighlightBackground": "#ebbc62", "scrollbarSlider.background": "#8473ab"}})
 file("README.md").write(```md
 # Target Guide
 
@@ -31,6 +31,16 @@ file("THIRD_PARTY_NOTICES.md").write(```md
 # Third-party notices
 
 ## Visual Studio Code
+
+~~~
+FirstBlock alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon FirstEnd
+~~~
+
+~~~
+OtherBlock alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon OtherEnd
+~~~
+
+Paragraph alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon ProseEnd
 ```)
 
 file("guide.md").write(```md
@@ -380,6 +390,46 @@ expect {
     screen(.markdown.preview) contains "Third-party notices"
     screen(.markdown.preview) contains "Visual Studio Code"
     screen(.editor.content) contains "# Guide Title"
+}
+
+# In plain icon mode the wrap button appears immediately left of Copy.
+# Both blocks follow the toggle, while ordinary prose keeps wrapping.
+expect {
+    screen(.markdown.preview) contains "FirstEnd"
+    screen(.markdown.preview) contains "OtherEnd"
+    screen(.markdown.preview) not contains "→"
+}
+screen(.markdown.preview).hover("OtherBlock")
+expect screen(.markdown.preview) contains "→ ⧉"
+screen(.markdown.preview).click("→")
+expect {
+    screen(.markdown.preview) contains "FirstBlock"
+    screen(.markdown.preview) contains "OtherBlock"
+    screen(.markdown.preview) not contains "FirstEnd"
+    screen(.markdown.preview) not contains "OtherEnd"
+    screen(.markdown.preview) contains "ProseEnd"
+}
+# Each overflowing block has its own horizontal thumb. Drag the first
+# thumb, then wheel back without moving the second block or the page.
+expect screen(.markdown.preview, fg="#8473ab") contains "▄▄▄▄▄▄▄▄"
+screen(.markdown.preview, fg="#8473ab").drag("▄▄▄▄▄▄▄▄")
+expect {
+    screen(.markdown.preview) not contains "FirstBlock"
+    screen(.markdown.preview) contains "OtherBlock"
+    screen(.markdown.preview) contains "ProseEnd"
+}
+screen(.markdown.preview).scroll("epsilon", "left", count=32)
+expect screen(.markdown.preview) contains "FirstBlock"
+screen(.markdown.preview).hover("FirstBlock")
+expect screen(.markdown.preview) contains "↩ ⧉"
+screen(.markdown.preview).click("⧉")
+expect clipboard.text == "FirstBlock alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon FirstEnd"
+screen(.markdown.preview).click("↩")
+expect {
+    screen(.markdown.preview) contains "FirstEnd"
+    screen(.markdown.preview) contains "OtherEnd"
+    screen(.markdown.preview) contains "ProseEnd"
+    screen(.markdown.preview, fg="#8473ab") not contains "▄▄▄▄▄▄▄▄"
 }
 
 # Ctrl-F searches rendered preview text; Escape hides the find bar.

@@ -4,7 +4,8 @@
 //
 // Browser-only rules omitted: custom properties (`var(--vscode-*)`), font
 // families/sizes, box-shadows, border-radius, transitions and descendant
-// selectors. Theme colors are applied at the host boundary.
+// selectors. The builder applies body.wordWrap pre directly to each pre.
+// Theme colors are applied at the host boundary.
 const ui = @import("ui");
 
 pub const base: u16 = 0x0330;
@@ -23,6 +24,7 @@ pub const Class = enum(u16) {
     markdown_mermaid_wrapper,
     markdown_mermaid_controls,
     markdown_mermaid_button,
+    markdown_word_wrap_pre,
 };
 
 pub const styles = [_]ui.Style{
@@ -57,7 +59,6 @@ pub const styles = [_]ui.Style{
     .{
         .position = .relative,
         .display = .block,
-        .white_space = .pre_wrap,
         .padding = ui.EdgeDecl.all(1),
         .overflow = .hidden,
     },
@@ -125,6 +126,8 @@ pub const styles = [_]ui.Style{
         .user_select = .none,
         .text_align = .center,
     },
+    // body.wordWrap pre
+    .{ .white_space = .pre_wrap },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

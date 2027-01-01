@@ -4,11 +4,40 @@
 // themed copy and check codicons. Leaving the pre resets the check instead
 // of the webview timeout, independently of the selection flash.
 // Copy uses the full decoded block because offscreen rows have no DOM nodes.
+// Minecode adds a sibling action to toggle wrapping across this preview.
+// It shares Copy's hover container and leaves the source editor untouched.
 const std = @import("std");
 const ui = @import("ui");
 const markdown = @import("../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../src/preview/documentRenderer.zig");
 const IClipboardService = @import("../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService;
+const icons = @import("../../../vs/platform/theme/common/iconPresentation.zig");
+const Codicon = @import("../../../vs/base/common/codicons.zig").Codicon;
+
+pub fn addCodeBlockWrapButton(copy: *ui.Node, wrapped: bool, presenter: ?icons.IIconPresenter, action: ui.Listener) !void {
+    const doc = copy.ownerDocument();
+    const gui = doc.viewport.mode == .gui;
+    // Show the action the button will perform.
+    const label = if (wrapped) "Disable wrapping for all code blocks" else "Wrap all code blocks";
+    const artwork = if (wrapped) "\u{f0bdf}" else "\u{f05b6}";
+    const icon = icons.codicon(Codicon.wordWrap, if (wrapped) "→" else "↩").withNerdArtwork(artwork);
+    const glyph = if (gui) artwork else if (presenter) |theme| theme.resolveIcon(icon) else icon.fallback;
+
+    // Copy already accounts for the platform's right inset and button width.
+    var style = copy.style();
+    if (gui) {
+        style.width = .{ .px = 24 };
+        style.translate_x = (style.translate_x orelse 0) - 30 / @max(1, @as(f32, @floatCast(doc.viewport.cell_width.toFloat())));
+    } else {
+        style.translate_x = (style.translate_x orelse 0) - ui.CopyButton.width;
+    }
+    const button = try ui.Button.createWithText(copy.parent.?, label, glyph, style, null, action);
+    try button.setHoverStyle(copy.hoverStyle());
+    try button.setAttribute("type", "button");
+    try button.setAttribute("title", label);
+    try button.setAttribute("data-code-block-wrap", "true");
+    if (gui) _ = try ui.Icon.setContent(button, glyph, style.color, 16);
+}
 
 /// Both preview surfaces visit rows in document order. The visible range
 /// can start inside a code block, even below the button's padding row.

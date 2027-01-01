@@ -17,6 +17,15 @@ const SvgEntry = struct {
 // from the outer `<svg>` wrapper; elements that need a solid fill use `fill="rgb(R,G,B)"`
 // via the `{C}` token substituted by `renderDataUrl`.
 const entries = [_]SvgEntry{
+    // nf-md-wrap and nf-md-wrap_disabled
+    .{
+        .codepoint = 0xF05B6,
+        .body = "<path d='M2 3h12M2 7h9a3 3 0 0 1 0 6H7m2-2-2 2 2 2M2 11h2'/>",
+    },
+    .{
+        .codepoint = 0xF0BDF,
+        .body = "<path d='M2 3h12M2 8h12m-3-3 3 3-3 3M2 13h7'/>",
+    },
     // add / plus
     .{
         .codepoint = 0xEA60,
