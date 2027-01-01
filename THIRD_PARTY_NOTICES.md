@@ -13,6 +13,12 @@ provides them.
 - Use: pinned editor/workbench sources, built-in extension manifests,
   language grammars and theme assets. The `vscode/` submodule is not modified.
 
+## iconv-lite and @vscode/iconv-lite-umd
+
+Legacy codec algorithms and mapping data came from [iconv-lite](https://github.com/ashtuchkin/iconv-lite)
+0.7.0 via [@vscode/iconv-lite-umd](https://github.com/microsoft/vscode-iconv-lite-umd)
+0.7.1. Both projects use the MIT license (see `licenses/iconv-lite-LICENSE`).
+
 ## vscode-textmate
 
 - Project: <https://github.com/microsoft/vscode-textmate>

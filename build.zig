@@ -76,8 +76,8 @@ fn windowsZigLib(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.Laz
     return lib.getDirectory();
 }
 
-/// Dependency build options shared by local path packages (`ui`, `vscode_textmate`
-/// and `minimist`) so per-module codegen flags apply to their exported modules.
+/// Dependency build options shared by local path packages (`ui`, `vscode_textmate`,
+/// `iconv-lite` and `minimist`) apply to their exported modules.
 fn codegenDependencyArgs(options: CodegenOptions) struct {
     strip: bool,
     @"fast-dev": bool,
@@ -222,6 +222,14 @@ pub fn build(b: *std.Build) void {
             .@"fast-dev" = dependency_codegen.@"fast-dev",
         });
         const minimist = minimist_dep.module("minimist");
+        const iconv_dep = b.dependency("iconv_lite", .{
+            .target = target,
+            .optimize = optimize,
+            .strip = dependency_codegen.strip,
+            .@"fast-dev" = dependency_codegen.@"fast-dev",
+        });
+        const iconv = iconv_dep.module("iconv_lite");
+        addPackageSteps(b, "iconv-lite", iconv_dep);
         addPackageSteps(b, "ui", ui_dep);
         if (ui_dep.builder.top_level_steps.get("gui-examples")) |gui_examples| {
             b.step("gui-examples", gui_examples.description).dependOn(&gui_examples.step);
@@ -266,6 +274,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
         exe.root_module.addImport("minimist", minimist);
+        exe.root_module.addImport("iconv_lite", iconv);
         servers.addImports(exe.root_module);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("terminal-vt", terminal_vt);
@@ -348,6 +357,7 @@ pub fn build(b: *std.Build) void {
         gui_exe.root_module.addImport("vscode_textmate", vscode_textmate);
         gui_exe.root_module.addImport("ui", ui_gui);
         gui_exe.root_module.addImport("minimist", minimist);
+        gui_exe.root_module.addImport("iconv_lite", iconv);
         servers.addImports(gui_exe.root_module);
         gui_exe.root_module.addImport("vscode-syntax", vscode_syntax);
         gui_exe.root_module.addImport("terminal-vt", terminal_vt);
@@ -383,7 +393,7 @@ pub fn build(b: *std.Build) void {
             .timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds (E2E adds a 5s teardown grace to the worker kill)"),
         };
         if (pool.workers == 0) @panic("-Dtest-workers must be at least 1");
-        const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, servers, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
+        const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, iconv, servers, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
         tests.dependOn(setupInstalledTests(b, pool, target, optimize, codegen, terminal_vt, ui, workspace_search.pcre2, host, gallery_test_step));
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
@@ -1361,6 +1371,7 @@ fn createTestRootModule(
     vscode_textmate: *std.Build.Module,
     ui: *std.Build.Module,
     minimist: *std.Build.Module,
+    iconv: *std.Build.Module,
     servers: LanguageServers,
     vscode_syntax: *std.Build.Module,
     terminal_vt: *std.Build.Module,
@@ -1382,6 +1393,7 @@ fn createTestRootModule(
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
     module.addImport("minimist", minimist);
+    module.addImport("iconv_lite", iconv);
     servers.addImports(module);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("terminal-vt", terminal_vt);
@@ -1455,7 +1467,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, servers: LanguageServers, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, iconv: *std.Build.Module, servers: LanguageServers, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1526,6 +1538,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
+            iconv,
             servers,
             vscode_syntax,
             terminal_vt,
@@ -1587,6 +1600,8 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     // fixtures. It avoids the unrelated long-running search suites.
     const media_image_step = b.step("test-media-image", "Run terminal image decoder parity tests");
     addFocusedTestRuns(b, media_image_step, "media_image_tests", &.{"mediaImage"}, &.{workbench_tests_module}, codegen);
+    test_shard_core.dependOn(&b.top_level_steps.get("iconv-lite-test").?.step);
+
     // Standalone minimist package tests run with the normal test target.
     const minimist_test_module = b.createModule(.{
         .root_source_file = b.path("minimist/test/tests.zig"),
@@ -1669,6 +1684,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
         vscode_textmate,
         ui,
         minimist,
+        iconv,
         servers,
         vscode_syntax,
         terminal_vt,
@@ -1772,6 +1788,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
+            iconv,
             servers,
             vscode_syntax,
             terminal_vt,
@@ -1834,6 +1851,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
+            iconv,
             servers,
             vscode_syntax,
             terminal_vt,
@@ -1956,6 +1974,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
+            iconv,
             servers,
             vscode_syntax,
             terminal_vt,
@@ -1986,6 +2005,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
+            iconv,
             servers,
             vscode_syntax,
             terminal_vt,

@@ -43,6 +43,7 @@
         .ui = .{
             .path = "ui",
         },
+        .iconv_lite = .{ .path = "iconv-lite" },
         // Standalone port of the minimist 1.2.8 release locked by VS Code's
         // pnpm-lock.yaml and used by its argv parser.
         .minimist = .{
@@ -118,6 +119,7 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "iconv-lite",
         "language-server",
         "json-language-server",
         "markdown-language-server",

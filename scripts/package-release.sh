@@ -131,6 +131,7 @@ copy_license() {
         cp "$source" "$stage/licenses/$destination"
     fi
 }
+copy_license "$root/iconv-lite/LICENSE" "iconv-lite-LICENSE"
 copy_license "$root/vscode/LICENSE.txt" "vscode-LICENSE.txt"
 cp "$root/textmate/LICENSE.md" "$stage/licenses/vscode-textmate-LICENSE.md"
 copy_license "$root/third_party/pcre2/LICENCE.md" "pcre2-LICENCE.md"
