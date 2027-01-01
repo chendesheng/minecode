@@ -23,7 +23,7 @@ expect {
     screen(.editor.tabs) contains ".zshrc ×"
 }
 
-screen(.editor).click("export")
+screen(.editor.content).click("export")
 expect screen(.editor).cursor.visible
 app.type(":wq")
 expect screen(.status) contains ":wq"
@@ -33,8 +33,8 @@ expect file("other/.zshrc").text == "export ADDED=1 export FOO=bar\n"
 
 # A hot-exit backup restored after the file changed on disk can also be saved via Overwrite.
 app.setSettings({"helix.enabled": true, "files.hotExit": "onExit"})
-file("other/restore.txt").write("one two three four\n")
-app.launch("other/restore.txt", noWorkspace=true)
+file("Local/restore.txt").write("one two three four\n")
+app.launch("Local/restore.txt", noWorkspace=true)
 expect screen(.status) contains " NOR "
 app.type("iLocal edit: ")
 expect screen(.status) contains " INS "
@@ -43,9 +43,9 @@ app.press("Escape")
 expect screen(.status) contains " NOR "
 expect file("logs/main.log").text contains "working copy backup completed"
 app.crash()
-file("other/restore.txt").write("changed externally while closed with more bytes\n")
+file("Local/restore.txt").write("changed externally while closed with more bytes\n")
 
-app.launch("other/restore.txt", noWorkspace=true)
+app.launch("Local/restore.txt", noWorkspace=true)
 expect screen(.status) contains " NOR "
 expect screen(.editor) contains "Local edit: one two three four"
 app.type(":wq")
@@ -54,14 +54,14 @@ app.press("Enter")
 expect screen() contains "Failed to save"
 screen().click("Overwrite")
 expect {
-    file("other/restore.txt").text == "Local edit: one two three four\n"
+    file("Local/restore.txt").text == "Local edit: one two three four\n"
     screen(.editor.tabs) contains "restore.txt ×"
 }
 
-screen(.editor).click("Local")
+screen(.editor.content).click("Local")
 expect screen(.editor).cursor.visible
 app.type(":wq")
 expect screen(.status) contains ":wq"
 app.press("Enter")
 expect app.stopped
-expect file("other/restore.txt").text == "Local edit: one two three four\n"
+expect file("Local/restore.txt").text == "Local edit: one two three four\n"
