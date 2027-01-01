@@ -37,6 +37,7 @@ pub const TextFileEditorModel = struct {
     /// Window scheduler used for asynchronous saves. Null keeps saves
     /// synchronous (tests, headless callers).
     window: ?*window_dispatch.Queue,
+    preferred_encoding: ?encoding_mod.Encoding = null,
     pending_save: ?*SaveRequest = null,
     queued_save: ?QueuedSave = null,
     saving: bool = false,
@@ -175,6 +176,25 @@ pub const TextFileEditorModel = struct {
         return std.meta.stringToEnum(encoding_mod.Encoding, self.document.encodingName()) orelse .utf8;
     }
 
+    pub const EncodingMode = enum { encode, decode };
+
+    /// Port of setEncodingInternal. The shared document owns the encoding
+    /// change event and the save queue tracks the encoding of its snapshot.
+    pub fn setEncoding(self: *TextFileEditorModel, encoding: encoding_mod.Encoding, mode: EncodingMode) !void {
+        if (mode == .decode) {
+            if (encoding == self.currentEncoding()) return;
+            if (self.isDirty()) return error.DirtyTextDocument;
+            const previous = self.preferred_encoding;
+            self.preferred_encoding = encoding;
+            errdefer self.preferred_encoding = previous;
+            return self.forceResolveFromFile();
+        }
+        self.preferred_encoding = encoding;
+        self.document.setEncoding(@tagName(encoding));
+        if (!self.isDirty()) self.setDirty(true);
+        if (!self.document.conflict) try self.requestSave(null);
+    }
+
     pub fn isDirty(self: *const TextFileEditorModel) bool {
         return self.document.isDirty();
     }
@@ -211,18 +231,20 @@ pub const TextFileEditorModel = struct {
         // A save participant is allowed to modify the live model before the
         // snapshot. Edits made while the detached write is running stay dirty.
         const version = self.document.model.getAlternativeVersionId();
-        if (self.pending_save) |request| request.version = self.document.model.getVersionId();
+        const encoding = self.currentEncoding();
+        if (self.pending_save) |request| {
+            request.version = self.document.model.getVersionId();
+            request.encoding = encoding;
+        }
         const value = try self.document.model.getValue(.TextDefined, true);
         defer value.deinit();
         const path = try self.allocator.dupe(u8, self.document.path);
         defer self.allocator.free(path);
-        const encoded = try encoding_mod.encode(self.allocator, value.items, self.currentEncoding());
-        defer self.allocator.free(encoded);
         self.document.disk_version = try window_dispatch.workerCall(executor, writeSnapshot, .{
-            window_dispatch.backingIo(executor), path, encoded, self.document.disk_version, options.ignore_modified_since,
+            window_dispatch.backingIo(executor), path, value.items, encoding, self.document.disk_version, options.ignore_modified_since,
         });
 
-        self.document.markSaved(version);
+        if (self.currentEncoding() == encoding) self.document.markSaved(version);
         self.setOrphaned(false);
         self.document.didSave();
         self.on_did_save.fire(self) catch {};
@@ -244,18 +266,29 @@ pub const TextFileEditorModel = struct {
         self.on_did_save_error.fire({}) catch {};
     }
 
-    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8, expected: ?FileVersion, ignore_modified_since: bool) !FileVersion {
+    fn writeSnapshot(io: Io, path: []const u8, text: []const u8, encoding: encoding_mod.Encoding, expected: ?FileVersion, ignore_modified_since: bool) !FileVersion {
         const cwd = Io.Dir.cwd();
         var atomic = try cwd.createFileAtomic(io, path, .{ .replace = true });
         defer atomic.deinit(io);
-        try atomic.file.writeStreamingAll(io, encoded);
+        // The detached worker owns conversion of the immutable UTF-8 snapshot.
+        // Hash the encoded stream as it reaches the atomic file, including BOM.
+        var source = Io.Reader.fixed(text);
+        var destination = atomic.file.writerStreaming(io, &.{});
+        var buffer: [8192]u8 = undefined;
+        var hashed = destination.interface.hashed(std.hash.Wyhash.init(0), &buffer);
+        encoding_mod.toEncodeReadable(&source, &hashed.writer, encoding) catch |err| {
+            if (err == error.WriteFailed) return destination.err orelse error.WriteFailed;
+            return err;
+        };
+        hashed.writer.flush() catch return destination.err orelse error.WriteFailed;
         // Windows finalizes the modification time on close and the write-only
         // handle cannot query file attributes. A replace-capable Atomic uses a
         // named temporary file, so stat that snapshot before publishing it.
         atomic.file.close(io);
         atomic.file_open = false;
         const temporary_name = std.fmt.hex(atomic.file_basename_hex);
-        const written = FileVersion.fromContents(try atomic.dir.statFile(io, &temporary_name, .{}), encoded);
+        const stat = try atomic.dir.statFile(io, &temporary_name, .{});
+        const written: FileVersion = .{ .mtime = stat.mtime, .size = stat.size, .content_hash = hashed.hasher.final() };
 
         // Validate against the resolved version just before publishing. A save
         // can precede delivery of the native change event.
@@ -313,6 +346,7 @@ pub const TextFileEditorModel = struct {
         window: *window_dispatch.Queue,
         listeners: SaveListeners,
         version: u32,
+        encoding: encoding_mod.Encoding,
         options: SaveOptions = .{},
         future: Io.Future(anyerror!void),
         completion: window_dispatch.Task,
@@ -376,6 +410,7 @@ pub const TextFileEditorModel = struct {
             .window = queue,
             .listeners = listeners,
             .version = self.document.model.getVersionId(),
+            .encoding = self.currentEncoding(),
             .options = options,
             .future = undefined,
             .completion = .{ .queue = queue, .context = request, .run = SaveRequest.complete, .progress = true },
@@ -403,7 +438,7 @@ pub const TextFileEditorModel = struct {
             return;
         }
         if (self.pending_save) |request| {
-            if (request.version == self.document.model.getVersionId() and (!options.ignore_modified_since or request.options.ignore_modified_since)) {
+            if (request.version == self.document.model.getVersionId() and request.encoding == self.currentEncoding() and (!options.ignore_modified_since or request.options.ignore_modified_since)) {
                 if (listener) |callback| try request.listeners.append(self.allocator, callback);
                 return;
             }
@@ -459,7 +494,8 @@ pub const TextFileEditorModel = struct {
     /// decoded content. The async watcher delivers it to resolveFromContent
     /// through its existing window completion.
     fn forceResolveFromFile(self: *TextFileEditorModel) !void {
-        var content = self.text_files.readWithEncoding(self.document.path, self.allocator) catch |err| {
+        const options = self.text_files.readEncoding(self.document.path, self.preferred_encoding);
+        var content = self.text_files.readWithOptions(self.document.path, self.allocator, options) catch |err| {
             self.setOrphaned(err == error.FileNotFound);
             return err;
         };
@@ -472,6 +508,7 @@ pub const TextFileEditorModel = struct {
     /// independently, including when the content update is a no-op.
     pub fn resolveFromContent(self: *TextFileEditorModel, text: []const u8, encoding: encoding_mod.Encoding, disk_version: FileVersion, dirty: bool) !void {
         self.setOrphaned(false);
+        if (self.preferred_encoding != null) self.preferred_encoding = encoding;
         self.document.setEncoding(@tagName(encoding));
         try self.doUpdateTextModel(text);
         self.document.disk_version = disk_version;

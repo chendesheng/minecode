@@ -10,6 +10,7 @@ const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEdi
 const Editor = editor_mod.Editor;
 const FileEditorInput = @import("../../../common/editor.zig").IFileEditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
+const text_file_model = @import("../../textfile/common/textFileEditorModel.zig");
 const TextModelResolverService = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const editor_pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.zig");
@@ -1061,8 +1062,6 @@ pub const EditorOpening = struct {
         if (moved_to) |target| if (try resource_uri.isEqualOrParent(resource, target, a, ignore_case)) return false;
         return resource_uri.isEqualOrParent(resource, source, a, ignore_case);
     }
-
-    const text_file_model = @import("../../textfile/common/textFileEditorModel.zig");
 
     // TextFileEditorModel registers once per model in VS Code. Terminal
     // panes and resolver entries share an EditorDocument and each holds
@@ -2138,7 +2137,10 @@ pub const EditorOpening = struct {
                 return;
             }
         }
-        const read = TextFileRead.startWithListener(self.text_file_service, path, false, .{ .context = self, .queue = self.window_events, .run = reloadCompleted }) catch return;
+        const input = self.findOpenInput(path) orelse return;
+        const model = text_file_model.TextFileEditorModel.fromDocument(input.document);
+        const preferred = if (model) |file| file.preferred_encoding else null;
+        const read = TextFileRead.startWithEncoding(self.text_file_service, path, false, preferred, .{ .context = self, .queue = self.window_events, .run = reloadCompleted }) catch return;
         self.reload_jobs.append(self.allocator, .{ .read = read }) catch read.cancel();
     }
 
@@ -2172,7 +2174,7 @@ pub const EditorOpening = struct {
         const index = for (self.reload_jobs.items, 0..) |entry, i| {
             if (entry.read == job) break i;
         } else unreachable;
-        const rerun = self.reload_jobs.swapRemove(index).rerun;
+        var rerun = self.reload_jobs.swapRemove(index).rerun;
         defer job.destroy();
         defer if (rerun) {
             if (self.findOpenInput(job.path)) |input| {
@@ -2201,6 +2203,12 @@ pub const EditorOpening = struct {
         };
         defer content.deinit(self.allocator);
         const input = self.findOpenInput(job.path) orelse return false;
+        if (text_file_model.TextFileEditorModel.fromDocument(input.document)) |model| {
+            if (model.preferred_encoding != job.options.preferred) {
+                rerun = true;
+                return false;
+            }
+        }
         var saved_uri = input.document.model.uri();
         saved_uri.scheme = "showModifications";
         if (self.text_model_resolver.acquireExisting(saved_uri) catch null) |reference| {
@@ -2351,6 +2359,7 @@ const ResourceDiff = struct {
         label: []const u8,
         text: ?[]const u8,
         unresolved: ?std.Uri,
+        encoding: text_files.ReadEncoding,
         untitled: ?@import("../../../../editor/common/services/resolverService.zig").ModelReference,
 
         const Loaded = struct { text: []const u8, resource: diff_provider.SnapshotSource.Resource };
@@ -2359,7 +2368,7 @@ const ResourceDiff = struct {
             if (self.text) |value| return .{ .text = value, .resource = self.resource };
             const bytes = try std.Io.Dir.cwd().readFileAlloc(io, self.resource.path, a, .unlimited);
             defer a.free(bytes);
-            const decoded = try @import("../../textfile/common/encoding.zig").decodeText(a, bytes) orelse return error.BinaryFile;
+            const decoded = try @import("../../textfile/common/encoding.zig").decodeTextWithEncoding(a, bytes, self.encoding.select(bytes)) orelse return error.BinaryFile;
             var resource = self.resource;
             resource.encoding = @tagName(decoded.encoding);
             return .{ .text = decoded.text, .resource = resource };
@@ -2422,8 +2431,15 @@ const ResourceDiff = struct {
             },
         }
         const working = std.mem.eql(u8, identity.scheme, "file");
+        var encoding: text_files.ReadEncoding = .{};
+        if (text == null and (working or operand == .saved)) {
+            const input = opening.findOpenInput(path);
+            const file = if (input) |active| text_file_model.TextFileEditorModel.fromDocument(active.document) else null;
+            encoding = opening.text_file_service.readEncoding(path, if (file) |model| model.currentEncoding() else null);
+        }
         return .{
             .untitled = untitled,
+            .encoding = encoding,
             .resource = .{ .path = path, .uri = identity, .is_working_file = working },
             .label = label,
             .text = text,

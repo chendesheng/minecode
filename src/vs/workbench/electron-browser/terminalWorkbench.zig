@@ -709,6 +709,7 @@ pub const TerminalWorkbench = struct {
         try @import("../workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
         errdefer self.theme_controller.deinit();
         self.configuration.?.attachWindow(&self.window_events);
+        self.text_file_service.configuration = self.configuration_api;
         try self.lists.bindConfiguration(self.configuration_api);
         self.configuration_context = .init(allocator, &self.context_keys, self.configuration_api);
         errdefer self.configuration_context.deinit();
@@ -1186,7 +1187,10 @@ pub const TerminalWorkbench = struct {
         listeners.window_focus = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
         listeners.layout = try self.layout.on_did_change.listenDisposable(self, onGridChanged);
         const editor_service = @import("../services/editor/browser/editorService.zig").EditorService{ .part = self.part };
-        if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
+        if (self.editor_status) |status| {
+            status.dialog_service = self.dialog_api;
+            try status.bindActiveEditor(editor_service);
+        }
     }
 
     fn registerPartServices(self: *TerminalWorkbench, registry: *ConfigurationRegistry) !void {

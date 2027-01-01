@@ -8,6 +8,8 @@ const indentation_actions = @import("../../../../editor/contrib/indentation/brow
 // controller shape: It owns the status-bar entries and the picker actions, and
 // the active pane supplies an IEditorStatusTarget. A pooled Multi Diff
 // widget can release its model before the pane itself closes.
+// ChangeEncodingAction chains native quick picks without the browser focus
+// delay. Guessed-from-content suggestions require the unported jschardet.
 
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -19,6 +21,9 @@ const quick_input_service = @import("../../../../platform/quickinput/browser/qui
 const QuickInputService = quick_input_service.QuickInputService;
 const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
+const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
+const TextFileEditorModel = @import("../../../services/textfile/common/textFileEditorModel.zig").TextFileEditorModel;
+const EncodingMode = TextFileEditorModel.EncodingMode;
 const encoding_mod = @import("../../../services/textfile/common/encoding.zig");
 const EOL = @import("../../../../editor/common/core/misc/eolCounter.zig").EOL;
 pub const LanguageNameIdPair = @import("../../../../editor/common/services/languageService.zig").LanguageNameIdPair;
@@ -74,7 +79,7 @@ pub const IEditorStatusTarget = struct {
     indentation_to_spaces: *const fn (context: *anyopaque) anyerror!void,
     indentation_to_tabs: *const fn (context: *anyopaque) anyerror!void,
     set_eol: *const fn (context: *anyopaque, eol: EOL) anyerror!void,
-    set_encoding: *const fn (context: *anyopaque, encoding_name: []const u8) void,
+    set_encoding: *const fn (*anyopaque, encoding_mod.Encoding, EncodingMode) anyerror!void,
     set_language: *const fn (context: *anyopaque, language_id: []const u8) anyerror!void,
     subscribe: ?*const fn (*anyopaque, Allocator, StatusListener) anyerror!IDisposable = null,
 };
@@ -92,7 +97,7 @@ pub const EditorStatus = struct {
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
     tab_focus: ?*TabFocus = null,
-    tab_focus_config: ?configuration.IConfigurationService = null,
+    configuration_service: ?configuration.IConfigurationService = null,
     tab_focus_config_listener: ?SignalSubscription = null,
     tab_focus_listener: ?SignalSubscription = null,
     tab_focus_accessor: ?EntryAccessor = null,
@@ -107,6 +112,10 @@ pub const EditorStatus = struct {
     picker_arena: std.heap.ArenaAllocator,
     pending_indent_insert_spaces: bool = true,
     pending_indent_display_only: bool = false,
+    dialog_service: ?dialogs.IDialogService = null,
+    encoding_mode: EncodingMode = .decode,
+    reopen_confirmation: ?dialogs.IDialogHandle = null,
+    reopen_encoding: encoding_mod.Encoding = .utf8,
 
     const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
     const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
@@ -197,7 +206,7 @@ pub const EditorStatus = struct {
     }
 
     pub fn bindTabFocus(self: *EditorStatus, mode: *TabFocus, service: configuration.IConfigurationService) !void {
-        self.tab_focus_config = service;
+        self.configuration_service = service;
         self.tab_focus = mode;
         self.tab_focus_listener = try mode.on_did_change_tab_focus.listenDisposable(self, onTabFocusModeChange);
         if (service.on_did_change_configuration) |changes| {
@@ -212,7 +221,7 @@ pub const EditorStatus = struct {
     }
 
     fn applyTabFocusMode(self: *EditorStatus) !void {
-        const enabled = self.tab_focus_config.?.getBool("editor.tabFocusMode", false);
+        const enabled = self.configuration_service.?.getBool("editor.tabFocusMode", false);
         try self.tab_focus.?.setTabFocusMode(enabled);
         try onTabFocusModeChange(enabled, self);
     }
@@ -250,6 +259,10 @@ pub const EditorStatus = struct {
         try self.updateActiveEditor();
     }
     fn detachActivePane(self: *EditorStatus) void {
+        if (self.reopen_confirmation) |handle| {
+            self.reopen_confirmation = null;
+            handle.cancel();
+        }
         if (self.active_pane) |pane| {
             if (self.pane_dispose_listener) |id| pane.unlistenWillDispose(id);
         }
@@ -539,24 +552,42 @@ pub const EditorStatus = struct {
     }
 
     pub fn showEncodingPicker(self: *EditorStatus) !void {
-        const current = if (self.target) |target| target.encoding(target.context) else @tagName(encoding_mod.Encoding.utf8);
-        const items = [_]QuickPickItem{
-            // Only encodings that round-trip through BOM detection are offered;
-            // the terminal encoding port has no heuristic charset detection.
-            .{ .item = .{ .id = "utf8", .label = "UTF-8" } },
-            .{ .item = .{ .id = "utf8_with_bom", .label = "UTF-8 with BOM" } },
-            .{ .item = .{ .id = "utf16le_with_bom", .label = "UTF-16 LE with BOM" } },
-            .{ .item = .{ .id = "utf16be_with_bom", .label = "UTF-16 BE with BOM" } },
-        };
-        try self.quick_input.showPick(
-            &items,
-            .{
-                .placeholder = "Select Encoding",
-                .active_id = current,
-            },
-            onEncodingAccepted,
-            self,
-        );
+        const pane = self.active_pane orelse return self.encodingMessage("No text editor active at this time");
+        const editor = pane.codeEditorControl() orelse return self.encodingMessage("No text editor active at this time");
+        if (std.mem.eql(u8, editor.model.uri().scheme, "untitled")) return self.pickEncoding(.encode);
+        if (TextFileEditorModel.fromDocument(editor.document) == null) return self.encodingMessage("No file active at this time");
+        if (editor.read_only or pane.input.isReadonly()) return self.pickEncoding(.decode);
+        try self.quick_input.showPick(&.{
+            .{ .item = .{ .id = "decode", .label = "Reopen with Encoding" } },
+            .{ .item = .{ .id = "encode", .label = "Save with Encoding" } },
+        }, .{ .placeholder = "Select Action" }, onEncodingAction, self);
+    }
+
+    fn encodingMessage(self: *EditorStatus, message: []const u8) !void {
+        try self.quick_input.showPick(&.{.{ .item = .{ .id = "message", .label = message } }}, .{}, struct {
+            fn accept(_: *anyopaque, _: *QuickPick) !void {}
+        }.accept, self);
+    }
+
+    fn pickEncoding(self: *EditorStatus, mode: EncodingMode) !void {
+        const target = self.target orelse return;
+        const editor = (self.active_pane orelse return).codeEditorControl() orelse return;
+        const current = std.meta.stringToEnum(encoding_mod.Encoding, target.encoding(target.context)) orelse .utf8;
+        const configured = @import("../../../services/textfile/common/textFileService.zig").ReadEncoding.forResource(self.configuration_service, editor.document.path).configured;
+        var items: [encoding_mod.supported_encodings.len]QuickPickItem = undefined;
+        var count: usize = 0;
+        for ([_]bool{ true, false }) |first| {
+            for (encoding_mod.supported_encodings) |entry| {
+                if ((entry.encoding == configured) != first or (mode == .decode and entry.encode_only)) continue;
+                items[count] = .{ .item = .{ .id = entry.id, .label = entry.label, .description = entry.id } };
+                count += 1;
+            }
+        }
+        self.encoding_mode = mode;
+        try self.quick_input.showPick(items[0..count], .{
+            .placeholder = if (mode == .decode) "Select File Encoding to Reopen File" else "Select File Encoding to Save with",
+            .active_id = if (mode == .decode and current == .utf8_with_bom) "utf8" else current.info().id,
+        }, onEncodingAccepted, self);
     }
 
     fn focusActiveEditor(self: *EditorStatus) void {
@@ -691,13 +722,45 @@ fn onLanguageAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {
     self.refreshed();
 }
 
+fn onEncodingAction(context: *anyopaque, picker: *QuickPick) anyerror!void {
+    const self: *EditorStatus = @ptrCast(@alignCast(context));
+    const item = picker.selectedItem() orelse return;
+    try self.pickEncoding(std.meta.stringToEnum(EncodingMode, item.id) orelse return);
+}
+
 fn onEncodingAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {
     const self: *EditorStatus = @ptrCast(@alignCast(context));
     const target = self.target orelse return;
     const item = picker.selectedItem() orelse return;
-    if (std.meta.stringToEnum(encoding_mod.Encoding, item.id) == null) return;
-    target.set_encoding(target.context, item.id);
+    const encoding = encoding_mod.Encoding.fromId(item.id) orelse return;
+    const editor = (self.active_pane orelse return).codeEditorControl() orelse return;
+    if (self.encoding_mode == .decode and editor.document.isDirty()) {
+        const service = self.dialog_service orelse return error.DirtyTextDocument;
+        self.reopen_encoding = encoding;
+        self.reopen_confirmation = try service.confirm(.{
+            .message = "Do you want to revert the active text editor and reopen with a different encoding?",
+            .detail = "This will discard any unsaved changes.",
+            .primary_button = "Discard Changes and Reopen",
+        }, .{ .context = self, .complete = onReopenConfirmed });
+        return;
+    }
+    try target.set_encoding(target.context, encoding, self.encoding_mode);
     self.refreshed();
+}
+
+fn onReopenConfirmed(context: *anyopaque, result: dialogs.IConfirmationResult) void {
+    const self: *EditorStatus = @ptrCast(@alignCast(context));
+    self.reopen_confirmation = null;
+    if (!result.confirmed) return;
+    const editor = (self.active_pane orelse return).codeEditorControl() orelse return;
+    const model = TextFileEditorModel.fromDocument(editor.document) orelse return;
+    model.revert(false) catch |err| return reportReopenError(model, err);
+    model.setEncoding(self.reopen_encoding, .decode) catch |err| return reportReopenError(model, err);
+    self.refreshed();
+}
+
+fn reportReopenError(model: *TextFileEditorModel, err: anyerror) void {
+    if (model.text_files.notifications) |notifications| notifications.err(.{ .text = @errorName(err) });
 }
 
 fn eolLabel(eol: EOL) []const u8 {
@@ -706,14 +769,7 @@ fn eolLabel(eol: EOL) []const u8 {
 
 fn encodingLabel(encoding_name: []const u8) []const u8 {
     const encoding = std.meta.stringToEnum(encoding_mod.Encoding, encoding_name) orelse return "UTF-8";
-    return switch (encoding) {
-        .utf8 => "UTF-8",
-        .utf8_with_bom => "UTF-8 with BOM",
-        .utf16le => "UTF-16 LE",
-        .utf16be => "UTF-16 BE",
-        .utf16le_with_bom => "UTF-16 LE with BOM",
-        .utf16be_with_bom => "UTF-16 BE with BOM",
-    };
+    return encoding.info().short;
 }
 
 // ---------------------------------------------------------------------------
@@ -968,9 +1024,15 @@ fn statusSetEOL(context: *anyopaque, eol: EOL) !void {
     editor.pushUndoStop();
 }
 
-fn statusSetEncoding(context: *anyopaque, encoding_name: []const u8) void {
+fn statusSetEncoding(context: *anyopaque, encoding: encoding_mod.Encoding, mode: EncodingMode) !void {
     const editor: *Editor = @ptrCast(@alignCast(context));
-    editor.setEncoding(encoding_name);
+    if (mode == .encode and editor.read_only) return error.ReadOnly;
+    if (std.mem.eql(u8, editor.model.uri().scheme, "untitled")) {
+        if (mode == .encode) editor.setEncoding(@tagName(encoding));
+        return;
+    }
+    const model = TextFileEditorModel.fromDocument(editor.document) orelse return error.NoFileEditor;
+    try model.setEncoding(encoding, mode);
 }
 
 fn statusSetLanguage(context: *anyopaque, language_id: []const u8) !void {

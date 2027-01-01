@@ -721,3 +721,87 @@ test "TextFileEditorModel backup meta ignores legacy conflict flag on restore" {
     var buffer: [64]u8 = undefined;
     try testing.expectEqualStrings("backup text\n", try tmp.dir.readFile(io, "legacy-backup.txt", &buffer));
 }
+
+test "TextFileEditorModel setEncoding decodes disk, refuses dirty reopen and encodes immediately" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(a, &tmp, "guide.txt");
+    defer a.free(path);
+    var disk = DiskFileService.init(a, io);
+    defer disk.deinit();
+    var files = TextFileService.init(a, &disk);
+    defer files.deinit();
+    const raw = "\xd0\xf2\xc4\xbb\r\n\x94\x39\xfc\x36\r\n";
+    try files.write(path, raw);
+    var loaded = try files.resolve(path, false);
+    defer loaded.deinit(a);
+    const editor = try editor_all.createFromLoadedText(a, io, &.{
+        .text = loaded.text,
+        .encoding_name = @tagName(loaded.encoding),
+        .absolute_path = loaded.absolute_path,
+        .disk_version = loaded.disk_version,
+    }, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(a, &files, editor.document, null);
+    try model.setEncoding(.gb18030, .decode);
+    try testing.expect(!model.isDirty());
+    const first = try editor.model.getLineContent(1);
+    defer first.deinit();
+    try testing.expectEqualStrings("序幕", first.items);
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings(raw, try tmp.dir.readFile(io, "guide.txt", &buffer));
+    try editor.insertText("!");
+    try testing.expectError(error.DirtyTextDocument, model.setEncoding(.utf8, .decode));
+    try testing.expect(model.isDirty());
+    try testing.expectEqualStrings("gb18030", editor.getEncoding());
+    try model.revert(false);
+    try testing.expectEqualStrings("gb18030", editor.getEncoding());
+    try model.setEncoding(.utf8, .encode);
+    try testing.expect(!model.isDirty());
+    try testing.expectEqualStrings("序幕\r\n😀\r\n", try tmp.dir.readFile(io, "guide.txt", &buffer));
+    try model.setEncoding(.gb18030, .encode);
+    try testing.expectEqualStrings(raw, try tmp.dir.readFile(io, "guide.txt", &buffer));
+}
+
+test "encoding: TextFileEditorModel stream versions cover raw bytes across reads and saves" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(a, &tmp, "stream.txt");
+    defer a.free(path);
+    var disk = DiskFileService.init(a, io);
+    defer disk.deinit();
+    var files = TextFileService.init(a, &disk);
+    defer files.deinit();
+    const text = try a.alloc(u8, 32770);
+    defer a.free(text);
+    @memset(text, 'a');
+    @memcpy(text[511..515], "😀");
+    @memcpy(text[8191..8195], "😀");
+    @memcpy(text[8703..8707], "😀");
+    @memcpy(text[text.len - 3 ..], "序");
+
+    const editor = try editor_all.createFromText(a, io, text, path, 80, 8);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(a, &files, editor.document, null);
+    try model.setEncoding(.gb18030, .encode);
+    const raw = try disk.readFileWithVersion(path);
+    defer a.free(raw.bytes);
+    try testing.expectEqual(raw.version.content_hash, editor.document.disk_version.?.content_hash);
+    try testing.expectEqual(raw.version.size, editor.document.disk_version.?.size);
+    try testing.expectEqualStrings("\x94\x39\xfc\x36", raw.bytes[8191..8195]);
+    try testing.expectEqualStrings("\xd0\xf2", raw.bytes[raw.bytes.len - 2 ..]);
+    var loaded = try files.readWithOptions(path, a, .{ .preferred = .gb18030 });
+    defer loaded.deinit(a);
+    try testing.expectEqualStrings(text, loaded.text);
+    try testing.expectEqual(raw.version, loaded.disk_version);
+}

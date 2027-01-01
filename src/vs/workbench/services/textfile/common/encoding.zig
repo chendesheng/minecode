@@ -1,9 +1,7 @@
-// Terminal subset of `src/vs/workbench/services/textfile/common/encoding.ts`.
-//
-// The synchronous terminal port covers BOM detection and UTF-8/UTF-16
-// decode/encode. The streaming encoders/decoders and the heuristic
-// `detectEncodingFromBuffer` guesses (which use jschardet/ICU in the browser
-// and node hosts) are not ported.
+// Port of src/vs/workbench/services/textfile/common/encoding.ts.
+// The worker uses std.Io readers and writers for the native equivalent of
+// VS Code's stream events. Heuristic guessing via jschardet is not ported.
+const iconv = @import("iconv_lite");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -14,6 +12,127 @@ pub const Encoding = enum {
     utf16be,
     utf16le_with_bom,
     utf16be_with_bom,
+    windows1252,
+    iso88591,
+    iso88593,
+    iso885915,
+    macroman,
+    cp437,
+    windows1256,
+    iso88596,
+    windows1257,
+    iso88594,
+    iso885914,
+    windows1250,
+    iso88592,
+    cp852,
+    windows1251,
+    cp866,
+    cp1125,
+    iso88595,
+    koi8r,
+    koi8u,
+    iso885913,
+    windows1253,
+    iso88597,
+    windows1255,
+    iso88598,
+    iso885910,
+    iso885916,
+    windows1254,
+    iso88599,
+    cp857,
+    windows1258,
+    gbk,
+    gb18030,
+    cp950,
+    big5hkscs,
+    shiftjis,
+    eucjp,
+    euckr,
+    windows874,
+    iso885911,
+    koi8ru,
+    koi8t,
+    gb2312,
+    cp865,
+    cp850,
+
+    pub fn fromId(id: []const u8) ?Encoding {
+        for (supported_encodings) |entry| {
+            if (std.ascii.eqlIgnoreCase(entry.id, id)) return entry.encoding;
+        }
+        return null;
+    }
+
+    pub fn info(self: Encoding) EncodingInfo {
+        for (supported_encodings) |entry| {
+            if (entry.encoding == self or (isUTF16(self) and baseEncoding(entry.encoding) == self)) return entry;
+        }
+        unreachable;
+    }
+};
+
+pub const EncodingInfo = struct {
+    encoding: Encoding,
+    id: []const u8,
+    label: []const u8,
+    short: []const u8,
+    encode_only: bool = false,
+};
+
+/// SUPPORTED_ENCODINGS, in upstream picker order.
+/// UTF-16 writes include a BOM. Internal names preserve the BOM distinction.
+pub const supported_encodings = [_]EncodingInfo{
+    .{ .encoding = .utf8, .id = "utf8", .label = "UTF-8", .short = "UTF-8" },
+    .{ .encoding = .utf8_with_bom, .id = "utf8bom", .label = "UTF-8 with BOM", .short = "UTF-8 with BOM", .encode_only = true },
+    .{ .encoding = .utf16le_with_bom, .id = "utf16le", .label = "UTF-16 LE", .short = "UTF-16 LE" },
+    .{ .encoding = .utf16be_with_bom, .id = "utf16be", .label = "UTF-16 BE", .short = "UTF-16 BE" },
+    .{ .encoding = .windows1252, .id = "windows1252", .label = "Western (Windows 1252)", .short = "Windows 1252" },
+    .{ .encoding = .iso88591, .id = "iso88591", .label = "Western (ISO 8859-1)", .short = "ISO 8859-1" },
+    .{ .encoding = .iso88593, .id = "iso88593", .label = "Western (ISO 8859-3)", .short = "ISO 8859-3" },
+    .{ .encoding = .iso885915, .id = "iso885915", .label = "Western (ISO 8859-15)", .short = "ISO 8859-15" },
+    .{ .encoding = .macroman, .id = "macroman", .label = "Western (Mac Roman)", .short = "Mac Roman" },
+    .{ .encoding = .cp437, .id = "cp437", .label = "DOS (CP 437)", .short = "CP437" },
+    .{ .encoding = .windows1256, .id = "windows1256", .label = "Arabic (Windows 1256)", .short = "Windows 1256" },
+    .{ .encoding = .iso88596, .id = "iso88596", .label = "Arabic (ISO 8859-6)", .short = "ISO 8859-6" },
+    .{ .encoding = .windows1257, .id = "windows1257", .label = "Baltic (Windows 1257)", .short = "Windows 1257" },
+    .{ .encoding = .iso88594, .id = "iso88594", .label = "Baltic (ISO 8859-4)", .short = "ISO 8859-4" },
+    .{ .encoding = .iso885914, .id = "iso885914", .label = "Celtic (ISO 8859-14)", .short = "ISO 8859-14" },
+    .{ .encoding = .windows1250, .id = "windows1250", .label = "Central European (Windows 1250)", .short = "Windows 1250" },
+    .{ .encoding = .iso88592, .id = "iso88592", .label = "Central European (ISO 8859-2)", .short = "ISO 8859-2" },
+    .{ .encoding = .cp852, .id = "cp852", .label = "Central European (CP 852)", .short = "CP 852" },
+    .{ .encoding = .windows1251, .id = "windows1251", .label = "Cyrillic (Windows 1251)", .short = "Windows 1251" },
+    .{ .encoding = .cp866, .id = "cp866", .label = "Cyrillic (CP 866)", .short = "CP 866" },
+    .{ .encoding = .cp1125, .id = "cp1125", .label = "Cyrillic (CP 1125)", .short = "CP 1125" },
+    .{ .encoding = .iso88595, .id = "iso88595", .label = "Cyrillic (ISO 8859-5)", .short = "ISO 8859-5" },
+    .{ .encoding = .koi8r, .id = "koi8r", .label = "Cyrillic (KOI8-R)", .short = "KOI8-R" },
+    .{ .encoding = .koi8u, .id = "koi8u", .label = "Cyrillic (KOI8-U)", .short = "KOI8-U" },
+    .{ .encoding = .iso885913, .id = "iso885913", .label = "Estonian (ISO 8859-13)", .short = "ISO 8859-13" },
+    .{ .encoding = .windows1253, .id = "windows1253", .label = "Greek (Windows 1253)", .short = "Windows 1253" },
+    .{ .encoding = .iso88597, .id = "iso88597", .label = "Greek (ISO 8859-7)", .short = "ISO 8859-7" },
+    .{ .encoding = .windows1255, .id = "windows1255", .label = "Hebrew (Windows 1255)", .short = "Windows 1255" },
+    .{ .encoding = .iso88598, .id = "iso88598", .label = "Hebrew (ISO 8859-8)", .short = "ISO 8859-8" },
+    .{ .encoding = .iso885910, .id = "iso885910", .label = "Nordic (ISO 8859-10)", .short = "ISO 8859-10" },
+    .{ .encoding = .iso885916, .id = "iso885916", .label = "Romanian (ISO 8859-16)", .short = "ISO 8859-16" },
+    .{ .encoding = .windows1254, .id = "windows1254", .label = "Turkish (Windows 1254)", .short = "Windows 1254" },
+    .{ .encoding = .iso88599, .id = "iso88599", .label = "Turkish (ISO 8859-9)", .short = "ISO 8859-9" },
+    .{ .encoding = .cp857, .id = "cp857", .label = "Turkish (CP 857)", .short = "CP 857" },
+    .{ .encoding = .windows1258, .id = "windows1258", .label = "Vietnamese (Windows 1258)", .short = "Windows 1258" },
+    .{ .encoding = .gbk, .id = "gbk", .label = "Simplified Chinese (GBK)", .short = "GBK" },
+    .{ .encoding = .gb18030, .id = "gb18030", .label = "Simplified Chinese (GB18030)", .short = "GB18030" },
+    .{ .encoding = .cp950, .id = "cp950", .label = "Traditional Chinese (Big5)", .short = "Big5" },
+    .{ .encoding = .big5hkscs, .id = "big5hkscs", .label = "Traditional Chinese (Big5-HKSCS)", .short = "Big5-HKSCS" },
+    .{ .encoding = .shiftjis, .id = "shiftjis", .label = "Japanese (Shift JIS)", .short = "Shift JIS" },
+    .{ .encoding = .eucjp, .id = "eucjp", .label = "Japanese (EUC-JP)", .short = "EUC-JP" },
+    .{ .encoding = .euckr, .id = "euckr", .label = "Korean (EUC-KR)", .short = "EUC-KR" },
+    .{ .encoding = .windows874, .id = "windows874", .label = "Thai (Windows 874)", .short = "Windows 874" },
+    .{ .encoding = .iso885911, .id = "iso885911", .label = "Latin/Thai (ISO 8859-11)", .short = "ISO 8859-11" },
+    .{ .encoding = .koi8ru, .id = "koi8ru", .label = "Cyrillic (KOI8-RU)", .short = "KOI8-RU" },
+    .{ .encoding = .koi8t, .id = "koi8t", .label = "Tajik (KOI8-T)", .short = "KOI8-T" },
+    .{ .encoding = .gb2312, .id = "gb2312", .label = "Simplified Chinese (GB 2312)", .short = "GB 2312" },
+    .{ .encoding = .cp865, .id = "cp865", .label = "Nordic DOS (CP 865)", .short = "CP 865" },
+    .{ .encoding = .cp850, .id = "cp850", .label = "Western European DOS (CP 850)", .short = "CP 850" },
 };
 
 pub const BomInfo = struct {
@@ -65,11 +184,15 @@ fn baseEncoding(encoding: Encoding) Encoding {
 
 pub const DecodedText = struct { text: []u8, encoding: Encoding };
 
-/// The native text-file boundary for reads that require text. A NUL without
-/// a UTF-16 BOM identifies binary data. Both disk and registered virtual
+/// The native text-file boundary for reads that require text. A NUL outside
+/// UTF-16 identifies binary data. Both disk and registered virtual
 /// providers use the same decoding policy.
 pub fn decodeText(allocator: Allocator, bytes: []const u8) !?DecodedText {
     const detected = if (detectBOM(bytes)) |bom| bom.encoding else Encoding.utf8;
+    return decodeTextWithEncoding(allocator, bytes, detected);
+}
+
+pub fn decodeTextWithEncoding(allocator: Allocator, bytes: []const u8, detected: Encoding) !?DecodedText {
     if (!isUTF16(detected) and std.mem.indexOfScalar(u8, bytes, 0) != null) return null;
     return .{ .text = try decode(allocator, bytes, detected), .encoding = detected };
 }
@@ -91,120 +214,42 @@ pub fn decodeTextOwned(allocator: Allocator, bytes: []u8) !?DecodedText {
     return .{ .text = try decode(allocator, bytes, detected), .encoding = detected };
 }
 
-/// Decodes `bytes` to UTF-8, stripping the BOM when present.
+fn toNodeEncoding(encoding: Encoding) []const u8 {
+    return if (encoding == .utf8_with_bom) "utf8" else encoding.info().id;
+}
+
+/// As in toDecodeStream, collect the detection prefix, apply the caller's
+/// encoding policy, then feed the prefix and remaining chunks to one decoder.
+/// The caller supplies ReadEncoding.select as the overwriteEncoding hook.
+pub fn toDecodeStream(reader: *std.Io.Reader, out: *std.Io.Writer, options: anytype) !Encoding {
+    const no_encoding_guess_min_bytes = 512;
+    var prefix: [no_encoding_guess_min_bytes]u8 = undefined;
+    const n = try reader.readSliceShort(&prefix);
+    const encoding = options.select(prefix[0..n]);
+    var decoder = try iconv.getDecoder(toNodeEncoding(encoding), .{});
+    try decoder.write(prefix[0..n], out);
+    try decoder.stream(reader, out);
+    return encoding;
+}
+
+/// Port of toEncodeReadable. An empty snapshot still writes its requested
+/// BOM. UTF-8 snapshots without a BOM already contain the desired bytes.
+pub fn toEncodeReadable(reader: *std.Io.Reader, out: *std.Io.Writer, encoding: Encoding) !void {
+    if (encoding == .utf8) {
+        _ = try reader.streamRemaining(out);
+        return;
+    }
+    var encoder = try iconv.getEncoder(toNodeEncoding(encoding), .{ .add_bom = hasBOM(encoding) });
+    if (hasBOM(encoding)) try encoder.write("", out);
+    try encoder.stream(reader, out);
+}
+
 pub fn decode(allocator: Allocator, bytes: []const u8, encoding: Encoding) ![]u8 {
-    var offset: usize = 0;
-    if (detectBOM(bytes)) |bom| {
-        if (bom.encoding == encoding or baseEncoding(bom.encoding) == baseEncoding(encoding)) {
-            offset = bom.length;
-        }
-    }
-    const content = bytes[offset..];
-
-    return switch (baseEncoding(encoding)) {
-        .utf8 => decodeUTF8(allocator, content),
-        .utf16le => decodeUTF16(allocator, content, .little),
-        .utf16be => decodeUTF16(allocator, content, .big),
-        else => unreachable,
-    };
+    return iconv.decode(allocator, bytes, toNodeEncoding(encoding));
 }
 
-/// VS Code decodes invalid UTF-8 sequences as U+FFFD instead of rejecting the
-/// file. The terminal port does the same so opening a binary or mis-encoded
-/// file as text (for example the image editor's "Open in Text Editor") cannot
-/// feed invalid bytes into the text model.
-fn decodeUTF8(allocator: Allocator, bytes: []const u8) ![]u8 {
-    if (std.unicode.utf8ValidateSlice(bytes)) return allocator.dupe(u8, bytes);
-
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-    const replacement = [_]u8{ 0xEF, 0xBF, 0xBD };
-    var index: usize = 0;
-    while (index < bytes.len) {
-        const length = std.unicode.utf8ByteSequenceLength(bytes[index]) catch {
-            try result.appendSlice(allocator, &replacement);
-            index += 1;
-            continue;
-        };
-        if (index + length > bytes.len or !std.unicode.utf8ValidateSlice(bytes[index .. index + length])) {
-            try result.appendSlice(allocator, &replacement);
-            index += 1;
-            continue;
-        }
-        try result.appendSlice(allocator, bytes[index .. index + length]);
-        index += length;
-    }
-    return result.toOwnedSlice(allocator);
-}
-
-fn decodeUTF16(allocator: Allocator, bytes: []const u8, endian: std.builtin.Endian) ![]u8 {
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    var index: usize = 0;
-    while (index + 1 < bytes.len) : (index += 2) {
-        const unit = std.mem.readInt(u16, bytes[index..][0..2], endian);
-        var code_point: u21 = unit;
-        if (unit >= 0xD800 and unit <= 0xDBFF and index + 3 < bytes.len) {
-            const next = std.mem.readInt(u16, bytes[index + 2 ..][0..2], endian);
-            if (next >= 0xDC00 and next <= 0xDFFF) {
-                code_point = 0x10000 + ((@as(u21, unit) - 0xD800) << 10) + (next - 0xDC00);
-                index += 2;
-            }
-        }
-        var buffer: [4]u8 = undefined;
-        const length = std.unicode.utf8Encode(code_point, &buffer) catch {
-            try result.appendSlice(allocator, &.{ 0xEF, 0xBF, 0xBD });
-            continue;
-        };
-        try result.appendSlice(allocator, buffer[0..length]);
-    }
-    return result.toOwnedSlice(allocator);
-}
-
-/// Encodes UTF-8 `text` into `encoding`, adding the BOM for the `*_with_bom`
-/// variants.
 pub fn encode(allocator: Allocator, text: []const u8, encoding: Encoding) ![]u8 {
-    switch (baseEncoding(encoding)) {
-        .utf8 => {
-            if (hasBOM(encoding)) {
-                const result = try allocator.alloc(u8, UTF8_BOM.len + text.len);
-                @memcpy(result[0..UTF8_BOM.len], &UTF8_BOM);
-                @memcpy(result[UTF8_BOM.len..], text);
-                return result;
-            }
-            return allocator.dupe(u8, text);
-        },
-        .utf16le => return encodeUTF16(allocator, text, .little, hasBOM(encoding)),
-        .utf16be => return encodeUTF16(allocator, text, .big, hasBOM(encoding)),
-        else => unreachable,
-    }
-}
-
-fn encodeUTF16(allocator: Allocator, text: []const u8, endian: std.builtin.Endian, with_bom: bool) ![]u8 {
-    var units: std.ArrayList(u16) = .empty;
-    defer units.deinit(allocator);
-    if (with_bom) try units.append(allocator, 0xFEFF);
-
-    var index: usize = 0;
-    while (index < text.len) {
-        const length = std.unicode.utf8ByteSequenceLength(text[index]) catch 1;
-        const code_point = std.unicode.utf8Decode(text[index .. index + length]) catch 0xFFFD;
-        index += length;
-        if (code_point < 0x10000) {
-            try units.append(allocator, @intCast(code_point));
-        } else {
-            const value = code_point - 0x10000;
-            try units.append(allocator, @intCast(0xD800 + (value >> 10)));
-            try units.append(allocator, @intCast(0xDC00 + (value & 0x3FF)));
-        }
-    }
-
-    const result = try allocator.alloc(u8, units.items.len * 2);
-    for (units.items, 0..) |unit, unit_index| {
-        std.mem.writeInt(u16, result[unit_index * 2 ..][0..2], unit, endian);
-    }
-    return result;
+    return iconv.encodeWithBOM(allocator, text, toNodeEncoding(encoding), hasBOM(encoding));
 }
 
 test "encoding: invalid UTF-8 is decoded with replacement characters" {

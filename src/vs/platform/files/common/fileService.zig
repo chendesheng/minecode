@@ -85,6 +85,22 @@ pub const DiskFileService = struct {
         return .{ .bytes = bytes, .version = files.FileVersion.fromContents(stat_before_read, bytes) };
     }
 
+    /// Port of readFileStream for the synchronous disk provider. The worker
+    /// owns the open handle until the consumer drains the reader or fails.
+    /// Version checks cover the raw bytes, before text decoding.
+    pub fn readFileStream(self: *DiskFileService, path: []const u8, consumer: anytype) !files.FileVersion {
+        const file = try Io.Dir.cwd().openFile(self.io, path, .{});
+        defer file.close(self.io);
+        const metadata = try file.stat(self.io);
+        var source = file.reader(self.io, &.{});
+        var hashed = source.interface.hashed(std.hash.Wyhash.init(0), &.{});
+        consumer.consume(&hashed.reader) catch |err| {
+            if (err == error.ReadFailed) return source.err orelse error.ReadFailed;
+            return err;
+        };
+        return .{ .mtime = metadata.mtime, .size = hashed.hasher.total_len, .content_hash = hashed.hasher.final() };
+    }
+
     /// Writes a file, creating missing parent directories.
     pub fn writeFileEnsuringParents(self: *DiskFileService, path: []const u8, data: VSBuffer) !void {
         const parent = std.fs.path.dirname(path) orelse return self.writeFile(path, data);

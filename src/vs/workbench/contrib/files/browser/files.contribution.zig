@@ -8,7 +8,28 @@ pub fn registerFileEditorFactory(factories: *@import("../../../common/editor/edi
     try factories.registerFileEditorFactory(.{ .type_id = FileEditorInput.TYPE_ID, .createFileEditor = FileEditorInput.init, .isFileEditor = FileEditorInput.isFileEditor });
 }
 
+const encodings = @import("../../../services/textfile/common/encoding.zig").supported_encodings;
+const encoding_ids = blk: {
+    var ids: [encodings.len]@import("std").json.Value = undefined;
+    for (encodings, 0..) |entry, i| ids[i] = .{ .string = entry.id };
+    break :blk ids;
+};
+const encoding_labels = blk: {
+    var labels: [encodings.len][]const u8 = undefined;
+    for (encodings, 0..) |entry, i| labels[i] = entry.label;
+    break :blk labels;
+};
+
 pub const properties = [_]registry.PropertySchema{
+    .{
+        .key = "files.encoding",
+        .value_type = "string",
+        .enum_values = &encoding_ids,
+        .enum_descriptions = &encoding_labels,
+        .description = "The default character set encoding to use when reading and writing files.",
+        .default = .{ .string = "utf8" },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
     .{ .key = "files.hotExit", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "onExit" }, .{ .string = "onExitAndWindowClose" } }, .default = .{ .string = "onExit" }, .description = "Controls whether unsaved files are remembered between sessions.", .scope = .APPLICATION },
     .{ .key = "files.readonlyInclude", .value_type = "object", .description = "Glob patterns for files to open read-only.", .scope = .RESOURCE },
     .{ .key = "files.readonlyExclude", .value_type = "object", .description = "Glob patterns excluded from files.readonlyInclude.", .scope = .RESOURCE },

@@ -253,10 +253,10 @@ pub const TextModelResolverService = struct {
                 defer reference.dispose();
                 return try CachedContentRequest.create(documentOf(reference), true);
             }
-            return try FileContentRequest.create(self.io, resource);
+            return try FileContentRequest.create(self.io, resource, self.text_files);
         }
         if (self.file_service) |service| {
-            if (try service.captureRead(resource)) |request| return try ProviderContentRequest.create(resource, request);
+            if (try service.captureRead(resource)) |request| return try ProviderContentRequest.create(resource, request, self.text_files);
         }
         return null;
     }
@@ -1166,8 +1166,9 @@ const FileContentRequest = struct {
     io: std.Io,
     path: []const u8,
     uri: []const u8,
+    options: text_file.ReadEncoding,
 
-    fn create(io: std.Io, uri: std.Uri) !resolver.TextContentRequest {
+    fn create(io: std.Io, uri: std.Uri, service: ?*text_file.TextFileService) !resolver.TextContentRequest {
         const self = try std.heap.page_allocator.create(FileContentRequest);
         errdefer std.heap.page_allocator.destroy(self);
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1175,7 +1176,7 @@ const FileContentRequest = struct {
         const a = arena.allocator();
         const path = try text_file.absolutePath(a, io, try uri_util.fsPath(uri, a));
         const encoded = try uri_util.encodedResource(a, uri);
-        self.* = .{ .arena = arena, .io = io, .path = path, .uri = encoded };
+        self.* = .{ .arena = arena, .io = io, .path = path, .uri = encoded, .options = if (service) |files_service| files_service.readEncoding(path, null) else .{} };
         return .{ .context = self, .read = read, .destroy = destroy };
     }
     fn read(context: *anyopaque, a: Allocator) !resolver.TextContentRequest.Result {
@@ -1190,7 +1191,7 @@ const FileContentRequest = struct {
         };
         defer a.free(data.bytes);
         resource.disk_version = data.version;
-        try decodeFileContents(a, &resource, data.bytes, true);
+        try decodeFileContents(a, &resource, data.bytes, true, self.options);
         return resource;
     }
     fn destroy(context: *anyopaque) void {
@@ -1200,8 +1201,8 @@ const FileContentRequest = struct {
     }
 };
 
-fn decodeFileContents(a: Allocator, result: *resolver.TextContentRequest.Result, bytes: []const u8, working_file: bool) !void {
-    const decoded = (try encoding.decodeText(a, bytes)) orelse return;
+fn decodeFileContents(a: Allocator, result: *resolver.TextContentRequest.Result, bytes: []const u8, working_file: bool, options: text_file.ReadEncoding) !void {
+    const decoded = (try encoding.decodeTextWithEncoding(a, bytes, options.select(bytes))) orelse return;
     result.is_working_file = working_file;
     result.encoding = @tagName(decoded.encoding);
     result.text = decoded.text;
@@ -1214,19 +1215,22 @@ const ProviderContentRequest = struct {
     source: files.FileReadRequest,
     uri: []const u8,
     path: []const u8,
+    options: text_file.ReadEncoding,
 
-    fn create(uri: std.Uri, source: files.FileReadRequest) !resolver.TextContentRequest {
+    fn create(uri: std.Uri, source: files.FileReadRequest, service: ?*text_file.TextFileService) !resolver.TextContentRequest {
         errdefer source.destroy(source.context);
         const self = try std.heap.page_allocator.create(ProviderContentRequest);
         errdefer std.heap.page_allocator.destroy(self);
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         errdefer arena.deinit();
         const a = arena.allocator();
+        const path = try a.dupe(u8, source.display_path orelse try uri_util.fsPath(uri, a));
         self.* = .{
             .arena = undefined,
             .source = source,
             .uri = try uri_util.encodedResource(a, uri),
-            .path = try a.dupe(u8, source.display_path orelse try uri_util.fsPath(uri, a)),
+            .path = path,
+            .options = if (service) |files_service| files_service.readEncoding(path, null) else .{},
         };
         self.arena = arena;
         return .{ .context = self, .read = read, .destroy = destroy, .complete = complete };
@@ -1244,7 +1248,7 @@ const ProviderContentRequest = struct {
             return result;
         };
         defer a.free(bytes);
-        try decodeFileContents(a, &result, bytes, false);
+        try decodeFileContents(a, &result, bytes, false, self.options);
         return result;
     }
 

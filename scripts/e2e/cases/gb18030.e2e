@@ -1,0 +1,53 @@
+# GB18030 bytes for 序幕 and a supplementary-plane character (😀).
+sh(```sh
+    printf '\320\362\304\273\r\n\224\071\374\066\r\n' > guide.txt
+    ```)
+app.setSettings({"files.encoding": "utf8"})
+app.launch("guide.txt", noWorkspace=true)
+screen(.status).click("UTF-8")
+expect screen(.picker) contains "Reopen with Encoding"
+app.press("Enter")
+app.type("gb18030")
+expect screen(.picker) contains "Simplified Chinese (GB18030)"
+app.press("Enter")
+expect screen(.editor.content) contains "序幕"
+expect screen(.status) contains "GB18030"
+app.type(key("Home"), "!", key("Ctrl+S"))
+expect file("guide.txt").text contains "!"
+app.press("Alt+Q")
+expect app.stopped
+sh(```sh
+    printf '!\320\362\304\273\r\n\224\071\374\066\r\n' > expected
+    cmp expected guide.txt
+    ```)
+app.setSettings({"files.encoding": "gb18030"})
+app.launch("guide.txt", noWorkspace=true)
+expect screen(.editor.content) contains "!序幕"
+expect screen(.status) contains "GB18030"
+# Canceling a dirty reopen must leave the edit intact.
+app.type(key("Home"), "?")
+expect screen(.editor.content) contains "?!序幕"
+screen(.status).click("GB18030")
+screen(.picker).click("Reopen with Encoding")
+expect screen(.picker) contains "Simplified Chinese (GB18030)"
+app.type("utf")
+expect screen(.picker) contains "UTF-8"
+screen(.picker).click("UTF-8")
+expect screen() contains "Discard Changes and Reopen"
+app.press("Escape")
+expect screen() not contains "Discard Changes and Reopen"
+expect screen(.editor.content) contains "?!序幕"
+expect screen(.status) contains "GB18030"
+# Saving with a different encoding writes the edited model immediately.
+screen(.status).click("GB18030")
+screen(.picker).click("Save with Encoding")
+expect screen(.picker) contains "UTF-8 with BOM"
+screen(.picker).click("UTF-8 with BOM")
+expect screen(.status) contains "UTF-8 with BOM"
+expect file("guide.txt").text contains "?!序幕"
+app.press("Alt+Q")
+expect app.stopped
+sh(```sh
+    printf '\357\273\277?!序幕\r\n😀\r\n' > expected
+    cmp expected guide.txt
+    ```)

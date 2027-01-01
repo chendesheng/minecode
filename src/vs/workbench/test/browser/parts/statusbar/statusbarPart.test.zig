@@ -662,7 +662,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
 
             try std.testing.expect(try clickStatusEntry(workbench, "status.editor.encoding"));
             try std.testing.expect(workbench.quick_access.isPickOpen());
-            try std.testing.expectEqualStrings("UTF-8", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
+            try std.testing.expectEqualStrings("Reopen with Encoding", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
             workbench.ui_window.document().dispatchEvent(&escape);
 
             try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
@@ -760,6 +760,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             var down = ui.KeyEvent{ .key = .down };
             workbench.ui_window.document().dispatchEvent(&down);
             var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expectEqualStrings("UTF-8", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
+            workbench.ui_window.document().dispatchEvent(&down);
             workbench.ui_window.document().dispatchEvent(&enter);
             try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             try std.testing.expectEqualStrings(

@@ -1,6 +1,6 @@
 // Terminal subset of `src/vs/workbench/services/textfile/common/textFileService.ts`:
-// The terminal disk provider decodes BOM-tagged files and resolves editor inputs
-// to filesystem paths. Browser streams and charset guessing are omitted.
+// The terminal disk provider decodes files and resolves editor inputs
+// to filesystem paths. Native readers replace browser streams. Charset guessing is omitted.
 const std = @import("std");
 const Io = std.Io;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -84,7 +84,35 @@ pub const DocumentSaveParticipant = struct {
 
 pub const SaveCompletion = @import("../../workingCopy/common/workingCopy.zig").SaveCompletion;
 
+const Encoding = encoding_mod.Encoding;
+const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
+
+/// Snapshot the resource setting on the window thread before dispatching I/O.
+/// Mirrors EncodingOracle.getPreferredReadEncoding in browser/textFileService.ts.
+pub const ReadEncoding = struct {
+    configured: Encoding = .utf8,
+    preferred: ?Encoding = null,
+
+    pub fn forResource(config: ?IConfigurationService, path: ?[]const u8) ReadEncoding {
+        const service = config orelse return .{};
+        const value = service.getValueWithOverrides("files.encoding", .{ .resource = path }) orelse return .{};
+        if (value.* != .string) return .{};
+        return .{ .configured = Encoding.fromId(value.string) orelse .utf8 };
+    }
+
+    pub fn select(self: ReadEncoding, bytes: []const u8) Encoding {
+        const detected = encoding_mod.detectBOM(bytes);
+        if (self.preferred) |preferred| {
+            if (preferred == .utf8 and detected != null and detected.?.encoding == .utf8_with_bom) return .utf8_with_bom;
+            return preferred;
+        }
+        if (detected) |bom| return bom.encoding;
+        return if (self.configured == .utf8_with_bom) .utf8 else self.configured;
+    }
+};
+
 pub const TextFileService = struct {
+    configuration: ?IConfigurationService = null,
     allocator: Allocator,
     files: *DiskFileService,
     notifications: ?@import("../../../../platform/notification/common/notification.zig").INotificationService = null,
@@ -156,23 +184,46 @@ pub const TextFileService = struct {
         return data.toString(allocator);
     }
 
-    /// Reads text and detects its BOM encoding (UTF-8/UTF-16 LE/BE); content
-    /// without a BOM is treated as UTF-8. The caller owns the returned text.
+    pub fn readEncoding(self: *TextFileService, path: []const u8, preferred: ?Encoding) ReadEncoding {
+        var options = ReadEncoding.forResource(self.configuration, path);
+        options.preferred = preferred;
+        return options;
+    }
+
+    /// The caller owns the decoded text.
     pub fn readWithEncoding(self: *TextFileService, path: []const u8, allocator: Allocator) !ReadWithEncodingResult {
-        const data = try self.files.readFileWithVersion(path);
-        defer self.files.allocator.free(data.bytes);
-        const encoding = if (encoding_mod.detectBOM(data.bytes)) |bom| bom.encoding else .utf8;
-        return .{
-            .disk_version = data.version,
-            .text = try encoding_mod.decode(allocator, data.bytes, encoding),
-            .encoding = encoding,
-        };
+        return self.readWithOptions(path, allocator, self.readEncoding(path, null));
+    }
+
+    const DecodedStream = struct {
+        options: ReadEncoding,
+        out: *Io.Writer,
+        encoding: Encoding = .utf8,
+
+        pub fn consume(self: *DecodedStream, source: *Io.Reader) !void {
+            self.encoding = encoding_mod.toDecodeStream(source, self.out, self.options) catch |err| switch (err) {
+                error.WriteFailed => return error.OutOfMemory,
+                else => return err,
+            };
+        }
+    };
+
+    pub fn readWithOptions(self: *TextFileService, path: []const u8, allocator: Allocator, options: ReadEncoding) !ReadWithEncodingResult {
+        var out = Io.Writer.Allocating.init(allocator);
+        defer out.deinit();
+        var stream: DecodedStream = .{ .options = options, .out = &out.writer };
+        const version = try self.files.readFileStream(path, &stream);
+        return .{ .disk_version = version, .text = try out.toOwnedSlice(), .encoding = stream.encoding };
     }
 
     pub fn resolve(self: *TextFileService, path: []const u8, allow_missing: bool) !ResolvedTextFile {
-        const loaded = self.readWithEncoding(path, self.allocator) catch |err| switch (err) {
+        return self.resolveWithOptions(path, allow_missing, self.readEncoding(path, null));
+    }
+
+    fn resolveWithOptions(self: *TextFileService, path: []const u8, allow_missing: bool, options: ReadEncoding) !ResolvedTextFile {
+        const loaded = self.readWithOptions(path, self.allocator, options) catch |err| switch (err) {
             error.FileNotFound => if (allow_missing)
-                ReadWithEncodingResult{ .text = try self.allocator.alloc(u8, 0), .encoding = .utf8 }
+                ReadWithEncodingResult{ .text = try self.allocator.alloc(u8, 0), .encoding = options.preferred orelse options.configured }
             else
                 return err,
             else => return err,
@@ -209,6 +260,7 @@ pub const TextFileRead = struct {
     service: *TextFileService,
     path: []u8,
     allow_missing: bool,
+    options: ReadEncoding,
     executor: Io,
     future: Io.Future(anyerror!ResolvedTextFile),
     completion: @import("../../../../base/common/windowDispatch.zig").Task,
@@ -225,18 +277,22 @@ pub const TextFileRead = struct {
     }
 
     pub fn startWithListener(service: *TextFileService, path: []const u8, allow_missing: bool, listener: ?Listener) !*TextFileRead {
+        return startWithEncoding(service, path, allow_missing, null, listener);
+    }
+
+    pub fn startWithEncoding(service: *TextFileService, path: []const u8, allow_missing: bool, preferred: ?Encoding, listener: ?Listener) !*TextFileRead {
         const allocator = service.allocator;
         const self = try allocator.create(TextFileRead);
         errdefer allocator.destroy(self);
         const executor = if (listener) |l| if (l.queue.scheduler != null) l.queue.io else service.files.io else service.files.io;
-        self.* = .{ .allocator = allocator, .service = service, .executor = executor, .path = try allocator.dupe(u8, path), .allow_missing = allow_missing, .future = undefined, .listener = listener, .completion = .{ .queue = if (listener) |l| l.queue else null, .context = self, .run = complete, .progress = true } };
+        self.* = .{ .allocator = allocator, .service = service, .executor = executor, .path = try allocator.dupe(u8, path), .allow_missing = allow_missing, .options = service.readEncoding(path, preferred), .future = undefined, .listener = listener, .completion = .{ .queue = if (listener) |l| l.queue else null, .context = self, .run = complete, .progress = true } };
         self.future = executor.async(run, .{self});
         return self;
     }
 
     fn run(self: *TextFileRead) anyerror!ResolvedTextFile {
         defer self.completion.post();
-        return dispatch.workerCall(self.executor, TextFileService.resolve, .{ self.service, self.path, self.allow_missing });
+        return dispatch.workerCall(self.executor, TextFileService.resolveWithOptions, .{ self.service, self.path, self.allow_missing, self.options });
     }
 
     fn complete(context: *anyopaque, _: i64, _: bool) bool {
@@ -323,10 +379,18 @@ test "TextFileService reads and writes text files" {
 }
 
 /// Empty-file encoding used by workspace create edits whose contents were not
-/// supplied as already-encoded bytes. The native encoder supports the same
-/// UTF-8/UTF-16 subset as the text-file read/save path.
-pub fn getEncodedReadable(allocator: Allocator, config: ?@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) ![]u8 {
-    const value = if (config) |service| service.getString("files.encoding") orelse "utf8" else "utf8";
-    const encoding: encoding_mod.Encoding = if (std.mem.eql(u8, value, "utf8bom")) .utf8_with_bom else if (std.mem.eql(u8, value, "utf16le")) .utf16le_with_bom else if (std.mem.eql(u8, value, "utf16be")) .utf16be_with_bom else .utf8;
-    return encoding_mod.encode(allocator, "", encoding);
+/// supplied as already-encoded bytes.
+pub fn getEncodedReadable(allocator: Allocator, config: ?IConfigurationService) ![]u8 {
+    return encoding_mod.encode(allocator, "", ReadEncoding.forResource(config, null).configured);
+}
+
+test "encoding: explicit choice, BOM and configuration precedence" {
+    const options: ReadEncoding = .{ .configured = .gb18030 };
+    try std.testing.expectEqual(Encoding.gb18030, options.select("\xd0\xf2"));
+    try std.testing.expectEqual(Encoding.utf8_with_bom, options.select(&encoding_mod.UTF8_BOM));
+    var explicit: ReadEncoding = .{ .preferred = .gb18030 };
+    try std.testing.expectEqual(Encoding.gb18030, explicit.select(&encoding_mod.UTF8_BOM));
+    explicit.preferred = .utf8;
+    try std.testing.expectEqual(Encoding.utf8_with_bom, explicit.select(&encoding_mod.UTF8_BOM));
+    try std.testing.expectEqual(Encoding.utf8, (ReadEncoding{ .configured = .utf8_with_bom }).select("text"));
 }
