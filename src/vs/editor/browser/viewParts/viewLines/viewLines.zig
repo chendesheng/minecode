@@ -330,7 +330,7 @@ pub const ViewLines = struct {
     }
 
     /// Port of ViewLines._computeMinimumScrolling.
-    fn computeMinimumScrolling(viewport_start: f64, viewport_end: f64, start: f64, end: f64, reveal_at_start: bool, reveal_at_end: bool) f64 {
+    pub fn computeMinimumScrolling(viewport_start: f64, viewport_end: f64, start: f64, end: f64, reveal_at_start: bool, reveal_at_end: bool) f64 {
         const box_start = @trunc(start);
         const box_end = @trunc(end);
         const viewport_length = @trunc(viewport_end) - @trunc(viewport_start);

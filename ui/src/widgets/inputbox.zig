@@ -29,7 +29,7 @@
 const std = @import("std");
 const cell = @import("../render/cell.zig");
 const dom = @import("../dom/dom.zig");
-const scroll = @import("scroll.zig");
+const scroll = @import("scroll");
 const style_mod = @import("../style/style.zig");
 const text_engine = @import("../text/engine.zig");
 

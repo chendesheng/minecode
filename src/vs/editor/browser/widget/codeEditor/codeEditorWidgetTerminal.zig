@@ -113,7 +113,7 @@ const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBa
 const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
 const languagesAssociations = @import("../../../common/services/languagesAssociations.zig");
 const input = @import("ui").input;
-const ui_scroll = @import("ui").scroll;
+const ViewLines = @import("../../viewParts/viewLines/viewLines.zig").ViewLines;
 const keybinding_dispatch = @import("../../services/keybindingDispatch.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
@@ -3592,13 +3592,19 @@ pub const Editor = struct {
             self.cursor_config.tabSize,
         );
         const viewport = self.textAreaWidth();
-        const width = @max(self.maxScrollLeft() +| viewport, visible +| 1);
-        var window = ui_scroll.ScrollWindow.init(viewport, width, self.scrollLeft());
         // ViewLines._computeScrollLeftToReveal adds extra padding only
         // for a non-minimal request. A terminal caret occupies one cell.
-        if (window.ensureVisible(visible, visible +| 1, @intFromBool(!minimal_reveal))) {
-            _ = self.setScrollLeft(window.offset);
-        }
+        const padding: usize = @intFromBool(!minimal_reveal);
+        const left = self.scrollLeft();
+        const next: usize = @intFromFloat(ViewLines.computeMinimumScrolling(
+            @floatFromInt(left),
+            @floatFromInt(left +| viewport),
+            @floatFromInt(visible -| padding),
+            @floatFromInt(visible +| 1 +| padding),
+            false,
+            false,
+        ));
+        if (next != left) _ = self.setScrollLeft(next);
     }
 
     /// Scroll the viewport by terminal cells (including whitespace zones).

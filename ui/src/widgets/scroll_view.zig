@@ -35,7 +35,7 @@
 
 const std = @import("std");
 const dom = @import("../dom/dom.zig");
-const scroll = @import("scroll.zig");
+const scroll = @import("scroll");
 const style = @import("../style/style.zig");
 
 const Color = style.Color;

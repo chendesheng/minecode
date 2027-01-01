@@ -228,7 +228,7 @@ test "breadcrumbsWidget scrolls to reveal the last item" {
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "…") == null);
-    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    try std.testing.expectEqual(widget.maxScrollLeft(), widget.scrollLeft());
     try std.testing.expect(widget.hitStart(0) == null);
     try std.testing.expect(widget.scrollBy(-100, 0));
     try row.draw(&widget, style, true);
@@ -238,7 +238,7 @@ test "breadcrumbsWidget scrolls to reveal the last item" {
     try std.testing.expect(widget.hitStart(3) == null);
     try std.testing.expect(widget.scrollBy(0, 100));
     try row.draw(&widget, style, true);
-    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    try std.testing.expectEqual(widget.maxScrollLeft(), widget.scrollLeft());
 
     // A model update followed by keyboard selection can precede the next paint.
     const anchor = widget.hitStart(3).?;
@@ -312,7 +312,7 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
     try widget.drawDom(doc, root, 0, 12, style, true);
     try std.testing.expect(widget.pending_reveal == null);
     try surface.paintFrame();
-    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    try std.testing.expectEqual(widget.maxScrollLeft(), widget.scrollLeft());
     const heading_start = widget.hitStart(2).?;
     try std.testing.expectEqual(@as(usize, 3), heading_start);
     try std.testing.expectEqual(@as(u32, '#'), surface.grid().cluster[surface.grid().index(heading_start, 0)]);
@@ -329,7 +329,7 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 80, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 0), widget.scrollLeft());
     for (0..3) |index| {
         const start = widget.hitStart(index) orelse return error.ExpectedVisibleItem;
         try std.testing.expectEqual(@as(?usize, index), widget.hitAt(start));
@@ -365,7 +365,7 @@ test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
     widget.focusNext();
     try row.draw(&widget, style, true);
     try std.testing.expectEqual(@as(?usize, 1), widget.getFocused());
-    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 0), widget.scrollLeft());
     try std.testing.expectEqual(@as(?usize, 17), widget.hitStart(1));
     try std.testing.expectEqual(@as(?usize, 20), widget.hitEnd(1));
     const clipped = try row.surface.grid().rowText(allocator, 0);
@@ -375,7 +375,7 @@ test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
     // An explicit reveal, unlike keyboard focus, always scrolls to the tail.
     widget.revealLast();
     try row.draw(&widget, style, true);
-    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    try std.testing.expectEqual(widget.maxScrollLeft(), widget.scrollLeft());
     const revealed = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(revealed);
     try std.testing.expect(std.mem.indexOf(u8, revealed, "Long heading") != null);

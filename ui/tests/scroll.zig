@@ -1,5 +1,5 @@
 const std = @import("std");
-const ScrollWindow = @import("ui").scroll.ScrollWindow;
+const ScrollWindow = @import("scroll").ScrollWindow;
 
 test "scroll window clamps and scrolls" {
     const testing = std.testing;

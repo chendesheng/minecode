@@ -29,6 +29,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
+const ScrollState = @import("../../../common/scrollable.zig").ScrollState;
 const Emitter = @import("../../../common/event.zig").Emitter;
 
 pub const ItemKind = enum { file, folder, symbol, placeholder };
@@ -94,7 +95,7 @@ pub const BreadcrumbsWidget = struct {
     focused: ?usize = null,
     selected: ?usize = null,
     hovered: ?usize = null,
-    scroll: ui.ScrollWindow = .{},
+    scroll: ScrollState = ScrollState.init(true, 0, 0, 0, 1, 1, 0),
     viewport_x: usize = 0,
     pending_reveal: ?struct { index: usize, minimal: bool } = null,
     enabled: bool = true,
@@ -142,7 +143,7 @@ pub const BreadcrumbsWidget = struct {
         self.selected = null;
         self.hovered = null;
         self.pending_reveal = null;
-        if (self.scroll.viewport > 0) self.layout(self.scroll.viewport);
+        if (self.viewportWidth() > 0) self.layout(self.viewportWidth());
     }
 
     pub fn itemCount(self: *const BreadcrumbsWidget) usize {
@@ -204,7 +205,7 @@ pub const BreadcrumbsWidget = struct {
     fn revealItem(self: *BreadcrumbsWidget, index: usize, minimal: bool) void {
         self.pending_reveal = null;
         if (index >= self.items.items.len) return;
-        if (!minimal or self.scroll.viewport == 0) {
+        if (!minimal or self.viewportWidth() == 0) {
             self.pending_reveal = .{ .index = index, .minimal = minimal };
         } else {
             self.revealNode(index, minimal);
@@ -215,8 +216,8 @@ pub const BreadcrumbsWidget = struct {
         const start = if (index == 0) 0 else self.itemOffset(index);
         // _revealNode in upstream aligns the item's start, clamped by the
         // scroll dimensions, unless that start is already visible.
-        if (!minimal or start < self.scroll.visibleStart() or start >= self.scroll.visibleEnd()) {
-            _ = self.scroll.scrollTo(start);
+        if (!minimal or start < self.scrollLeft() or start >= self.scrollLeft() + self.viewportWidth()) {
+            self.scroll = self.scroll.withScrollPosition(.{ .scrollLeft = @floatFromInt(start) });
         }
     }
 
@@ -234,7 +235,7 @@ pub const BreadcrumbsWidget = struct {
     }
 
     fn itemWidthAt(self: *const BreadcrumbsWidget, index: usize) usize {
-        return measuredItemWidth(self.items.items[index], self.scroll.viewport, index + 1 < self.items.items.len);
+        return measuredItemWidth(self.items.items[index], self.viewportWidth(), index + 1 < self.items.items.len);
     }
 
     fn itemSpanWidthAt(self: *const BreadcrumbsWidget, index: usize) usize {
@@ -243,7 +244,7 @@ pub const BreadcrumbsWidget = struct {
     }
 
     fn itemOffset(self: *const BreadcrumbsWidget, index: usize) usize {
-        var col = paddingLeft(self.scroll.viewport);
+        var col = paddingLeft(self.viewportWidth());
         for (0..index) |i| col += self.itemSpanWidthAt(i);
         return col;
     }
@@ -255,7 +256,10 @@ pub const BreadcrumbsWidget = struct {
             extent += measuredItemWidth(item, width, has_separator);
             if (has_separator) extent += separator_width;
         }
-        self.scroll.setExtents(width, extent);
+        self.scroll = self.scroll.withScrollDimensions(.{
+            .width = @floatFromInt(width),
+            .scrollWidth = @floatFromInt(extent),
+        }, false);
         if (self.pending_reveal) |pending| {
             self.pending_reveal = null;
             self.revealNode(pending.index, pending.minimal);
@@ -264,30 +268,45 @@ pub const BreadcrumbsWidget = struct {
 
     /// DomScrollableElement uses scrollYToX for breadcrumbs.
     pub fn scrollBy(self: *BreadcrumbsWidget, delta_x: i32, delta_y: i32) bool {
-        return self.scroll.scrollBy(if (delta_x != 0) delta_x else delta_y);
+        const before = self.scroll.scrollLeft;
+        const delta: f64 = @floatFromInt(if (delta_x != 0) delta_x else delta_y);
+        self.scroll = self.scroll.withScrollPosition(.{ .scrollLeft = before + delta });
+        return self.scroll.scrollLeft != before;
+    }
+
+    fn viewportWidth(self: *const BreadcrumbsWidget) usize {
+        return @intFromFloat(self.scroll.width);
+    }
+
+    pub fn scrollLeft(self: *const BreadcrumbsWidget) usize {
+        return @intFromFloat(self.scroll.scrollLeft);
+    }
+
+    pub fn maxScrollLeft(self: *const BreadcrumbsWidget) usize {
+        return @intFromFloat(@max(0, self.scroll.scrollWidth - self.scroll.width));
     }
 
     fn itemHit(self: *const BreadcrumbsWidget, index: usize) ?Hit {
-        if (index >= self.items.items.len or self.scroll.viewport == 0) return null;
+        if (index >= self.items.items.len or self.viewportWidth() == 0) return null;
         const offset = self.itemOffset(index);
         return self.clippedHit(index, offset, offset + self.itemSpanWidthAt(index));
     }
 
     fn clippedHit(self: *const BreadcrumbsWidget, index: usize, item_start: usize, item_end: usize) ?Hit {
-        const start = @max(item_start, self.scroll.visibleStart());
-        const end = @min(item_end, self.scroll.visibleEnd());
+        const start = @max(item_start, self.scrollLeft());
+        const end = @min(item_end, self.scrollLeft() + self.viewportWidth());
         if (start >= end) return null;
         return .{
-            .start = self.viewport_x + start - self.scroll.offset,
-            .end = self.viewport_x + end - self.scroll.offset,
+            .start = self.viewport_x + start - self.scrollLeft(),
+            .end = self.viewport_x + end - self.scrollLeft(),
             .index = index,
         };
     }
 
     pub fn hitAt(self: *const BreadcrumbsWidget, x: usize) ?usize {
-        const width = self.scroll.viewport;
+        const width = self.viewportWidth();
         if (!self.enabled or x < self.viewport_x or x - self.viewport_x >= width) return null;
-        const col = self.scroll.offset + (x - self.viewport_x);
+        const col = self.scrollLeft() + (x - self.viewport_x);
         var start = paddingLeft(width);
         for (0..self.items.items.len) |index| {
             if (col < start) return null;
@@ -343,7 +362,7 @@ pub const BreadcrumbsWidget = struct {
     ) !void {
         self.item_nodes.clearRetainingCapacity();
         if (width == 0) {
-            self.scroll.setExtents(0, 0);
+            self.scroll = ScrollState.init(true, 0, 0, 0, 1, 1, 0);
             return;
         }
         self.viewport_x = x;
@@ -355,10 +374,11 @@ pub const BreadcrumbsWidget = struct {
         try viewport.init(doc, parent, .{
             .width = width,
             .height = 1,
-            .content_width = self.scroll.content,
+            .content_width = @intFromFloat(self.scroll.scrollWidth),
             .content_height = 1,
-            .initial_scroll_left = self.scroll.offset,
+            .initial_scroll_left = self.scrollLeft(),
             .scrollbar = false,
+            .horizontal_scrollbar = false,
             .handle_mouse_wheel = false,
             .background = style.background.background,
         });
@@ -597,7 +617,7 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(usize, 1), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 1), widget.scrollLeft());
     try std.testing.expectEqual(@as(u32, 'a'), surface.grid().cluster[surface.grid().index(0, 0)]);
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(0));
     try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(4));
@@ -605,11 +625,11 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 0), widget.scrollLeft());
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(1));
     // Like an upstream item node, the separator after an item belongs to it.
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(4));
     // Vertical wheel is mapped to the same horizontal axis.
     try std.testing.expect(widget.scrollBy(0, 10));
-    try std.testing.expectEqual(@as(usize, 1), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 1), widget.scrollLeft());
 }

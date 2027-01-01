@@ -1036,7 +1036,7 @@ pub const QuickPickWidget = struct {
         fp.addInt(self.input.cursor);
         fp.addInt(self.input.anchor);
         fp.addInt(self.input.view_start);
-        fp.addInt(self.input.scroll_x.offset);
+        fp.addInt(self.input.scrollLeft());
         fp.addBool(self.input.focused);
         fp.addBool(self.input.enabled);
         fp.addBool(self.input.password);

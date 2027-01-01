@@ -55,6 +55,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     ui.addOptions("build_options", ui_options);
+    // Share the private scroll state with its unit tests only.
+    const scroll = b.createModule(.{ .root_source_file = b.path("src/widgets/scroll.zig") });
+    ui.addImport("scroll", scroll);
     if (gui_enabled and target.result.os.tag == .macos) {
         attachMacosGui(b, ui);
     }
@@ -73,6 +76,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     test_module.addImport("ui", ui);
+    test_module.addImport("scroll", scroll);
     test_module.addImport("magickwand", magickwand_binding);
     test_module.addAnonymousImport("bench_harness", .{ .root_source_file = b.path("bench/harness.zig") });
     test_module.addAnonymousImport("bench_baseline", .{ .root_source_file = b.path("bench/baseline.zig") });
@@ -271,6 +275,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         mod.addOptions("build_options", gui_opts);
+        mod.addImport("scroll", scroll);
         attachMacosGui(b, mod);
         mod.addImport("magickwand", magickwand_binding);
         if (magickwand_enabled) @import("native/lunasvg.zig").link(b, mod, target, optimize);
