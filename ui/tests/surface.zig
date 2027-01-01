@@ -143,13 +143,27 @@ test "Surface: resize replaces the frame and re-solves layout" {
     var second: std.Io.Writer.Allocating = .init(allocator);
     defer second.deinit();
     try surface.render(&second.writer, .{});
-    try std.testing.expect(std.mem.startsWith(u8, second.written(), "\x1b[2J\x1b[H"));
+    // A PTY can split the clear and repaint across reads. Never expose a
+    // cleared screen before the replacement grid is ready.
+    const output = second.written();
+    try std.testing.expect(std.mem.startsWith(u8, output, "\x1b[?2026h\x1b[2J\x1b[H"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, output, "\x1b[?2026h"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, output, "\x1b[?2026l"));
+    const end = std.mem.indexOf(u8, output, "\x1b[?2026l").?;
+    try std.testing.expect(std.mem.indexOfScalar(u8, output[0..end], 'x') != null);
     try std.testing.expectEqual(@as(f64, 8), root.boundingRect().w.toFloat());
     try std.testing.expectEqual(@as(f64, 3), root.boundingRect().h.toFloat());
 
     const row = try surface.grid().rowText(allocator, 0);
     defer allocator.free(row);
     try std.testing.expectEqualStrings("x", row);
+
+    try surface.resize(6, 3);
+    var plain: std.Io.Writer.Allocating = .init(allocator);
+    defer plain.deinit();
+    try surface.render(&plain.writer, .{ .synchronized = false });
+    try std.testing.expect(std.mem.startsWith(u8, plain.written(), "\x1b[2J\x1b[H"));
+    try std.testing.expect(std.mem.indexOf(u8, plain.written(), "\x1b[?2026") == null);
 }
 
 test "Surface: text, diff and resize-free redraw" {

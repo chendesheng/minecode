@@ -480,7 +480,10 @@ does not understand the DCS ignores it, so the probe result is the only switch.
 `Window.resize(cols, rows)` reallocates the double buffer, updates the
 document viewport and invalidates the box tree; the next layout pass resolves
 percentages and absolute geometry against the new size, and the next `render`
-clears the terminal. Rebuild the tree (or update the parts whose build captured
+clears the terminal. With synchronized output enabled, the clear, image
+placements and replacement grid share one update so the terminal can keep
+the previous frame visible until the redraw completes.
+Rebuild the tree (or update the parts whose build captured
 the old size) after resizing. The library itself has no resize event: the host
 handles `SIGWINCH` and calls `resize`, as `ui/examples/common.zig` does.
 

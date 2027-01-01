@@ -931,11 +931,6 @@ pub const Window = struct {
         overlay: ?Overlay,
     ) !void {
         self.beginPresentation();
-        if (self.first_frame) {
-            try writer.writeAll("\x1b[2J\x1b[H");
-            self.first_frame = false;
-        }
-
         if (self.pointer_shapes) try self.pointer_state.update(writer, self.pointer);
 
         try self.ensureLayout();
@@ -945,14 +940,18 @@ pub const Window = struct {
         const target = &self.backing.tui.frame.next;
         if (overlay) |value| value.paint(value.context, target);
 
-        // Painting a loaded img can queue a placement for its new geometry.
-        // Send it before this frame's placeholder cells, even on a resize.
+        // Like TermDOM's Framebuffer, synchronize the prefix with the cells.
+        // A resize clear sent on its own can present a blank frame. Painting
+        // can also queue image placements that must precede their placeholders.
         const images = self.doc.images.imageRuntime();
-        const pending = if (images) |runtime| runtime.hasPending() and options.synchronized else false;
-        if (pending) try writer.writeAll("\x1b[?2026h");
+        const pending_images = if (images) |runtime| runtime.hasPending() else false;
+        const sync_frame = options.synchronized and (self.first_frame or pending_images);
+        if (sync_frame) try writer.writeAll("\x1b[?2026h");
+        errdefer if (sync_frame) writer.writeAll("\x1b[?2026l") catch {};
+        if (self.first_frame) try writer.writeAll("\x1b[2J\x1b[H");
         if (images) |runtime| try runtime.flush(writer);
-        try self.present(writer, .{ .synchronized = options.synchronized and !pending });
-        if (pending) try writer.writeAll("\x1b[?2026l");
+        try self.present(writer, .{ .synchronized = options.synchronized and !sync_frame });
+        self.first_frame = false;
         const cursor = self.resolveCursor();
         if (cursor) |position| {
             // Painting a changed row also moves the terminal's hardware cursor.
@@ -962,6 +961,7 @@ pub const Window = struct {
             try screen.hideCursor(writer);
         }
         self.backing.tui.presented_text_cursor = cursor;
+        if (sync_frame) try writer.writeAll("\x1b[?2026l");
     }
 
     /// Hit tests a point in logical layout units (cells in TUI, logical px in GUI).
