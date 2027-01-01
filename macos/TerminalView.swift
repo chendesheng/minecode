@@ -10,6 +10,8 @@ final class TerminalView: NSView {
     private weak var channel: WindowChannel?
     weak var titlebarControls: TitlebarControls?
     static let topPadding = 6
+    private static let bottomPadding = 2
+    private static let sidePadding = 2
     // VS Code 2026 Dark's sideBar.background, until the first theme event.
     static let defaultBackground: UInt32 = 0x191a1b
     private var currentAppearance = ""
@@ -61,7 +63,7 @@ final class TerminalView: NSView {
             case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
                 DispatchQueue.main.async { view.onExit?() }
             case GHOSTTY_ACTION_CELL_SIZE:
-                DispatchQueue.main.async { view.updateTitlebar() }
+                DispatchQueue.main.async { view.cellSizeDidChange() }
             case GHOSTTY_ACTION_MOUSE_SHAPE:
                 view.updatePointer(action.action.mouse_shape)
             case GHOSTTY_ACTION_MOUSE_VISIBILITY:
@@ -140,7 +142,8 @@ final class TerminalView: NSView {
         // Quick input occupies the grid over the transparent title bar.
         let settings = """
         keybind = clear
-        window-padding-y = \(Self.topPadding),2
+        window-padding-x = \(Self.sidePadding)
+        window-padding-y = \(Self.topPadding),\(Self.bottomPadding)
         window-padding-color = background
         macos-option-as-alt = true
         shell-integration = none
@@ -171,7 +174,7 @@ final class TerminalView: NSView {
             ghostty_surface_update_config(surface, config)
             window?.backgroundColor = Self.windowColor(background)
             currentAppearance = appearance
-            resizeSurface()
+            updateTitlebar()
         } catch { NSLog("Window appearance: %@", error.localizedDescription) }
     }
 
@@ -206,9 +209,46 @@ final class TerminalView: NSView {
         if let app { ghostty_app_set_focus(app, active) }
     }
 
+    // The full-size content view includes the title bar. Snap the grid inside
+    // Ghostty's padding, which a plain NSWindow resize increment can't express.
+    func gridSize(for proposed: NSSize) -> NSSize {
+        guard let window, let surface, !window.styleMask.contains(.fullScreen) else { return proposed }
+        let size = ghostty_surface_size(surface)
+        guard size.cell_width_px > 0, size.cell_height_px > 0 else { return proposed }
+        let scale = window.backingScaleFactor
+        func snap(_ length: CGFloat, minimum: CGFloat, padding: Int, pixels: UInt32) -> CGFloat {
+            // AppKit rounds window sizes to whole points. A half-point cell
+            // on a 2x screen therefore needs two cells per resize step.
+            let cell = CGFloat(pixels) / scale
+            let step = cell.rounded() == cell ? cell : cell * 2
+            let inset = CGFloat(padding)
+            let steps = max(ceil((minimum - inset) / step), ((length - inset) / step).rounded())
+            return inset + steps * step
+        }
+        let minimum = window.minSize
+        return NSSize(width: snap(proposed.width, minimum: minimum.width,
+                                  padding: 2 * Self.sidePadding, pixels: size.cell_width_px),
+                      height: snap(proposed.height, minimum: minimum.height,
+                                   padding: Self.topPadding + Self.bottomPadding, pixels: size.cell_height_px))
+    }
+
+    private func cellSizeDidChange() {
+        guard let window, surface != nil else { return }
+        defer { updateTitlebar() }
+        guard !window.inLiveResize, !window.isZoomed else { return }
+        var frame = window.frame
+        let size = gridSize(for: frame.size)
+        guard size != frame.size else { return }
+        frame.origin.y = frame.maxY - size.height
+        frame.size = size
+        window.setFrame(frame, display: true)
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        resizeSurface()
+        // Ghostty schedules its own draw when the size changes.
+        guard let surface else { return }
+        setSurfaceSize(surface)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -219,14 +259,22 @@ final class TerminalView: NSView {
     func resizeSurface() {
         guard let surface, let window else { return }
         let scale = window.backingScaleFactor
-        let pixels = convertToBacking(bounds)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contentsScale = scale
+        CATransaction.commit()
         if let number = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             ghostty_surface_set_display_id(surface, number.uint32Value)
         }
         ghostty_surface_set_content_scale(surface, scale, scale)
+        setSurfaceSize(surface)
+        ghostty_surface_refresh(surface)
+    }
+
+    private func setSurfaceSize(_ surface: ghostty_surface_t) {
+        let pixels = convertToBacking(bounds)
         ghostty_surface_set_size(surface, UInt32(max(1, pixels.width)), UInt32(max(1, pixels.height)))
         updateTitlebar()
-        ghostty_surface_refresh(surface)
     }
 
     private func updateTitlebar() {

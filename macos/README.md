@@ -76,6 +76,12 @@ Quick Access (Ctrl+P) opens over the title bar without moving the editor.
 The popup stays centered and clears the native buttons. If fewer than 20
 columns fit between the two margins, it opens below the buttons.
 
+Dragging a window edge snaps the terminal area to whole columns and rows.
+The frame also includes 2 points on each side, 6 above and 2 below.
+If a cell dimension falls on a half point on a Retina display, that axis
+steps by two cells so the window still fits whole points. Changing fonts
+realigns a normal window while keeping its top-left corner in place.
+
 The surface uses a private Ghostty configuration with cleared keybindings.
 Minecode retains its terminal shortcuts. Option acts as Alt and ⌘V pastes text.
 Right-click reaches the workbench context menu. OSC 22 mouse shapes map to

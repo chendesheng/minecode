@@ -107,6 +107,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func windowDidBecomeKey(_ notification: Notification) { terminal?.focus(true) }
     func windowDidResignKey(_ notification: Notification) { terminal?.focus(false) }
     func windowDidChangeScreen(_ notification: Notification) { terminal?.resizeSurface() }
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        // Let AppKit choose the exact bounds for zoom and window tiling.
+        guard sender.inLiveResize else { return frameSize }
+        return terminal?.gridSize(for: frameSize) ?? frameSize
+    }
     func applicationDidBecomeActive(_ notification: Notification) { terminal?.activate(true) }
     func applicationDidResignActive(_ notification: Notification) { terminal?.activate(false) }
 

@@ -32,6 +32,13 @@ func runSmoke(_ app: Application) {
     let view = app.terminal!
     let surface = view.surface!
     guard let controls = view.titlebarControls else { fail("missing title bar controls") }
+    func fitsGrid() -> Bool {
+        let size = ghostty_surface_size(surface)
+        let pixels = view.convertToBacking(view.bounds)
+        let scale = app.window!.backingScaleFactor
+        return pixels.width == CGFloat(size.columns) * CGFloat(size.cell_width_px) + 4 * scale &&
+            pixels.height == CGFloat(size.rows) * CGFloat(size.cell_height_px) + 8 * scale
+    }
     func checkWindowLayout() {
         let window = app.window!
         let size = ghostty_surface_size(surface)
@@ -111,6 +118,7 @@ func runSmoke(_ app: Application) {
         await waitFor("extension host with an installed runtime") {
             (try? String(contentsOf: log, encoding: .utf8))?.contains("startup: extension-host-ready=") == true
         }
+        guard view.layer?.contentsGravity == .topLeft, fitsGrid() else { fail("top-left, whole-cell startup grid") }
         let originalSidebar = controls.sidebar.state
         controls.sidebar.performClick(nil)
         await waitFor("toggle primary side bar") { controls.sidebar.state != originalSidebar }
@@ -138,7 +146,7 @@ func runSmoke(_ app: Application) {
         try #"{"editor.fontFamily":"'No such family', Monaco","editor.fontSize":20,"workbench.sideBar.location":"right"}"#
             .write(to: settings, atomically: true, encoding: .utf8)
         await waitFor("live font change") {
-            ghostty_surface_size(surface).cell_height_px > initial.cell_height_px
+            ghostty_surface_size(surface).cell_height_px > initial.cell_height_px && fitsGrid()
         }
         await waitFor("sidebar icon follows placement") { controls.sidebar.divider == .right }
         try ##"{"editor.fontFamily":"'No such family', Monaco","editor.fontSize":20,"workbench.colorCustomizations":{"sideBar.background":"#30353a","editor.background":"#101010"}}"##
@@ -148,14 +156,26 @@ func runSmoke(_ app: Application) {
         }
         try #"{"files.hotExit":"off"}"#.write(to: settings, atomically: true, encoding: .utf8)
         await waitFor("reset to default") {
-            ghostty_surface_size(surface).cell_height_px < initial.cell_height_px &&
+            ghostty_surface_size(surface).cell_height_px < initial.cell_height_px && fitsGrid() &&
                 controls.sidebar.divider == .left &&
                 app.window!.backgroundColor == TerminalView.windowColor(TerminalView.defaultBackground)
         }
         key(53, "\u{1b}")
         await waitFor("return to editor") { !screen(app).contains("Search settings") }
         let before = ghostty_surface_size(surface)
-        app.window!.setContentSize(NSSize(width: 850, height: 520))
+        let window = app.window!
+        for proposed in [window.minSize, NSSize(width: 850, height: 520)] {
+            let snapped = view.gridSize(for: proposed)
+            window.setFrame(NSRect(origin: window.frame.origin, size: snapped), display: true)
+            guard fitsGrid(), snapped.width >= window.minSize.width, snapped.height >= window.minSize.height,
+                  abs(snapped.width - proposed.width) < CGFloat(before.cell_width_px),
+                  abs(snapped.height - proposed.height) < CGFloat(before.cell_height_px)
+            else { fail("resize to whole cells above the window minimum") }
+        }
+        let slight = NSSize(width: window.frame.width + 1, height: window.frame.height + 1)
+        guard view.gridSize(for: slight) == window.frame.size
+        else { fail("drag inside a cell should keep the current size") }
+        NSLog("PASS: whole-cell resizing")
         await waitFor("resize") { ghostty_surface_size(surface).columns < before.columns }
         checkWindowLayout()
         @MainActor func line(_ needle: String) -> Int? {
