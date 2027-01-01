@@ -131,6 +131,11 @@ copy_license() {
         cp "$source" "$stage/licenses/$destination"
     fi
 }
+copy_license "$root/chardet/LICENSE" "chardet-LICENSE"
+mkdir -p "$stage/licenses/chardet"
+cp -R "$root/chardet/src" "$root/chardet/test" "$stage/licenses/chardet/"
+cp "$root/chardet/build.zig" "$root/chardet/build.zig.zon" "$root/chardet/generate.cjs" \
+    "$root/chardet/LICENSE" "$root/chardet/README.md" "$stage/licenses/chardet/"
 copy_license "$root/iconv-lite/LICENSE" "iconv-lite-LICENSE"
 copy_license "$root/vscode/LICENSE.txt" "vscode-LICENSE.txt"
 cp "$root/textmate/LICENSE.md" "$stage/licenses/vscode-textmate-LICENSE.md"

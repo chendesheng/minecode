@@ -13,6 +13,13 @@ provides them.
 - Use: pinned editor/workbench sources, built-in extension manifests,
   language grammars and theme assets. The `vscode/` submodule is not modified.
 
+## chardet
+
+The Zig detector and its model data are adapted from [jschardet
+3.1.4](https://github.com/aadsm/jschardet) under LGPL-2.1-or-later.
+Portions copyright (C) 2001 Netscape Communications Corporation.
+See `licenses/chardet-LICENSE` and the included `licenses/chardet` sources.
+
 ## iconv-lite and @vscode/iconv-lite-umd
 
 Legacy codec algorithms and mapping data came from [iconv-lite](https://github.com/ashtuchkin/iconv-lite)
