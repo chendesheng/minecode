@@ -1,4 +1,7 @@
-// Port of `src/vs/editor/common/services/unicodeTextModelHighlighter.ts`
+// Port of `src/vs/editor/common/services/unicodeTextModelHighlighter.ts`.
+// Searcher and Range use UTF-8 byte offsets. Oniguruma matches complete
+// scalars, so extending over UTF-16 surrogate halves is unnecessary here.
+// JavaScript's empty [] class is spelled (?!) in the native regex engine.
 
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
@@ -8,6 +11,7 @@ const Range = @import("../core/range.zig").Range;
 const strings = @import("../../../base/common/strings.zig");
 const unicodeCharacters = @import("../../../base/common/unicodeCharacters.zig");
 const wordHelper = @import("../core/wordHelper.zig");
+const Searcher = @import("../model/textModelSearch.zig").Searcher;
 const RegExp = @import("regexp").RegExp;
 
 /// The subset of `ITextModel` the highlighter needs.
@@ -202,6 +206,7 @@ const CodePointHighlighter = struct {
 
 /// Builds a `[...]` character class matching every given code point.
 pub fn buildRegExpCharClassExpr(allocator: Allocator, code_points: []const u32) ![]u8 {
+    if (code_points.len == 0) return allocator.dupe(u8, "(?!)");
     var utf8: std.ArrayList(u8) = .empty;
     defer utf8.deinit(allocator);
     var buffer: [4]u8 = undefined;
@@ -240,6 +245,7 @@ pub const UnicodeTextModelHighlighter = struct {
         var regex = try RegExp.init(pattern, .{});
         defer regex.deinit();
 
+        var searcher = Searcher.init(null, &regex, "", 0);
         var ranges: std.ArrayList(Range) = .empty;
         errdefer ranges.deinit(allocator);
         var has_more = false;
@@ -253,22 +259,11 @@ pub const UnicodeTextModelHighlighter = struct {
         var line_number = start_line;
         outer: while (line_number <= end_line) : (line_number += 1) {
             const line_content = model.lineContent(line_number);
-            const line_length = line_content.len;
-
-            var search_offset: usize = 0;
-            while (regex.searchFrom(line_content, search_offset)) |match| {
+            searcher.reset(line_content, 0);
+            while (searcher.next()) |match| {
                 defer match.deinit();
-                var start_index = match.index();
-                var end_index = match.index() + match.length();
-
-                // Extend the range to cover the entire code point.
-                while (start_index > 0 and start_index < line_content.len and isUtf8ContinuationByte(line_content[start_index])) {
-                    start_index -= 1;
-                }
-                while (end_index < line_length and isUtf8ContinuationByte(line_content[end_index])) {
-                    end_index += 1;
-                }
-
+                const start_index = match.index();
+                const end_index = start_index + match.length();
                 const str = line_content[start_index..end_index];
                 var word: ?wordHelper.IWordAtPosition = wordHelper.getWordAtText(io, start_index + 1, word_definition, line_content, 0);
                 if (word != null and word.?.endColumn <= start_index + 1) {
@@ -292,10 +287,6 @@ pub const UnicodeTextModelHighlighter = struct {
 
                     try ranges.append(allocator, Range.init(line_number, start_index + 1, line_number, end_index + 1));
                 }
-
-                // Always advance by at least one byte, even for an empty match.
-                search_offset = if (match.length() == 0) match.index() + 1 else end_index;
-                if (search_offset >= line_length) break;
             }
         }
 
@@ -352,10 +343,6 @@ pub const UnicodeTextModelHighlighter = struct {
     }
 };
 
-fn isUtf8ContinuationByte(byte: u8) bool {
-    return (byte & 0b1100_0000) == 0b1000_0000;
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -392,6 +379,18 @@ fn ambiguousOptions() UnicodeHighlighterOptions {
         .includeComments = true,
         .includeStrings = true,
     };
+}
+
+test "computeUnicodeHighlights keeps a multibyte word intact across the word search limit" {
+    // Cyrillic а followed by the replacement characters of a misdecoded file.
+    // This word exceeds 1000 bytes but is only 334 UTF-16 code units long.
+    var line: [1001]u8 = undefined;
+    @memcpy(line[0..2], "\u{0430}");
+    for (0..333) |i| @memcpy(line[2 + i * 3 ..][0..3], "\u{fffd}");
+    var model = TestModel{ .lines = &.{&line} };
+    var result = try UnicodeTextModelHighlighter.computeUnicodeHighlights(testing.allocator, testing.io, model.target(), ambiguousOptions(), null);
+    defer result.deinit();
+    try testing.expectEqual(0, result.ranges.len);
 }
 
 test "computeUnicodeHighlights finds ambiguous characters" {

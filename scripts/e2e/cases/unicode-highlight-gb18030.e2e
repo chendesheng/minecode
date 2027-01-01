@@ -1,0 +1,24 @@
+# Reduced from a GB18030 guide. Repeat 兵 (B1 F8) 167 times, then 始 (CA BC).
+# As UTF-8 this becomes 334 replacements followed by ambiguous U+02BC.
+# The old 1,000-byte word window began inside a replacement character.
+sh(```sh
+    {
+        printf 'start\r\n'
+        i=0
+        while [ "$i" -lt 167 ]; do
+            printf '\261\370'
+            i=$((i + 1))
+        done
+        printf '\312\274\r\n'
+    } > guide.txt
+    ```)
+# Keep testing the misdecoded input even when encoding guessing is available.
+app.setSettings({"files.encoding": "utf8", "files.autoGuessEncoding": false})
+app.launch("guide.txt", noWorkspace=true)
+expect screen(.editor.content) contains "���ʼ"
+# The first frame precedes the highlighter's 250 ms scheduled run.
+expect(for=750ms) screen(.status) contains "Ln 1, Col 1"
+app.press("Down")
+expect screen(.status) contains "Ln 2, Col 1"
+app.press("Alt+Q")
+expect app.stopped

@@ -29,6 +29,7 @@ comptime {
     _ = @import("./vs/editor/common/services/languagesAssociations.zig");
     _ = @import("./vs/editor/test/common/services/languageService.test.zig");
     _ = @import("./vs/editor/common/services/unicodeTextModelHighlighter.zig");
+    _ = @import("./vs/editor/test/common/services/unicodeTextModelHighlighter.test.zig");
     _ = @import("./vs/editor/common/standalone/standaloneEnums.zig");
     _ = @import("./vs/editor/common/model/editStack.zig");
     _ = @import("./vs/editor/common/encodedTokenAttributes.zig");

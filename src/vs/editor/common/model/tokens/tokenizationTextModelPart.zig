@@ -282,7 +282,7 @@ pub const TokenizationTextModelPart = struct {
         const wordDefinition = self.getWordDefinition(lineTokens.getLanguageId(tokenIndex));
 
         const rightBoundaries = findLanguageBoundaries(&lineTokens, tokenIndex);
-        if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, wordDefinition, lineContent[rightBoundaries[0]..rightBoundaries[1]], rightBoundaries[0])) |match| {
+        if (wordHelper.getWordAtTextInRange(self.textModel().clockIo(), position.column, wordDefinition, lineContent, rightBoundaries[0], rightBoundaries[1])) |match| {
             if (match.startColumn <= _position.column and _position.column <= match.endColumn) {
                 return makeOwnedWord(self.textModel().getAllocator(), match);
             }
@@ -291,7 +291,7 @@ pub const TokenizationTextModelPart = struct {
         if (tokenIndex > 0 and rightBoundaries[0] == position.column - 1) {
             const leftBoundaries = findLanguageBoundaries(&lineTokens, tokenIndex - 1);
             const leftWordDefinition = self.getWordDefinition(lineTokens.getLanguageId(tokenIndex - 1));
-            if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, leftWordDefinition, lineContent[leftBoundaries[0]..leftBoundaries[1]], leftBoundaries[0])) |match| {
+            if (wordHelper.getWordAtTextInRange(self.textModel().clockIo(), position.column, leftWordDefinition, lineContent, leftBoundaries[0], leftBoundaries[1])) |match| {
                 if (match.startColumn <= _position.column and _position.column <= match.endColumn) {
                     return makeOwnedWord(self.textModel().getAllocator(), match);
                 }
