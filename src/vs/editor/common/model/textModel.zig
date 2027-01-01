@@ -464,6 +464,7 @@ pub const TextModel = struct {
     _onDidChangeAttached: Emitter(void),
     _onDidChangeInjectedText: Emitter(ModelInjectedTextChangedEvent),
     _onDidChangeLineHeight: Emitter(ModelLineHeightChangedEvent),
+    _viewModels: Emitter(InternalModelContentChangeEvent),
     _eventEmitter: DidChangeContentEmitter,
     //#endregion
 
@@ -665,6 +666,12 @@ pub const TextModel = struct {
         try self._onDidChangeLineHeight.event(callback);
     }
 
+    /// Each projection must consume the raw change while its post-edit
+    /// coordinates refer to this buffer. The public emitter may merge edits.
+    pub fn registerViewModel(self: *TextModel, context: anytype, comptime callback: fn (InternalModelContentChangeEvent, @TypeOf(context)) anyerror!void) !@import("../../../base/common/event.zig").SignalSubscription {
+        return self._viewModels.listenDisposable(context, callback);
+    }
+
     pub fn onDidChangeContent(self: *TextModel, callback: fn (ModelContentChangedEvent) void) !void {
         try self._eventEmitter.slowEvent({}, struct {
             fn cb(evt: InternalModelContentChangeEvent, ctx: void) anyerror!void {
@@ -773,6 +780,7 @@ pub const TextModel = struct {
             ._onDidChangeAttached = Emitter(void).init(allocator),
             ._onDidChangeInjectedText = Emitter(ModelInjectedTextChangedEvent).init(allocator),
             ._onDidChangeLineHeight = Emitter(ModelLineHeightChangedEvent).init(allocator),
+            ._viewModels = Emitter(InternalModelContentChangeEvent).init(allocator),
             ._eventEmitter = DidChangeContentEmitter.init(allocator),
             ._tokenizationTextModelPart = TokenizationTextModelPart.init(model, languageId, languageService, languageConfigurationService.interface()),
             ._attachedViews = attachedViews,
@@ -823,6 +831,7 @@ pub const TextModel = struct {
         self._onDidChangeAttached.deinit();
         self._onDidChangeInjectedText.deinit();
         self._onDidChangeLineHeight.deinit();
+        self._viewModels.deinit();
         self._eventEmitter.deinit();
         self._tokenizationTextModelPart.deinit();
         self._bracketPairs.deinit();
@@ -832,7 +841,7 @@ pub const TextModel = struct {
     }
 
     pub fn _hasListeners(self: *const TextModel) bool {
-        return (self._onWillDispose.hasListeners() or self._onDidChangeDecorations.hasListeners() or self._tokenizationTextModelPart._hasListeners() or self._onDidChangeOptions.hasListeners() or self._onDidChangeAttached.hasListeners() or self._onDidChangeInjectedText.hasListeners() or self._onDidChangeLineHeight.hasListeners() or self._eventEmitter.hasListeners());
+        return (self._onWillDispose.hasListeners() or self._onDidChangeDecorations.hasListeners() or self._tokenizationTextModelPart._hasListeners() or self._onDidChangeOptions.hasListeners() or self._onDidChangeAttached.hasListeners() or self._onDidChangeInjectedText.hasListeners() or self._onDidChangeLineHeight.hasListeners() or self._viewModels.hasListeners() or self._eventEmitter.hasListeners());
     }
 
     pub fn equalsTextBuffer(self: *const TextModel, other: *const PieceTreeTextBuffer) !bool {
@@ -1734,6 +1743,7 @@ pub const TextModel = struct {
         }
         self._tokenizationTextModelPart.handleDidChangeContent(change);
         self._bracketPairs.handleDidChangeContent(change);
+        self._viewModels.fire(event) catch |err| std.log.err("View model content change failed: {s}", .{@errorName(err)});
         try self._eventEmitter.fire(event);
     }
 
@@ -1893,7 +1903,7 @@ pub const TextModel = struct {
 
             self._increaseVersionId();
 
-            const has_content_listeners = self._eventEmitter.hasListeners();
+            const has_content_listeners = self._viewModels.hasListeners() or self._eventEmitter.hasListeners();
 
             if (!has_content_listeners) {
                 for (contentChanges) |_| {
@@ -1989,6 +1999,7 @@ pub const TextModel = struct {
                             errdefer if (copied_injected) |slice| LineInjectedText.freeEventCopy(allocator, slice);
                             var line_changed = ModelRawLineChanged.init(
                                 editLineNumber,
+                                currentEditLineNumber,
                                 try self.lineForContentEvent(currentEditLineNumber),
                                 copied_injected,
                             );
@@ -2004,7 +2015,7 @@ pub const TextModel = struct {
                     if (editingLinesCnt < deletingLinesCnt) {
                         // Must delete some lines
                         const spliceStartLineNumber = startLineNumber + editingLinesCnt;
-                        try rawContentChanges.append(allocator, .{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber) });
+                        try rawContentChanges.append(allocator, .{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber, currentEditStartLineNumber + editingLinesCnt) });
                     }
 
                     if (editingLinesCnt < insertingLinesCnt) {
@@ -2044,7 +2055,7 @@ pub const TextModel = struct {
                             injectedTexts.appendAssumeCapacity(copied_injected);
                         }
 
-                        const inserted_event = ModelRawLinesInserted.init(allocator, spliceLineNumber + 1, startLineNumber + insertingLinesCnt, newLines, injectedTexts);
+                        const inserted_event = ModelRawLinesInserted.init(allocator, spliceLineNumber + 1, fromLineNumber, cnt, newLines, injectedTexts);
                         try rawContentChanges.append(allocator, .{ .linesInserted = inserted_event });
                     }
                 }
@@ -2139,7 +2150,7 @@ pub const TextModel = struct {
                     defer allocator.free(injected);
                     const detail = try self.lineForContentEvent(lineNumber);
                     errdefer detail.deinit();
-                    var event = ModelRawLineChanged.init(lineNumber, detail, try LineInjectedText.cloneForEvent(allocator, injected));
+                    var event = ModelRawLineChanged.init(lineNumber, lineNumber, detail, try LineInjectedText.cloneForEvent(allocator, injected));
                     event.injected_text_allocator = allocator;
                     lineChangeEvents.appendAssumeCapacity(event);
                 }

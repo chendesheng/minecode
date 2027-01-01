@@ -1,3 +1,6 @@
+// Port of `src/vs/editor/common/textModelEvents.ts`.
+// Raw changes retain owned text snapshots for deferred Zig listeners. Views
+// read the model at the post-edit coordinates before events are merged.
 const std = @import("std");
 const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
@@ -247,6 +250,7 @@ pub const LineInjectedText = struct {
 pub const ModelRawLineChanged = struct {
     // The line that has changed.
     lineNumber: usize,
+    lineNumberPostEdit: usize,
     // The new value of the line.
     detail: String,
     // The injected text on the line.
@@ -254,9 +258,10 @@ pub const ModelRawLineChanged = struct {
     /// The port stores an owned copy in deferred events; upstream relies on GC.
     injected_text_allocator: ?Allocator = null,
 
-    pub fn init(lineNumber: usize, detail: String, injectedText: ?[]const LineInjectedText) ModelRawLineChanged {
+    pub fn init(lineNumber: usize, lineNumberPostEdit: usize, detail: String, injectedText: ?[]const LineInjectedText) ModelRawLineChanged {
         return ModelRawLineChanged{
             .lineNumber = lineNumber,
+            .lineNumberPostEdit = lineNumberPostEdit,
             .detail = detail,
             .injectedText = injectedText,
         };
@@ -278,8 +283,11 @@ pub const ModelRawLinesDeleted = struct {
     // At what line the deletion stopped (inclusive).
     toLineNumber: usize,
 
-    pub fn init(fromLineNumber: usize, toLineNumber: usize) ModelRawLinesDeleted {
+    lastUntouchedLinePostEdit: usize,
+
+    pub fn init(fromLineNumber: usize, toLineNumber: usize, lastUntouchedLinePostEdit: usize) ModelRawLinesDeleted {
         return ModelRawLinesDeleted{
+            .lastUntouchedLinePostEdit = lastUntouchedLinePostEdit,
             .fromLineNumber = fromLineNumber,
             .toLineNumber = toLineNumber,
         };
@@ -293,16 +301,22 @@ pub const ModelRawLinesInserted = struct {
     fromLineNumber: usize,
     // `toLineNumber` - `fromLineNumber` + 1 denotes the number of lines that were inserted
     toLineNumber: usize,
+    fromLineNumberPostEdit: usize,
+    toLineNumberPostEdit: usize,
+    count: usize,
     // The text that was inserted
     allocator: Allocator,
     detail: ArrayList(String),
     // The injected texts for every inserted line.
     injectedTexts: ArrayList(?[]const LineInjectedText),
 
-    pub fn init(allocator: Allocator, fromLineNumber: usize, toLineNumber: usize, detail: ArrayList(String), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
+    pub fn init(allocator: Allocator, fromLineNumber: usize, fromLineNumberPostEdit: usize, count: usize, detail: ArrayList(String), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
         return ModelRawLinesInserted{
             .fromLineNumber = fromLineNumber,
-            .toLineNumber = toLineNumber,
+            .toLineNumber = fromLineNumber + count - 1,
+            .fromLineNumberPostEdit = fromLineNumberPostEdit,
+            .toLineNumberPostEdit = fromLineNumberPostEdit + count - 1,
+            .count = count,
             .detail = detail,
             .allocator = allocator,
             .injectedTexts = injectedTexts,

@@ -17,6 +17,7 @@ const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
+const ArrayQueue = @import("../../../base/common/arrays.zig").ArrayQueue;
 
 const strings = @import("../../../base/common/strings.zig");
 const Position = @import("../core/position.zig").Position;
@@ -360,7 +361,30 @@ pub const ProjectedViewModelLines = struct {
 
     pub fn applyRawChanges(self: *ProjectedViewModelLines, event: *const ModelRawContentChangedEvent) !void {
         if (self.identity) return;
-        var last_replaced_line: ?usize = null;
+        // ViewModelImpl.onDidChangeContentOrInjectedText computes all line
+        // breaks against the final buffer, then splices at the original line
+        // numbers in change order. A move can make those two numbers differ.
+        var projections: ArrayList(ModelLineProjection) = .empty;
+        defer projections.deinit(self.allocator);
+        var consumed: usize = 0;
+        defer for (projections.items[consumed..]) |*projection| projection.deinit();
+        for (event.changes.items) |change| {
+            switch (change) {
+                .linesInserted => |inserted| {
+                    try projections.ensureUnusedCapacity(self.allocator, inserted.count);
+                    for (0..inserted.count) |i| {
+                        projections.appendAssumeCapacity(try self.computeProjectionForLine(inserted.fromLineNumberPostEdit + i));
+                    }
+                },
+                .lineChanged => |changed| {
+                    try projections.ensureUnusedCapacity(self.allocator, 1);
+                    projections.appendAssumeCapacity(try self.computeProjectionForLine(changed.lineNumberPostEdit));
+                },
+                else => {},
+            }
+        }
+
+        var queue = ArrayQueue(ModelLineProjection).init(projections.items);
         for (event.changes.items) |change| {
             switch (change) {
                 .flush => {
@@ -368,18 +392,14 @@ pub const ProjectedViewModelLines = struct {
                     try self.rebuildAll();
                     return;
                 },
-                .linesDeleted => |deleted| {
-                    last_replaced_line = null;
-                    self.removeLines(deleted.fromLineNumber, deleted.toLineNumber);
-                },
+                .linesDeleted => |deleted| self.removeLines(deleted.fromLineNumber, deleted.toLineNumber),
                 .linesInserted => |inserted| {
-                    last_replaced_line = null;
-                    try self.insertLines(inserted.fromLineNumber, inserted.toLineNumber);
+                    try self.insertLines(inserted.fromLineNumber, queue.takeCount(inserted.count));
+                    consumed += inserted.count;
                 },
                 .lineChanged => |changed| {
-                    if (last_replaced_line == changed.lineNumber) continue;
-                    last_replaced_line = changed.lineNumber;
-                    try self.replaceLine(changed.lineNumber);
+                    self.onModelLineChanged(changed.lineNumber, queue.dequeue().?);
+                    consumed += 1;
                 },
                 .eolChanged => {},
             }
@@ -429,43 +449,28 @@ pub const ProjectedViewModelLines = struct {
         self.prefix.removeValues(start_index, count);
     }
 
-    fn insertLines(self: *ProjectedViewModelLines, from_line: usize, to_line: usize) !void {
-        const start_index = from_line - 1;
-        var new_projections: std.ArrayList(ModelLineProjection) = .empty;
-        var projections_owned = true;
-        defer if (projections_owned) {
-            for (new_projections.items) |*projection| projection.deinit();
-            new_projections.deinit(self.allocator);
-        };
-
-        var counts: std.ArrayList(usize) = .empty;
-        defer counts.deinit(self.allocator);
-
-        var line_number = from_line;
-        while (line_number <= to_line) : (line_number += 1) {
-            var projection = try self.computeProjectionForLine(line_number);
-            const view_line_count = projection.getViewLineCount();
-            new_projections.append(self.allocator, projection) catch |err| {
-                projection.deinit();
-                return err;
-            };
-            try counts.append(self.allocator, view_line_count);
-        }
-
-        try self.projections.insertSlice(self.allocator, start_index, new_projections.items);
-        projections_owned = false;
-        new_projections.deinit(self.allocator);
-        try self.prefix.insertValues(start_index, counts.items);
+    fn insertLines(self: *ProjectedViewModelLines, from_line: usize, projections: []const ModelLineProjection) !void {
+        const index = from_line - 1;
+        const counts = try self.allocator.alloc(usize, projections.len);
+        defer self.allocator.free(counts);
+        for (projections, counts) |*projection, *count| count.* = projection.getViewLineCount();
+        try self.projections.ensureUnusedCapacity(self.allocator, projections.len);
+        try self.prefix.insertValues(index, counts);
+        self.projections.insertSliceAssumeCapacity(index, projections);
     }
 
     pub fn replaceLine(self: *ProjectedViewModelLines, line_number: usize) !void {
         if (self.identity) return;
-        var projection = try self.computeProjectionForLine(line_number);
-        errdefer projection.deinit();
+        self.onModelLineChanged(line_number, try self.computeProjectionForLine(line_number));
+    }
+
+    fn onModelLineChanged(self: *ProjectedViewModelLines, line_number: usize, projection: ModelLineProjection) void {
         const index = line_number - 1;
+        const visible = self.projections.items[index].isVisible();
         self.projections.items[index].deinit();
         self.projections.items[index] = projection;
-        self.prefix.setValue(index, projection.getViewLineCount());
+        self.projections.items[index].setVisible(visible);
+        self.prefix.setValue(index, self.projections.items[index].getViewLineCount());
     }
 
     pub fn getViewLineCount(self: *ProjectedViewModelLines) usize {

@@ -282,6 +282,7 @@ pub const Editor = struct {
     codec: *LanguageIdCodec,
     language_service: *LanguageService,
     language_listener_id: usize = 0,
+    view_model_registration: @import("../../../../base/common/event.zig").SignalSubscription = undefined,
     content_listener_id: Emitter(InternalModelContentChangeEvent).ListenerId = 0,
     options_listener_id: usize = 0,
     decorations_listener_id: Emitter(ModelDecorationsChangedEvent).ListenerId = 0,
@@ -1263,6 +1264,8 @@ pub const Editor = struct {
         self.refreshAutoIndent();
         self.language_listener_id = try model.listenDidChangeLanguage(self, languageChangedCallback);
         errdefer model.removeDidChangeLanguageListener(self.language_listener_id);
+        self.view_model_registration = try model.registerViewModel(self, onDidChangeContentOrInjectedText);
+        errdefer self.view_model_registration.dispose();
         self.content_listener_id = try model.onDidChangeContentWithContextId(self, contentChangedCallback);
         errdefer model.removeDidChangeContentListener(self.content_listener_id);
         self.options_listener_id = try model.listenDidChangeOptions(self, optionsChangedCallback);
@@ -2095,6 +2098,7 @@ pub const Editor = struct {
         // Unregister the shared-model listeners first: the model may outlive
         // this view while a split copy stays open.
         self.model.removeDidChangeLanguageListener(self.language_listener_id);
+        self.view_model_registration.dispose();
         self.model.removeDidChangeContentListener(self.content_listener_id);
         self.model.removeDidChangeOptionsListener(self.options_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
@@ -2265,9 +2269,16 @@ pub const Editor = struct {
         self.emitViewEvent(.{ .ViewTokensChanged = .{ .ranges = &token_ranges } });
     }
 
+    // TextModel calls each attached view directly before deferred public
+    // events can merge changes with different post-edit line numbers.
+    fn onDidChangeContentOrInjectedText(event: InternalModelContentChangeEvent, self: *Editor) !void {
+        self.view_lines.applyRawChanges(&event.rawContentChangedEvent) catch {
+            self.tokens_need_refresh = true;
+            try self.view_lines.rebuildAll();
+        };
+    }
+
     fn onModelContentChanged(self: *Editor, event: InternalModelContentChangeEvent) anyerror!void {
-        // ViewModelImpl.onDidChangeContentOrInjectedText: update the view
-        // projection before any outgoing model event is delivered.
         {
             const collector = self.view_event_dispatcher.beginEmitViewEvents();
             _ = collector;
@@ -2291,13 +2302,6 @@ pub const Editor = struct {
                     };
                 }
             }
-            // Apply the change to the wrapping model incrementally. Upstream's
-            // ViewModelLines does this on every content event; the terminal
-            // editor previously bypassed it with a full rebuild in afterEdit.
-            self.view_lines.applyRawChanges(&event.rawContentChangedEvent) catch {
-                self.tokens_need_refresh = true;
-                self.view_lines.rebuildAll() catch return;
-            };
             self.refreshDirtyState();
             self.emitModelContentChangedEvents();
         }

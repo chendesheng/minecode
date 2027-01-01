@@ -310,6 +310,7 @@ pub const ViewModel = struct {
     decorations: *view_model_decorations.ViewModelDecorations,
     lines_adapter: LinesAdapter,
     event_dispatcher: ViewModelEventDispatcher,
+    view_model_registration: @import("../../../base/common/event.zig").SignalSubscription = undefined,
     tokens_listener: @import("../../../base/common/event.zig").SignalSubscription = undefined,
     selections: std.ArrayList(Selection),
     focus: bool = false,
@@ -501,7 +502,7 @@ pub const ViewModel = struct {
         errdefer self.viewport_start.dispose();
         self.tokens_listener = try model.listenDidChangeTokens(self, tokensChanged);
         errdefer self.tokens_listener.dispose();
-        try model.onDidChangeContentWithContext(self, onModelContentChanged);
+        self.view_model_registration = try model.registerViewModel(self, onModelContentChanged);
         self.updateGlyphMarginLanes();
         return self;
     }
@@ -511,6 +512,7 @@ pub const ViewModel = struct {
     }
 
     pub fn deinit(self: *ViewModel) void {
+        self.view_model_registration.dispose();
         self.tokens_listener.dispose();
         self.viewport_start.dispose();
         self.decorations.destroy();

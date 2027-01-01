@@ -2772,6 +2772,57 @@ test "CodeEditorWidget: drag and drop moves and copies a UTF-8 selection as one 
         try std.testing.expectEqualStrings("abéde", restored.items);
     }
 }
+test "CodeEditorWidget: multiline drag computes wraps at the post-edit line before cursor reveal" {
+    const a = std.testing.allocator;
+    const original = "abc\nxZ\nQrst\n123456789";
+    const editor = try editor_all.createFromText(a, std.testing.io, original, "move.txt", 40, 10);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.setWordWrapOptions(.word_wrap_column, 4, .None, false);
+    const rebuilds = editor.view_lines.rebuildAllCount();
+    try editor.setSelection(.init(1, 2, 2, 2));
+    var command = @import("../../../contrib/dnd/browser/dragAndDropCommand.zig").DragAndDropCommand{
+        .selection = editor.getSelection(),
+        .target_position = .init(3, 4),
+        .copy = false,
+    };
+    try editor.executeCommand(command.interface());
+    try std.testing.expectEqual(Selection.init(2, 4, 3, 2), editor.getSelection());
+    const expected = [_][]const u8{ "aZ", "Qrsb", "c", "xt", "1234", "5678", "9" };
+    try std.testing.expectEqual(expected.len, editor.view_lines.getViewLineCount());
+    for (expected, 1..) |row, i| try std.testing.expectEqualStrings(row, (try editor.viewLineData(i)).content);
+    try std.testing.expectEqual(rebuilds, editor.view_lines.rebuildAllCount());
+    try editor.undo();
+    const restored = try editor.model.getValue(null, false);
+    defer restored.deinit();
+    try std.testing.expectEqualStrings(original, restored.items);
+    try std.testing.expectEqualStrings("Qrst", (try editor.viewLineData(3)).content);
+}
+
+test "CodeEditorWidget: wrapped projections update before deferred content events merge" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "abc\nxy", "move.txt", 40, 10);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.setWordWrapOptions(.word_wrap_column, 4, .None, false);
+    {
+        editor.model._eventEmitter.beginDeferredEmit();
+        defer editor.model._eventEmitter.endDeferredEmit(null);
+        var first = [_]model_module.IdentifiedSingleEditOperation{.init(.init(2, 3, 2, 3), strings.String.initBorrowed("1234"))};
+        _ = try editor.model.applyEdits(&first, false);
+        try std.testing.expectEqual(3, editor.view_lines.getViewLineCount());
+        var second = [_]model_module.IdentifiedSingleEditOperation{.init(.init(1, 4, 1, 4), strings.String.initBorrowed("\nz"))};
+        _ = try editor.model.applyEdits(&second, false);
+        try std.testing.expectEqual(4, editor.view_lines.getViewLineCount());
+    }
+    try std.testing.expectEqualStrings("xy12", (try editor.viewLineData(3)).content);
+    try std.testing.expectEqualStrings("34", (try editor.viewLineData(4)).content);
+}
+
 test "CodeEditorWidget: a mounted view paints the owning window and reuses its document across repaints" {
     const a = std.testing.allocator;
     const ui = @import("ui");

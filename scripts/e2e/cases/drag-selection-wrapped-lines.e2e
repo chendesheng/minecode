@@ -1,0 +1,16 @@
+# Move "bc\nx" past Z. The inserted line is spliced at line 3 but its
+# final content is on line 2, immediately before a wrapped line.
+file("move.txt").write("abc\nxZ\n0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\n")
+app.launch("move.txt", cols=80, rows=18, noWorkspace=true)
+expect screen(.editor.content) contains "xZ"
+app.press("Right", "Shift+Down")
+expect screen(.status) contains "Ln 2, Col 2"
+screen(.editor.content).drag("xZ")
+expect {
+    screen(.editor.content) contains "aZbc"
+    screen(.status) contains "Ln 2, Col 2"
+}
+app.press("Ctrl+S")
+expect file("move.txt").text == "aZbc\nx\n0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\n"
+app.press("Alt+Q")
+expect app.stopped
