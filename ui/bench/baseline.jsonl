@@ -1,52 +1,52 @@
 # ui-bench baseline v1 mode=fast host=linux-x86_64 zig=0.17.1 runs=7 iterations=20 allocated=true
-{"label":"startup: scene to first frame","first_ns":632316,"median_ns":526170,"alloc_bytes":394242}
-{"label":"dom: 5000 spans build, solve and remove","first_ns":5209813,"median_ns":4838933,"alloc_bytes":9421628}
-{"label":"toggle: class change plus full repaint","first_ns":538091,"median_ns":219719,"alloc_bytes":0}
-{"label":"scroll: one retained row","first_ns":26649,"median_ns":24476,"alloc_bytes":0}
-{"label":"editor: edit one retained line","first_ns":19376,"median_ns":17382,"alloc_bytes":0}
-{"label":"wrap: edit one paragraph","first_ns":49402,"median_ns":52688,"alloc_bytes":0}
-{"label":"wrap: full solve and paint","first_ns":1056065,"median_ns":620445,"alloc_bytes":0}
-{"label":"flex: full solve and paint","first_ns":400566,"median_ns":192829,"alloc_bytes":0}
-{"label":"borders: full solve and paint","first_ns":137075,"median_ns":56435,"alloc_bytes":0}
-{"label":"borders: changed render","first_ns":102651,"median_ns":54993,"alloc_bytes":0}
-{"label":"borders: unchanged render","first_ns":34414,"median_ns":34413,"alloc_bytes":0}
-{"label":"ansi: full frame (all depths)","first_ns":328461,"median_ns":301070,"alloc_bytes":96014}
-{"label":"ansi: one-row delta","first_ns":21871,"median_ns":19836,"alloc_bytes":3488}
-{"label":"ansi: unchanged frame","first_ns":7865,"median_ns":7414,"alloc_bytes":0}
-{"label":"interaction: tab traversal","first_ns":9127,"median_ns":141,"alloc_bytes":0}
-{"label":"interaction: hover and hit test","first_ns":3817,"median_ns":50,"alloc_bytes":0}
-{"label":"interaction: click and paint","first_ns":18875,"median_ns":15859,"alloc_bytes":0}
-{"label":"mouse: move, hover and hit test","first_ns":69639,"median_ns":37009,"alloc_bytes":0}
-{"label":"mouse: press, release and click dispatch","first_ns":40586,"median_ns":38261,"alloc_bytes":0}
-{"label":"drag_drop: arm, move over targets and drop","first_ns":1042,"median_ns":652,"alloc_bytes":0}
-{"label":"drag_drop: capture image, tint target and paint","first_ns":337668,"median_ns":331818,"alloc_bytes":82055}
-{"label":"scroll_view: vertical wheel and paint","first_ns":257459,"median_ns":100888,"alloc_bytes":0}
-{"label":"scroll_view: two-axis scroll, resize and paint","first_ns":254524,"median_ns":96970,"alloc_bytes":0}
-{"label":"inputbox: type, edit and build","first_ns":75831,"median_ns":36037,"alloc_bytes":365}
-{"label":"inputbox: mouse click, drag select and wheel","first_ns":16040,"median_ns":15028,"alloc_bytes":0}
-{"label":"image: decode bmp and transmit kitty","first_ns":731311,"median_ns":198088,"alloc_bytes":461}
-{"label":"image: paint placeholders and render","first_ns":67405,"median_ns":50795,"alloc_bytes":0}
-{"label":"http_cache: fresh hit (200 entries)","first_ns":490182,"median_ns":453414,"alloc_bytes":10480}
-{"label":"http_cache: vary hit and 304 revalidate","first_ns":214810,"median_ns":398542,"alloc_bytes":11151}
-{"label":"http_cache: store and lru eviction","first_ns":679655,"median_ns":687619,"alloc_bytes":11848}
-{"label":"input: typing and escape burst","first_ns":58349,"median_ns":58349,"alloc_bytes":64768}
-{"label":"input: sgr mouse motion stream","first_ns":23563,"median_ns":21570,"alloc_bytes":10560}
-{"label":"composite: blit panes and render delta","first_ns":20218,"median_ns":15178,"alloc_bytes":3344}
-{"label":"composite: multi-class cascade rebuild","first_ns":571784,"median_ns":239967,"alloc_bytes":0}
-{"label":"overlays: context menu navigate and render","first_ns":623570,"median_ns":18664,"alloc_bytes":0}
-{"label":"overlays: modal dialog layout and render","first_ns":180135,"median_ns":13746,"alloc_bytes":0}
-{"label":"runtime: 1000 fibers spawn+await","first_ns":71253,"median_ns":56205,"alloc_bytes":0}
-{"label":"runtime: 1024 group tasks fan-out/join","first_ns":177911,"median_ns":57307,"alloc_bytes":0}
-{"label":"runtime: 1024 timers schedule+cancel","first_ns":225349,"median_ns":212725,"alloc_bytes":0}
-{"label":"runtime: 256 concurrent sleep fibers cancel","first_ns":3266848,"median_ns":3355524,"alloc_bytes":82432}
-{"label":"runtime: 500 workerCall round-trips","first_ns":8649503,"median_ns":9197182,"alloc_bytes":0}
-{"label":"runtime: 10000 timers start+cancel","first_ns":191065,"median_ns":148075,"alloc_bytes":0}
-{"label":"runtime: 10000 timers start+fire","first_ns":170407,"median_ns":171870,"alloc_bytes":0}
-{"label":"runtime: 10000 timers steady-state churn","first_ns":188671,"median_ns":182730,"alloc_bytes":0}
-{"label":"runtime: MessageChannel 10000 post+tryReceive","first_ns":114583,"median_ns":112108,"alloc_bytes":0}
-{"label":"runtime: MessageChannel 10000 post+receiveBatch(64)","first_ns":65412,"median_ns":65572,"alloc_bytes":0}
-{"label":"runtime: MessageChannel 2000 overflow post+receive","first_ns":30828,"median_ns":27201,"alloc_bytes":0}
-{"label":"runtime: Worker 500 RPC (Threaded -> WorkerIo)","first_ns":10314572,"median_ns":8096044,"alloc_bytes":0}
-{"label":"runtime: Worker 500 RPC (WorkerIo -> WorkerIo)","first_ns":10383119,"median_ns":8203664,"alloc_bytes":0}
-{"label":"runtime: Worker 250 SharedBytes+Transfer RPC","first_ns":5298734,"median_ns":4250398,"alloc_bytes":16000}
-{"label":"calibration: fixed integer workload","first_ns":2493129,"median_ns":2486097,"alloc_bytes":0}
+{"label":"startup: scene to first frame","first_ns":611322,"median_ns":523689,"alloc_bytes":400164}
+{"label":"dom: 5000 spans build, solve and remove","first_ns":5557947,"median_ns":5117755,"alloc_bytes":12599760}
+{"label":"toggle: class change plus full repaint","first_ns":568673,"median_ns":235981,"alloc_bytes":0}
+{"label":"scroll: one retained row","first_ns":26741,"median_ns":23474,"alloc_bytes":0}
+{"label":"editor: edit one retained line","first_ns":17713,"median_ns":16120,"alloc_bytes":0}
+{"label":"wrap: edit one paragraph","first_ns":48831,"median_ns":57368,"alloc_bytes":0}
+{"label":"wrap: full solve and paint","first_ns":1037369,"median_ns":631721,"alloc_bytes":0}
+{"label":"flex: full solve and paint","first_ns":420817,"median_ns":212918,"alloc_bytes":0}
+{"label":"borders: full solve and paint","first_ns":136485,"median_ns":57558,"alloc_bytes":0}
+{"label":"borders: changed render","first_ns":96661,"median_ns":54061,"alloc_bytes":0}
+{"label":"borders: unchanged render","first_ns":34013,"median_ns":34043,"alloc_bytes":0}
+{"label":"ansi: full frame (all depths)","first_ns":330928,"median_ns":299219,"alloc_bytes":96014}
+{"label":"ansi: one-row delta","first_ns":22031,"median_ns":21159,"alloc_bytes":3488}
+{"label":"ansi: unchanged frame","first_ns":9298,"median_ns":8817,"alloc_bytes":0}
+{"label":"interaction: tab traversal","first_ns":15028,"median_ns":140,"alloc_bytes":0}
+{"label":"interaction: hover and hit test","first_ns":3958,"median_ns":50,"alloc_bytes":0}
+{"label":"interaction: click and paint","first_ns":17513,"median_ns":14276,"alloc_bytes":0}
+{"label":"mouse: move, hover and hit test","first_ns":70351,"median_ns":37429,"alloc_bytes":0}
+{"label":"mouse: press, release and click dispatch","first_ns":40907,"median_ns":38652,"alloc_bytes":0}
+{"label":"drag_drop: arm, move over targets and drop","first_ns":1022,"median_ns":682,"alloc_bytes":0}
+{"label":"drag_drop: capture image, tint target and paint","first_ns":333944,"median_ns":333944,"alloc_bytes":82055}
+{"label":"scroll_view: vertical wheel and paint","first_ns":293739,"median_ns":106279,"alloc_bytes":0}
+{"label":"scroll_view: two-axis scroll, resize and paint","first_ns":334445,"median_ns":109314,"alloc_bytes":0}
+{"label":"inputbox: type, edit and build","first_ns":63418,"median_ns":36798,"alloc_bytes":365}
+{"label":"inputbox: mouse click, drag select and wheel","first_ns":15929,"median_ns":14737,"alloc_bytes":0}
+{"label":"image: decode bmp and transmit kitty","first_ns":751886,"median_ns":200836,"alloc_bytes":461}
+{"label":"image: paint placeholders and render","first_ns":70622,"median_ns":55414,"alloc_bytes":0}
+{"label":"http_cache: fresh hit (200 entries)","first_ns":453117,"median_ns":454319,"alloc_bytes":10480}
+{"label":"http_cache: vary hit and 304 revalidate","first_ns":231703,"median_ns":405208,"alloc_bytes":11151}
+{"label":"http_cache: store and lru eviction","first_ns":700859,"median_ns":689208,"alloc_bytes":11848}
+{"label":"input: typing and escape burst","first_ns":68177,"median_ns":61294,"alloc_bytes":76544}
+{"label":"input: sgr mouse motion stream","first_ns":22222,"median_ns":21861,"alloc_bytes":12480}
+{"label":"composite: blit panes and render delta","first_ns":18765,"median_ns":14518,"alloc_bytes":3344}
+{"label":"composite: multi-class cascade rebuild","first_ns":590213,"median_ns":256881,"alloc_bytes":0}
+{"label":"overlays: context menu navigate and render","first_ns":633234,"median_ns":17883,"alloc_bytes":0}
+{"label":"overlays: modal dialog layout and render","first_ns":184044,"median_ns":12603,"alloc_bytes":0}
+{"label":"runtime: 1000 fibers spawn+await","first_ns":72826,"median_ns":59030,"alloc_bytes":0}
+{"label":"runtime: 1024 group tasks fan-out/join","first_ns":197540,"median_ns":60303,"alloc_bytes":0}
+{"label":"runtime: 1024 timers schedule+cancel","first_ns":226363,"median_ns":209772,"alloc_bytes":0}
+{"label":"runtime: 256 concurrent sleep fibers cancel","first_ns":3089674,"median_ns":3337530,"alloc_bytes":82432}
+{"label":"runtime: 500 workerCall round-trips","first_ns":8268363,"median_ns":8241681,"alloc_bytes":0}
+{"label":"runtime: 10000 timers start+cancel","first_ns":150271,"median_ns":150250,"alloc_bytes":0}
+{"label":"runtime: 10000 timers start+fire","first_ns":175898,"median_ns":175038,"alloc_bytes":0}
+{"label":"runtime: 10000 timers steady-state churn","first_ns":193943,"median_ns":184124,"alloc_bytes":0}
+{"label":"runtime: MessageChannel 10000 post+tryReceive","first_ns":106499,"median_ns":108253,"alloc_bytes":0}
+{"label":"runtime: MessageChannel 10000 post+receiveBatch(64)","first_ns":58920,"median_ns":59070,"alloc_bytes":0}
+{"label":"runtime: MessageChannel 2000 overflow post+receive","first_ns":30417,"median_ns":26730,"alloc_bytes":0}
+{"label":"runtime: Worker 500 RPC (Threaded -> WorkerIo)","first_ns":8178124,"median_ns":10236023,"alloc_bytes":0}
+{"label":"runtime: Worker 500 RPC (WorkerIo -> WorkerIo)","first_ns":8136396,"median_ns":8119761,"alloc_bytes":0}
+{"label":"runtime: Worker 250 SharedBytes+Transfer RPC","first_ns":4451464,"median_ns":4265146,"alloc_bytes":16000}
+{"label":"calibration: fixed integer workload","first_ns":2499066,"median_ns":2487725,"alloc_bytes":0}
