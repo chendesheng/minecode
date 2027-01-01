@@ -1562,7 +1562,10 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n";
     for ([_][]const u8{ first, first ++ second, show, show ++ second }) |data| {
         const commit = std.mem.startsWith(u8, data, "aeeaa57");
-        const multiple = std.mem.endsWith(u8, data, second);
+        // git show includes a commit message before even a single file.
+        const file_count: usize = if (std.mem.endsWith(u8, data, second)) 2 else 1;
+        const item_count = file_count + @intFromBool(commit);
+        const multiple = item_count > 1;
         try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = data });
         const stream = try tmp.dir.openFile(io, "patch", .{});
         defer stream.close(io);
@@ -1611,7 +1614,17 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         }
         if (multiple) {
             const multi = multi_diff.fromTab(tab).?;
-            try std.testing.expectEqual(2, multi.widget.getViewModel().?.items().len);
+            const items = multi.widget.getViewModel().?.items();
+            try std.testing.expectEqual(item_count, items.len);
+            for (items, 0..) |item, i| {
+                try std.testing.expectEqual(commit and i == 0, item.documentDiffItem.is_preamble);
+            }
+            if (commit) {
+                const message = items[0].documentDiffItem.modified.?.textModel.?;
+                const subject = try message.model.getLineContent(5);
+                defer subject.deinit();
+                try std.testing.expectEqualStrings("    subject", subject.items);
+            }
             const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
             try std.testing.expect(control.original_editor.isReadOnly() and control.modified_editor.isReadOnly());
             var out: Io.Writer.Allocating = .init(a);
