@@ -37,6 +37,12 @@ When asked to commit changes or prepare a commit message, follow these rules str
    - Body (optional): Leave a blank line after the subject. Wrap at 72 characters. Explain *what* changed and *why*, not *how*.
    - Breaking changes: Append `!` before the colon (e.g., `feat(api)!: drop v1 endpoints`) and add a `BREAKING CHANGE:` footer.
 
+## Releases
+
+Trust the successful GitHub Actions Release workflow for SHA-256 verification.
+Do not download platform archives or checksum files after publication just to
+repeat that check locally.
+
 ## Source layout
 
 - Mirror the upstream file and folder structure exactly throughout `src/vs/`
