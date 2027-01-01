@@ -27,7 +27,8 @@ if [[ ${1:-} == --debug ]]; then variant=linked-debug; fi
 link="$PWD/.zig-cache/mac-app/$variant/macos-editor"
 [[ ! -e "$link/libghostty_vt_shim.a" ]]
 # Both APIs must come from the same Zig compilation unit in GhosttyKit.
-kit="$PWD/.zig-cache/mac-app/ghostty-$(cat macos/ghostty-version)/minecode-out"
+ghostty_version=$(cat macos/ghostty-version)
+kit="$PWD/.zig-cache/mac-app/ghostty-$ghostty_version/minecode-out"
 nm -AgU "$kit/lib/libghostty-internal.a" | awk '
     $NF == "_ghostty_surface_new" { surface = $1 }
     $NF == "_minecode_vt_create" { terminal = $1 }
@@ -37,6 +38,7 @@ macos/compile.sh "$executable" "$link" -DMINECODE_SMOKE macos/Tests/Smoke.swift
 codesign --force --sign - "$app"
 
 export MINECODE_PORTABLE="$temp/profile" VSCODE_APPDATA="$temp/profile"
+export MINECODE_SMOKE_GHOSTTY_VERSION="$ghostty_version"
 mkdir -p "$MINECODE_PORTABLE/user-data/User" "$MINECODE_PORTABLE/workspace"
 cd "$MINECODE_PORTABLE"
 echo '{"editor.fontFamily":"Menlo","editor.fontSize":16}' >user-data/User/settings.json

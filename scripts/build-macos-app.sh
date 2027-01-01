@@ -28,8 +28,9 @@ done
 (root="$PWD"
  export ZIG_LOCAL_CACHE_DIR="$root/.zig-cache"
  cd "$ghostty"
+ # Otherwise Ghostty discovers Minecode's Git tag above the extracted archive.
  zig build --build-file minecode-build.zig -Dminecode="$root" \
-     -Doptimize=ReleaseFast -Demit-themes=false -Di18n=false --prefix "$kit")
+     -Dversion-string="$version" -Doptimize=ReleaseFast -Demit-themes=false -Di18n=false --prefix "$kit")
 
 revision=$(git rev-parse HEAD)
 export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$cache/editor-cache}"

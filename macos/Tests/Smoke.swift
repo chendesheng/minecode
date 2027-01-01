@@ -26,6 +26,9 @@ func runSmoke(_ app: Application) {
     }
 
     do { try app.launch(fixture) } catch { NSLog("Launch: %@", error.localizedDescription); finish(1) }
+    let version = String(cString: ghostty_info().version)
+    guard version == ProcessInfo.processInfo.environment["MINECODE_SMOKE_GHOSTTY_VERSION"]
+    else { fail("expected pinned Ghostty release, got \(version)") }
     let view = app.terminal!
     let surface = view.surface!
     func checkWindowLayout() {
