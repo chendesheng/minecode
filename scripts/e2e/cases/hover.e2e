@@ -4,7 +4,7 @@ app.launch("no-provider.txt")
 expect screen(.editor) contains "unprovidedHoverWord"
 app.press("Home", "Right")
 app.type(key("Ctrl+P"), ">Show or Focus Hover")
-expect screen(.picker) contains "Show or focus the editor hover"
+expect screen(.picker) contains "Show or Focus Hover Show or focus"
 app.press("Enter")
 expect screen(.editor) not contains "plaintext · Other"
 expect screen(.editor).count("unprovidedHoverWord") == 1
@@ -25,7 +25,7 @@ expect screen(.editor) contains "hoverFeature"
 expect(timeout=30s) screen(.status) contains " 1"
 app.press("Ctrl+Home", "Down", "Right", "Right", "Right", "Right")
 app.type(key("Ctrl+P"), ">Show or Focus Hover")
-expect screen(.picker) contains "Show or focus the editor hover"
+expect screen(.picker) contains "Show or Focus Hover Show or focus"
 app.press("Enter")
 expect(timeout=30s) screen(.editor) contains "Provider-supplied documentation"
 expect screen(.editor) not contains "json · Other"

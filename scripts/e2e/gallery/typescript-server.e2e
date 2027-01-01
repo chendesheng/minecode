@@ -137,7 +137,7 @@ expect {
 # Hover resolves the imported symbol's inferred type. F12 follows the import to app.ts.
 screen(onRow="reportTotal").click("stock;")
 app.type(key("Ctrl+P"), ">Show or Focus Hover")
-expect screen(.picker) contains "Show or focus the editor hover"
+expect screen(.picker) contains "Show or Focus Hover Show or focus"
 app.press("Enter")
 expect screen() contains "(alias) const stock: number"
 app.press("Escape")

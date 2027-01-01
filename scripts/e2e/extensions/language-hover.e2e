@@ -4,7 +4,7 @@ app.launch("example.json")
 expect app.extensionHost.ready
 expect screen(.editor) contains ":{}"
 app.type(key("Ctrl+P"), ">Show or Focus Hover")
-expect screen(.picker) contains "Show or focus the editor hover"
+expect screen(.picker) contains "Show or Focus Hover Show or focus"
 app.press("Enter")
 expect screen() contains "fixture hover"
 app.press("Escape")

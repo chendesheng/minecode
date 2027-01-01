@@ -52,7 +52,7 @@ expect(timeout=60s) screen(.status) contains "✖ 1"
 # The imported symbol's inferred property type must come from the server.
 screen(onRow="export const available").click("availableUnits;")
 app.type(key("Ctrl+P"), ">Show or Focus Hover")
-expect screen(.picker) contains "Show or focus the editor hover"
+expect screen(.picker) contains "Show or Focus Hover Show or focus"
 app.press("Enter")
 expect(timeout=60s) screen() contains "(property) availableUnits: number"
 
