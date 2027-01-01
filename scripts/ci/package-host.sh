@@ -14,7 +14,8 @@ tar -czf "$out/editor-assets.tar.gz" \
     vscode/extensions/*/{languages,syntaxes,snippets,themes,icons,fileicons} \
     vscode/extensions/git/resources \
     vscode/extensions/microsoft-authentication/packageMocks/keytar \
-    vscode/src/vs/workbench/services/search/test/node/{fixtures,fixtures2}
+    vscode/src/vs/workbench/services/search/test/node/{fixtures,fixtures2} \
+    vscode/src/vs/workbench/services/textfile/test/node/encoding/fixtures
 
 bun host/build.js
 bun host/build-builtin-extensions.js --portable
