@@ -1633,7 +1633,8 @@ test "app: pager opens streamed git diff and git show in the native read-only co
             try loop.attachReadiness();
             defer loop.deinit();
             try loop.render();
-            try std.testing.expect(std.mem.endsWith(u8, out.written(), "\x1b[?25h"));
+            // The first synchronized frame shows the cursor before ending the update.
+            try std.testing.expect(std.mem.endsWith(u8, out.written(), "\x1b[?25h\x1b[?2026l"));
             const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
             var arrow = ui.KeyEvent{ .key = .right };
             try std.testing.expect(tab.handleDiffKey(&arrow));
