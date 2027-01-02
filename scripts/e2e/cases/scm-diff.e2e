@@ -1,4 +1,5 @@
 file("note.txt").write("SeedText\nDeletedLine\n  QuartzTarget\n")
+file("review.txt").write("Start\n01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\nOldOne\nMiddle\na\nb\nc\nd\ne\nf\ng\nh\nOldTwo\nu\nv\nw\nx\ny\nz")
 sh(```sh
     set -e
     git init -q
@@ -7,7 +8,7 @@ sh(```sh
     git config user.email fixture@example.invalid
     git config core.autocrlf false
     git config commit.gpgsign false
-    git add -- note.txt
+    git add -- note.txt review.txt
     git commit -qm Seed
     ```)
 file("note.txt").write("EditedText\n  QuartzTarget\n")
@@ -60,4 +61,17 @@ expect {
     screen(.editor) contains "EditedText"
     screen(.editor) contains "ThirdVersion"
     screen(.editor) not contains "SeedText"
+}
+# A single deletion shifts two tracked regions into the first one's old span.
+# Wait for the worker to render the deleted prefix in the new inline diff.
+file("review.txt").write("Start\n01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\nNewOne\nMiddle\na\nb\nc\nd\ne\nf\ng\nh\nNewTwo\nu\nv\nw\nx\ny\nz")
+screen(.sidepanel.scm.changes).click("review.txt")
+expect screen(.editor) contains "OldTwo"
+screen(.editor).click("Middle")
+app.press("Home", "Ctrl+Shift+Home", "Delete", "Ctrl+S")
+expect file("review.txt").text == "Middle\na\nb\nc\nd\ne\nf\ng\nh\nNewTwo\nu\nv\nw\nx\ny\nz"
+expect {
+    screen(.editor) not contains "NewOne"
+    screen(.editor) contains "Start"
+    screen(.editor) contains "OldTwo"
 }

@@ -9,6 +9,9 @@
 //   the upstream rules: inner ranges that end at the line max column are
 //   widened to the next line, and line changes encode empty insert/delete
 //   ranges with a zero end line.
+// - Unlike upstream filterWithPrevious, compare tracked unchanged regions
+//   with the last accepted region. After a deletion, a rejected short region
+//   can otherwise let overlapping ranges reach LineRangeMapping.inverse.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -704,19 +707,18 @@ pub const DiffEditorViewModel = struct {
         var hidden: std.ArrayList(range_mapping.LineRangeMapping) = .empty;
         defer hidden.deinit(self.allocator);
         const state = self.regionsState() orelse return try self.allocator.alloc(range_mapping.LineRangeMapping, 0);
-        var previous: ?UnchangedRegion = null;
+        var last_accepted: ?UnchangedRegion = null;
         for (state.regions, 0..) |old, index| {
             if (index >= state.original_decoration_ids.len or index >= state.modified_decoration_ids.len) continue;
             const original = LineRange.fromRangeInclusive(self.model.original.getDecorationRange(state.original_decoration_ids[index]) orelse continue);
             const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(state.modified_decoration_ids[index]) orelse continue);
             var region: UnchangedRegion = .{ .original_line_number = original.startLineNumber, .modified_line_number = modified.startLineNumber, .line_count = original.length() };
             region.setState(old.visible_line_count_top, old.visible_line_count_bottom);
-            // filterWithPrevious compares adjacent inputs, including a rejected predecessor.
-            defer previous = region;
-            if (previous) |before| {
+            if (last_accepted) |before| {
                 if (region.original_line_number < before.original_line_number + before.line_count or region.modified_line_number < before.modified_line_number + before.line_count) continue;
             }
             try hidden.append(self.allocator, .{ .original = region.getHiddenOriginalRange(), .modified = region.getHiddenModifiedRange() });
+            last_accepted = region;
         }
         const clipped = try range_mapping.LineRangeMapping.clip(self.allocator, hidden.items, LineRange.ofLength(1, self.model.original.getLineCount()), LineRange.ofLength(1, self.model.modified.getLineCount()));
         defer self.allocator.free(clipped);

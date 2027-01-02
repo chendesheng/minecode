@@ -592,6 +592,45 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
         }
 
+        test "diffEditorWidget: worker restores unchanged regions after a deletion across a hunk" {
+            const Worker = @import("../../../browser/services/editorWorkerService.zig").EditorWorkerService;
+            const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
+            const time = @import("../../../../base/common/timeCompat.zig");
+            var queue: Queue = .{ .io = testing.io };
+            var worker = Worker.init();
+            worker.attachWindow(&queue);
+            defer worker.deinit();
+            const original = "a\nb\nc\nd\ne\nx\nf\ny\ng\nh\ni\nj";
+            const modified = "a\nb\nc\nd\ne\nX\nf\nY\ng\nh\ni\nj";
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{
+                .hide_unchanged_regions_context_line_count = 0,
+                .hide_unchanged_regions_minimum_line_count = 1,
+            });
+            defer widget.destroy();
+            const model = widget.view_model;
+            try testing.expectEqual(3, model.regionsState().?.regions.len);
+            model.attachWorker(&worker, null, &queue);
+            // Removing b through X moves both later regions inside the
+            // first region's original length. The middle one ends before
+            // the third starts, so checking only adjacent inputs misses it.
+            widget.modified_editor.setReadOnly(false);
+            try widget.modified_editor.setSelection(.init(2, 1, 7, 1));
+            try widget.modified_editor.deleteRight();
+            try testing.expect(!model.isDiffUpToDate());
+            _ = queue.dispatch(time.milliTimestamp(testing.io) + 1000);
+            if (model.pending_request == null) _ = queue.dispatch(time.milliTimestamp(testing.io) + 1000);
+            try testing.expect(model.pending_request != null);
+            worker.waitForReply();
+            _ = worker.dispatchReplies();
+            try testing.expect(model.isDiffUpToDate());
+            const regions = model.regionsState().?.regions;
+            try testing.expectEqual(3, regions.len);
+            try testing.expect(regions[0].getHiddenModifiedRange().isEmpty());
+            try testing.expectEqual(4, regions[2].modified_line_number);
+            try testing.expectEqual(4, regions[2].line_count);
+            try testing.expectEqual(2, regions[2].visible_line_count_bottom);
+        }
+
         test "diffEditorWidget: worker drops superseded results and detaches on dispose" {
             const Worker = @import("../../../browser/services/editorWorkerService.zig").EditorWorkerService;
             const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
